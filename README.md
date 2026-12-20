@@ -175,7 +175,7 @@ Edit at `:8081/layout`. Gallery uploads and per-photo framing at `:8081/gallery`
 | `traffic` | active users and new users | direction against yesterday |
 | `health` | engagement seconds and bot sessions | error count, or `NO ERRORS` |
 | `pihole` | share of DNS blocked today, queries vs blocked, 24h sparkline | `BLOCKING`, or `PAUSED` when blocking is off |
-| `starlink` | sky plot of every Starlink satellite overhead, looping four minutes of motion; white is sunlit, blue is in Earth's shadow, dotted ring is 25° | how many are up, or `ISS UP` in yellow when it's overhead |
+| `starlink` | sky plot of every Starlink satellite overhead, looping about a minute of motion at 20x; white is sunlit, blue is in Earth's shadow, dotted ring is 25° | how many are up, or `ISS UP` in yellow when it's overhead |
 
 Track and weather screens use a warm dark palette; the two BathroomReport
 screens use that project's own navy and teal so they read as a different place.

@@ -1148,7 +1148,7 @@ def screen_nascar(dirt, bath, wx, cal, phase=0):
 #
 # Polar sky plot: rim is the horizon, centre is straight up, north at the
 # top, east to the right — the sky as you'd see it lying on your back with
-# your head to the north. A few minutes of motion loop on the device itself,
+# your head to the north. About a minute of motion loops on the device itself,
 # the same way the radar does, so it's one burst of POSTs per visit rather
 # than a frame every 200ms for the whole dwell.
 
@@ -1164,8 +1164,8 @@ SKY_FOOT  = (120, 134, 180)
 
 SKY_CX, SKY_CY, SKY_R = 32, 38, 21
 SKY_FRAMES = 20                   # under the device's ~60-frame ceiling
-SKY_STEP = 12                     # seconds of sky per frame: 4 min per loop
-SKY_SPEED_MS = 200                # so the loop plays at roughly 60x
+SKY_STEP = 4                      # seconds of sky per frame: 80s per loop
+SKY_SPEED_MS = 200                # so the loop plays at roughly 20x
 SKY_TRAIL = 2                     # earlier frames drawn fading behind
 
 

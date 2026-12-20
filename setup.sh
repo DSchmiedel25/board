@@ -24,7 +24,7 @@ sudo apt-get install -y -qq nginx python3-pip git ffmpeg
 
 say "Installing Python libraries"
 pip3 install --break-system-packages -q \
-  pillow requests icalendar recurring-ical-events
+  pillow requests icalendar recurring-ical-events sgp4 numpy
 
 # ---------------------------------------------------------------- web root
 

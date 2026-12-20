@@ -131,6 +131,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `jellyfin.py` | Now-playing state and artwork |
 | `kuma.py` | Uptime Kuma service health |
 | `pihole.py` | Pi-hole v6/v5 stats |
+| `starlink.py` | Starlink orbital elements from CelesTrak, and where each one is in the sky |
 | `sysnet.py` | Pi health and network health; run standalone to inspect |
 | `lifx_jf.py` | Drives a LIFX bulb from Jellyfin now-playing art |
 | `nextevent.py` | Expands recurring events from a published .ics (Pi) |
@@ -174,6 +175,7 @@ Edit at `:8081/layout`. Gallery uploads and per-photo framing at `:8081/gallery`
 | `traffic` | active users and new users | direction against yesterday |
 | `health` | engagement seconds and bot sessions | error count, or `NO ERRORS` |
 | `pihole` | share of DNS blocked today, queries vs blocked, 24h sparkline | `BLOCKING`, or `PAUSED` when blocking is off |
+| `starlink` | sky plot of every Starlink satellite overhead, looping four minutes of motion; white is sunlit, blue is in Earth's shadow, dotted ring is 25° | how many are up, or `ISS UP` in yellow when it's overhead |
 
 Track and weather screens use a warm dark palette; the two BathroomReport
 screens use that project's own navy and teal so they read as a different place.
@@ -222,6 +224,24 @@ module, not the drawing code.
   runs for the wall dashboard's calendar panel.
 - If the kiosk page comes up blank, check `http://localhost/data/next.json`
   loads on the Pi first. A 404 there means the cron job hasn't run yet.
+
+### Starlink sky
+
+North is at the top, the rim is the horizon and the middle is straight up.
+Bottom left, `DISH` counts satellites above 25°, the lowest a Starlink dish
+will use. Bottom right, after dark, `VIS` counts the sunlit ones above 10°,
+which are the ones you could actually spot. `OLD` there means the orbital
+elements haven't refreshed in five days.
+
+Elements come from CelesTrak at most twice a day and are kept in the data
+directory; positions are computed on the Pi with SGP4 each time the screen
+comes up. CelesTrak blocks addresses that re-download within two hours, so
+don't shorten `REFRESH_EVERY` in `starlink.py`. To fetch and check by hand:
+
+```bash
+pip3 install --break-system-packages sgp4 numpy   # if setup.sh predates this
+python3 starlink.py
+```
 
 ### Pixoo scrolling race order
 

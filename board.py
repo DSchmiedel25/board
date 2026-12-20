@@ -1144,6 +1144,118 @@ def screen_nascar(dirt, bath, wx, cal, phase=0):
     return img
 
 
+# ---------------------------------------------------------------- starlink
+#
+# Polar sky plot: rim is the horizon, centre is straight up, north at the
+# top, east to the right — the sky as you'd see it lying on your back with
+# your head to the north. A few minutes of motion loop on the device itself,
+# the same way the radar does, so it's one burst of POSTs per visit rather
+# than a frame every 200ms for the whole dwell.
+
+SKY_BG    = (6, 8, 20)
+SKY_RIM   = (54, 66, 110)
+SKY_DISH  = (40, 52, 92)          # 25° ring: inside it is what the dish uses
+SKY_BAR   = (26, 38, 78)
+SKY_INK   = (200, 215, 255)
+SAT_LIT   = (240, 244, 255)       # in sunlight
+SAT_DARK  = (70, 96, 170)         # in Earth's shadow
+ISS_INK   = (255, 196, 64)
+SKY_FOOT  = (120, 134, 180)
+
+SKY_CX, SKY_CY, SKY_R = 32, 38, 21
+SKY_FRAMES = 20                   # under the device's ~60-frame ceiling
+SKY_STEP = 12                     # seconds of sky per frame: 4 min per loop
+SKY_SPEED_MS = 200                # so the loop plays at roughly 60x
+SKY_TRAIL = 2                     # earlier frames drawn fading behind
+
+
+def _sky_xy(az, el):
+    """Azimuth/elevation arrays to pixel arrays. Linear in elevation, which
+    gives the rim more room than an equal-area plot would — and the rim is
+    where most of them are."""
+    rr = SKY_R * (90.0 - el) / 90.0
+    a = [math.radians(x) for x in az]
+    xs = [round(SKY_CX + r * math.sin(t)) for r, t in zip(rr, a)]
+    ys = [round(SKY_CY - r * math.cos(t)) for r, t in zip(rr, a)]
+    return xs, ys
+
+
+def _sky_base(got):
+    img = Image.new("RGB", (64, 64), SKY_BG)
+    d = ImageDraw.Draw(img)
+    if got["iss_up"]:
+        draw_bar(d, ISS_INK, "ISS UP", LOAM)
+    else:
+        draw_bar(d, SKY_BAR, "%d UP" % got["up"], SKY_INK)
+
+    # dotted 25° ring, then the horizon
+    rd = SKY_R * (90 - 25) / 90
+    for deg in range(0, 360, 6):
+        t = math.radians(deg)
+        d.point((round(SKY_CX + rd * math.sin(t)), round(SKY_CY - rd * math.cos(t))),
+                fill=SKY_DISH)
+    d.ellipse([SKY_CX - SKY_R, SKY_CY - SKY_R, SKY_CX + SKY_R, SKY_CY + SKY_R],
+              outline=SKY_RIM)
+    draw_text(d, "N", SKY_CX - 1, SKY_CY - SKY_R + 2, SKY_RIM, 1)
+
+    # Bottom corners sit outside the circle. Left is what the dish could
+    # use; right, after dark, is how many you could actually see.
+    draw_text(d, "DISH %d" % got["dish"], 1, LABEL_Y, SKY_FOOT, 1)
+    right = ("OLD" if got.get("status") == "OLD"
+             else "VIS %d" % got["visible"] if got["dark"] else "")
+    if right:
+        draw_text(d, right, 63 - text_width(right, 1), LABEL_Y, SKY_FOOT, 1)
+    return img
+
+
+def _fade(col, k):
+    """k=1 is one frame back. Linear toward the sky, not toward black, so a
+    trail never reads as a separate darker dot."""
+    f = 1 - k / (SKY_TRAIL + 1)
+    return tuple(int(b + (c - b) * f * 0.6) for c, b in zip(col, SKY_BG))
+
+
+def screen_starlink(dirt, bath, wx, cal, phase=0):
+    """Every Starlink satellite above the house, moving. Computed here rather
+    than in fetch() because positions are only true for the moment they're
+    shown; the elements behind them are fetched twice a day."""
+    import starlink
+    try:
+        got = starlink.sky(DATA_DIR, LAT, LON, frames=SKY_FRAMES, step=SKY_STEP)
+    except Exception as e:
+        print(f"starlink failed ({e})", file=sys.stderr)
+        got = None
+    if not got:
+        img, d = canvas()
+        return draw_unavailable(img, d, "STARLINK", starlink.status(DATA_DIR))
+
+    base = _sky_base(got)
+    pts = []
+    for fr in got["frames"]:
+        xs, ys = _sky_xy(fr["az"], fr["el"])
+        cols = [ISS_INK if i else (SAT_LIT if l else SAT_DARK)
+                for l, i in zip(fr["lit"], fr["iss"])]
+        pts.append((xs, ys, cols, fr["iss"]))
+
+    frames = []
+    for k in range(len(pts)):
+        img = base.copy()
+        px = img.load()
+        for back in range(min(SKY_TRAIL, k), 0, -1):
+            xs, ys, cols, _ = pts[k - back]
+            for x, y, c in zip(xs, ys, cols):
+                px[x, y] = _fade(c, back)
+        xs, ys, cols, iss = pts[k]
+        for x, y, c, i in zip(xs, ys, cols, iss):
+            px[x, y] = c
+            if i:                     # the ISS gets a plus, it earned it
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    if 0 <= x + dx < 64 and 17 <= y + dy < 64:
+                        px[x + dx, y + dy] = c
+        frames.append(img)
+    return (frames, SKY_SPEED_MS)
+
+
 SCREENS = {
     "flag": screen_flag,
     "weather": screen_weather,
@@ -1153,6 +1265,7 @@ SCREENS = {
     "photo": screen_photo,
     "services": screen_services,
     "radar": screen_radar,
+    "starlink": screen_starlink,
 }
 
 
@@ -1236,13 +1349,15 @@ def rotation(now=None, dwell=None):
     now = now or dt.datetime.now()
     if is_race_night(now):
         plan = [("flag", 30), ("weather", 10), ("nascar", 8), ("podium", 10), ("radar", 8),
-                ("photo", 8), ("services", 7), ("jellyfin", 16)]
+                ("starlink", 8), ("photo", 8), ("services", 7), ("jellyfin", 16)]
     elif MORNING[0] <= now.hour < MORNING[1]:
         plan = [("weather", 18), ("flag", 12), ("nascar", 10), ("podium", 8),
-                ("radar", 10), ("photo", 10), ("services", 8), ("jellyfin", 16)]
+                ("radar", 10), ("starlink", 10), ("photo", 10), ("services", 8),
+                ("jellyfin", 16)]
     else:
         plan = [("flag", 14), ("weather", 14), ("nascar", 12), ("podium", 10),
-                ("radar", 10), ("photo", 12), ("services", 10), ("jellyfin", 18)]
+                ("radar", 10), ("starlink", 12), ("photo", 12), ("services", 10),
+                ("jellyfin", 18)]
 
     # Clamped here as well as in settings(): rotation() is called directly
     # from --once and the preview, which never go through the settings file.
@@ -1444,6 +1559,17 @@ def fetch():
         if pixoo_radar:
             wx["radar_pixoo"] = pixoo_radar
     wx["services"] = svc or {"offline": True, "reason": "NO ANSWER"}
+
+    # Starlink orbital elements. Twice a day at most, and only while the
+    # screen is on — CelesTrak blocks addresses that pull the same data too
+    # often, and the positions themselves are computed at display time.
+    allowed = settings().get("screens")
+    if allowed is None or "starlink" in allowed:
+        try:
+            import starlink as _starlink
+            _starlink.refresh(DATA_DIR, get=requests.get, note=note_health)
+        except Exception as e:
+            note_health("starlink", False, e)
 
     # Pi-hole. Blank PIHOLE_HOST drops it entirely — pihole.py returns None on
     # any failure rather than partial data, so last-known-good is kept instead
@@ -1984,6 +2110,18 @@ def main():
             SCREENS[name](dirt, bath, wx, cal).save(
                 os.path.join(args.preview, f"{name}.png"))
             print(name)
+        # Real positions if elements are on disk (python3 starlink.py fetches
+        # them); otherwise the offline card, which is also worth seeing.
+        sky = SCREENS["starlink"](dirt, bath, wx, cal)
+        if isinstance(sky, tuple):
+            frames, ms = sky
+            big = [f.resize((256, 256), Image.NEAREST) for f in frames]
+            big[0].save(os.path.join(args.preview, "starlink.gif"), save_all=True,
+                        append_images=big[1:], duration=ms, loop=0)
+            frames[0].save(os.path.join(args.preview, "starlink.png"))
+        else:
+            sky.save(os.path.join(args.preview, "starlink.png"))
+        print("starlink")
         return
 
     dirt, bath, wx, cal = fetch()

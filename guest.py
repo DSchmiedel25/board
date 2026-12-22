@@ -95,7 +95,8 @@ def rules(g, several=None):
     return {"on": bool(g.get("on", True)), "night": bool(g.get("night", False)),
             "now": bool(g.get("now", True)),              # shows at once, or waits a turn
             "gap": number("gap", 86400),                  # seconds between messages
-            "daily": number("daily", 1000),               # messages a day
+            "daily": number("daily", 1000),               # how many messages
+            "per": "hour" if g.get("per") == "hour" else "day",
             "ends": number("ends", 1 << 40),              # when the link stops; 0s are never
             "sign": bool(g.get("sign", several)),         # their name on the sign
             "most": max(5, min(LONGEST, int(most))) if isinstance(most, (int, float)) else LONGEST}
@@ -148,10 +149,15 @@ def name_on_sign(g):
     return signpage.tidy(g["name"], 12) if rules(g)["sign"] else ""
 
 
+def _period(g, now):
+    """The hour or the day this link's limit is counting in."""
+    return dt.datetime.fromtimestamp(now).strftime(
+        "%Y-%m-%d %H" if rules(g, False)["per"] == "hour" else "%Y-%m-%d")
+
+
 def used(g, now):
-    """How many went through today."""
-    today = dt.date.fromtimestamp(now).isoformat()
-    return g.get("count", 0) if g.get("day") == today else 0
+    """How many went through this hour, or today."""
+    return g.get("count", 0) if g.get("day") == _period(g, now) else 0
 
 
 def _span(secs):
@@ -167,12 +173,15 @@ def _count(token, now):
             return "This link has been turned off."
         can, sent = rules(g, False), used(g, now)
         if can["daily"] and sent >= can["daily"]:
+            if can["per"] == "hour":
+                return "That's all for this hour. Try again in %s." % _span(
+                    60 * (60 - dt.datetime.fromtimestamp(now).minute))
             return "That's all for today. Try again tomorrow."
         left = g.get("last", 0) + can["gap"] - now
         if can["gap"] and 0 < left <= can["gap"]:
             return "You can send another in %s." % _span(
                 left if left < 60 else 60 * -(-left // 60))
-        g.update(day=dt.date.fromtimestamp(now).isoformat(), count=sent + 1, last=now)
+        g.update(day=_period(g, now), count=sent + 1, last=now)
     return ""
 
 
@@ -182,7 +191,8 @@ def allowance(g, now):
     if can["gap"]:
         says.append("One message every %s." % _span(can["gap"]))
     if can["daily"]:
-        says.append("%d left today." % max(0, can["daily"] - used(g, now)))
+        says.append("%d left %s." % (max(0, can["daily"] - used(g, now)),
+                                     "this hour" if can["per"] == "hour" else "today"))
     return " ".join(says)
 
 

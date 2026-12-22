@@ -195,6 +195,8 @@ def _handle(form, do):
         for key, choices in (("gap", GAPS), ("daily", DAILY)):
             if form.get(key) in {str(v) for v, _ in choices}:
                 new[key] = int(form[key])
+        if form.get("per") in ("hour", "day"):
+            new["per"] = form["per"]
         if form.get("ends") in {str(v) for v, _ in ENDS}:       # or leave it be
             wait = int(form["ends"])
             new["ends"] = int(time.time()) + wait if wait else 0
@@ -793,9 +795,11 @@ def _guests():
             when = dt.datetime.fromtimestamp(ends).strftime("%b %-d, %-I:%M %p")
             choices = (("keep", ("Ended " if over else "") + when),) + ENDS
         limits = (_select("gap", "Wait between messages", GAPS, can["gap"])
-                  + _select("daily", "Messages a day", DAILY, can["daily"])
+                  + _select("daily", "Most messages", DAILY, can["daily"])
+                  + _select("per", "Counted per", (("hour", "Hour"), ("day", "Day")), can["per"])
                   + _select("ends", "Link stops working", choices, "keep" if ends else 0)
-                  + '<p class="hint">Sent today: %d</p>' % guest.used(g, now))
+                  + '<p class="hint">Sent %s: %d</p>' % (
+                      "this hour" if can["per"] == "hour" else "today", guest.used(g, now)))
         acts = "".join(
             '<form method="post" action="/sign" data-sure="%s"><input type="hidden" name="do" value="%s">'
             '<input type="hidden" name="name" value="%s"><button class="quiet">%s</button></form>'

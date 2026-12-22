@@ -1203,7 +1203,7 @@ class Moving(Base):
     def test_colon_blinks_and_nothing_else_does(self):
         colon = len(signlink.typeset([("white", ":")]))
         for animate, temp, word in ((False, 31, "SNOW"), (True, 31, "SUNNY"), (True, None, None)):
-            conf = ticker.settings({"settings": {"animate": animate}})
+            conf = ticker.settings({"settings": {"animate": animate, "clock_icon": True}})
             for h in range(24):
                 now = NOW.replace(hour=h, minute=58)
                 still = ticker.clock_parts(temp, now, word)
@@ -1223,6 +1223,44 @@ class Moving(Base):
         self.assertIs(ticker.ticking(still, now, {**conf, "blink": False}), still)
         t = {"id": "a", "name": "", "secs": 600, "ends": now.timestamp() + 600}
         self.assertEqual(len(ticker.ticking(signtimer.beside(t, now), now, conf).frames), 2)
+
+    def test_small_loads(self):
+        conf = ticker.settings({"settings": {"animate": True}})
+        with patch.object(ticker, "is_dark", return_value=False):
+            sunny = ticker.clock_parts(40, NOW, "SUNNY")
+            self.assertEqual(len(ticker.ticking(sunny, NOW, conf).frames), 2)
+            self.assertIsNone(ticker.ticking(sunny, NOW, {**conf, "blink": False}).frames)
+        at = lambda temp, t="12:01 PM", **k: ("clock", (("white", t), ("green", "%d\u00b0" % temp)), True)
+        self.assertTrue(ticker.only_degrees(at(34), at(35)))
+        self.assertFalse(ticker.only_degrees(at(34, "12:02 PM"), at(35)))
+        self.assertFalse(ticker.only_degrees(at(34), None))
+        self.assertFalse(ticker.only_degrees(at(34), ("card", "now", 1)))
+        self.assertFalse(ticker.only_degrees(at(34), at(35)[:2] + (False,)))     # a setting changed
+        timer = lambda n: ("clock", (("white", "12:01    "), ("orange", "%d MIN" % n)), True)
+        self.assertFalse(ticker.only_degrees(timer(4), timer(5)))
+
+    def test_dark_while_it_loads(self):
+        log, fail = [], []
+
+        class Link:
+            def __init__(self, sock): pass
+            def open(self): pass
+            def brightness(self, level): log.append(level)
+            def show(self, contents):
+                log.append("show")
+                if fail:
+                    raise fail.pop()
+        with patch.object(signlink, "Link", Link), patch.object(signlink, "_dial"), \
+                patch.object(signlink.time, "sleep"):
+            def show(**kw):
+                log.clear()
+                signlink.show("AA:BB:CC:DD:EE:FF", [("white", "HI")], still=True, **kw)
+                return log
+            self.assertEqual(show(brightness=40, hide=True), [0, "show", 40])
+            self.assertEqual(show(brightness=40), [40, "show"])
+            self.assertEqual(show(hide=True), ["show"])               # nothing to go back to
+            fail.append(OSError("dropped"))
+            self.assertEqual(show(brightness=40, hide=True), [0, "show", 40, 0, "show", 40])
 
     def test_blink_setting(self):
         signpage_conf = ticker.settings({"settings": {}})

@@ -520,6 +520,7 @@ def settings(sign):
             "guests": bool(s.get("guests", True)), 
             "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
             "blink": bool(s.get("blink", True)),
+            "clock_icon": bool(s.get("clock_icon", False)),
             "animate": bool(s.get("animate", False)),
             "pages": {k: bool(pages.get(k, False)) for k in signpages.CAN},
             "split": {k: bool(share.get(k, on)) for k, on in signsplit.CAN.items()},
@@ -906,6 +907,8 @@ def ticking(parts, now, conf):
     """The clock with its colon going on and off, a second each. If the icons
     are allowed to move, the one beside it does too."""
     columns, _ = signlink.arrange(parts, True)
+    if columns and not conf["clock_icon"]:
+        parts = signlink.Picture(parts, columns)
     if not columns or not conf["blink"]:
         return parts
     start = next((x for x, c in enumerate(columns) if any(d != signlink.DARK for d in c)), 0)
@@ -915,7 +918,7 @@ def ticking(parts, now, conf):
 
     def off(columns):
         return columns[:start] + signlink.blank(colon) + columns[start + colon:]
-    icons = signlink.moving(parts, conf["animate"])
+    icons = signlink.moving(parts, conf["animate"])       # already dropped if unwanted
     if icons:                                 # four frames, half a second each
         frames, ms = icons[:2] + [off(f) for f in icons[2:]], 500
     else:
@@ -976,6 +979,14 @@ def choose(n, now, director):
     return director.pick(now, clock, deck, race, messages, n.conf, show)
 
 
+def only_degrees(key, sent):
+    """Whether the clock is the same but for the temperature. Every load puts
+    the sign out for a moment, so that can wait for the minute to turn."""
+    return bool(sent) and key[0] == sent[0] == "clock" and key[2:] == sent[2:] and all(
+        len(k[1]) == 2 and k[1][1][1].endswith("\u00b0") for k in (key, sent)) and \
+        key[1][0] == sent[1][0]
+
+
 def label(key):
     """What's on, in words, for the settings page."""
     kind = key[0]
@@ -997,14 +1008,13 @@ def loop():
             now = dt.datetime.now().astimezone()
             n = sources.look(now)
             pick, parts, still = choose(n, now, director)
-            key = pick + (n.conf["animate"], n.conf["blink"]) if getattr(parts, "frames", None) else pick
+            key = pick + (n.conf["animate"], n.conf["blink"], n.conf["clock_icon"]) if getattr(parts, "frames", None) else pick
             level = level_at(n.conf, now)
             if level <= DIM:
                 level = 1
-            if key != sent:
+            if key != sent and not only_degrees(key, sent):
                 signlink.show(SIGN_ADDR, parts, still=still, speed=SIGN_SPEED,
-                              brightness=level if level != lit else None,
-                              animate=n.conf["animate"])
+                              brightness=level, animate=n.conf["animate"], hide=True)
                 sent, lit = key, level
                 _save("signnow.json", {"at": time.time(), "label": label(pick),
                                        "pic": signlink.preview(parts, still, n.conf["animate"])})

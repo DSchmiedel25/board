@@ -444,8 +444,11 @@ def preview(parts, still=False, animate=False):
     return {"still": False, "width": max(0, x - 1), "shapes": out, "frames": []}
 
 
-def show(address, parts, still=False, speed=50, brightness=None, tries=4, animate=False):
-    """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
+def show(address, parts, still=False, speed=50, brightness=None, tries=4, animate=False,
+         hide=False):
+    """parts = [(color name, text), ...]. Raises OSError if it didn't land.
+    hide keeps the sign dark while it loads, and needs the brightness to go
+    back to. Otherwise it blinks a play icon, about half a second a picture."""
     columns, shapes = arrange(parts, still)
     if not columns and not shapes:
         raise ValueError("nothing to show")
@@ -456,7 +459,7 @@ def show(address, parts, still=False, speed=50, brightness=None, tries=4, animat
         contents = [program(frames or [columns], ms=parts.ms if frames else 1000)]
     else:
         contents = encode(_items(shapes), speed=speed)
-    _send(address, contents, brightness, tries)
+    _send(address, contents, brightness, tries, hide and brightness is not None)
 
 
 def dim(address, level):
@@ -464,10 +467,10 @@ def dim(address, level):
     _send(address, [], level)
 
 
-def _send(address, contents, brightness=None, tries=4):
+def _send(address, contents, brightness=None, tries=4, hide=False):
     for left in reversed(range(tries)):
         try:
-            return _send_once(address, contents, brightness)
+            return _send_once(address, contents, brightness, hide)
         except OSError:
             # A connection often fails to take the first time. Linux reports
             # that as "Function not implemented", which it isn't.
@@ -476,17 +479,27 @@ def _send(address, contents, brightness=None, tries=4):
             time.sleep(2)
 
 
-def _send_once(address, contents, brightness):
+def _send_once(address, contents, brightness, hide=False):
     sock = _dial(address)
     try:
         link = Link(sock)
         link.open()
-        if brightness is not None:
+
+        def light(level):
             try:
-                link.brightness(max(0, min(100, brightness)))
+                link.brightness(max(0, min(100, level)))
             except SignError as e:       # a bright sign beats a blank one
                 print("brightness: %s" % e, file=sys.stderr)
-        link.show(contents)
+        if hide:
+            light(0)
+            try:
+                link.show(contents)
+            finally:                     # if this fails too, so does the send,
+                light(brightness)        # and the next try lights it
+        else:
+            if brightness is not None:
+                light(brightness)
+            link.show(contents)
     finally:
         sock.close()
 

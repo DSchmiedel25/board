@@ -293,6 +293,7 @@ QUIET = {
     "watch": "Example. No watches or advisories right now.",
     "playing": "Example. Nothing is playing.",
     "stocks": "Example. No stock data yet.",
+    "news": "Example. No recent headlines.",
     "countdown": "Example. Add a countdown below.",
     "outage": "Example. Everything is up.",
     "race": "Example. Shows during a race.",
@@ -314,14 +315,15 @@ def cards_now():
     real = {}
     for key, parts, _ in ticker.all_cards(state, data.get("forecast"),
                                           ticker._file("alerts.json"), now, sign=sign,
-                                          stocks=data.get("stocks")):
+                                          stocks=data.get("stocks"), news=ticker._file("news.json")):
         real.setdefault(ticker.base(key), parts)
     spare = ticker.samples(now, ink)
     out = {"clock": signlink.preview(
         ticker.dim_clock(now) if 0 < ticker.level_at(conf, now) <= ticker.DIM
         else ticker.ticking(ticker.face(state, now, ink), now, conf), True, animate), "pps": conf["pps"]}
     both = [c for c in ticker.cards(state, data.get("forecast"), ticker._file("alerts.json"), now,
-                                    sign=sign, stocks=data.get("stocks"), conf=conf) if "+" in c[0]]
+                                    sign=sign, stocks=data.get("stocks"),
+                                    news=ticker._file("news.json"), conf=conf) if "+" in c[0]]
     import signsplit
     example = signsplit.pair([("weather", spare["weather"], None), ("watch 1", spare["watch"], None)],
                              {"watch 1": signsplit.watch("WINTER STORM WATCH", ink("watch.text"))},

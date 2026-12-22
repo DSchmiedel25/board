@@ -229,16 +229,13 @@ def clock_parts(temp, now, word=None, ink=INK):
     parts = [(ink("clock.time"), t), (ink("clock.temp", warmth(temp)), "%d\u00b0" % temp)]
     if word:
         left, right = (signlink.typeset([p]) for p in parts)
-        night = is_dark(now)
-        icon = signsky.small(word, night)
+        # It holds still, since every load puts the sign out for a moment, but
+        # each minute brings its next picture.
+        icon = signsky.small(word, is_dark(now), now.minute % 4)
         room = signlink.WIDTH - len(left) - len(right) - len(icon) - 3
         if room >= 3:
-            def whole(icon):
-                return left + signlink.blank(room) + icon + signlink.blank(3) + right
-            frames = [whole(signsky.small(word, night, f)) for f in range(4)]
-            # The moon holds still, and four of the same is only slower to send.
-            return signlink.Picture(parts, whole(icon),
-                                    frames if any(f != frames[0] for f in frames) else None)
+            return signlink.Picture(parts, left + signlink.blank(room) + icon
+                                    + signlink.blank(3) + right)
     return parts
 
 
@@ -519,8 +516,6 @@ def settings(sign):
             "pps": pps, "scrolls": number("scrolls", 2, 1, 4),
             "guests": bool(s.get("guests", True)), 
             "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
-            "blink": bool(s.get("blink", True)),
-            "clock_icon": bool(s.get("clock_icon", False)),
             "animate": bool(s.get("animate", False)),
             "pages": {k: bool(pages.get(k, False)) for k in signpages.CAN},
             "split": {k: bool(share.get(k, on)) for k, on in signsplit.CAN.items()},
@@ -903,29 +898,6 @@ def face(state, now, ink=INK):
                        ink)
 
 
-def ticking(parts, now, conf):
-    """The clock with its colon going on and off, a second each. If the icons
-    are allowed to move, the one beside it does too."""
-    columns, _ = signlink.arrange(parts, True)
-    if columns and not conf["clock_icon"]:
-        parts = signlink.Picture(parts, columns)
-    if not columns or not conf["blink"]:
-        return parts
-    start = next((x for x, c in enumerate(columns) if any(d != signlink.DARK for d in c)), 0)
-    hour, colon = (len(signlink.typeset([("white", s)]))
-                   for s in (str(now.hour % 12 or 12), ":"))
-    start += hour + signlink.LETTER
-
-    def off(columns):
-        return columns[:start] + signlink.blank(colon) + columns[start + colon:]
-    icons = signlink.moving(parts, conf["animate"])       # already dropped if unwanted
-    if icons:                                 # four frames, half a second each
-        frames, ms = icons[:2] + [off(f) for f in icons[2:]], 500
-    else:
-        frames, ms = [columns, off(columns)], 1000
-    return signlink.Picture(parts, columns, frames, ms, always=True)
-
-
 def message_parts(message):
     """The words, after the sender's name when more than one guest has a link."""
     who = [("cyan" if message["color"] == "white" else "white", message["who"] + ": ")
@@ -966,8 +938,6 @@ def choose(n, now, director):
             return got + (True,)
     clock = (dim_clock(now, timer) if low else
              signtimer.beside(timer, now, Ink(n.conf["colors"])("clock.time")) if timer else n.clock)
-    if not low:
-        clock = ticking(clock, now, n.conf)
     deck, race, show = n.deck, n.race, n.show
     messages = [m for m in signpage.messages(n.sign) if n.conf["guests"] or not m.get("from")]
     if low:
@@ -1008,7 +978,7 @@ def loop():
             now = dt.datetime.now().astimezone()
             n = sources.look(now)
             pick, parts, still = choose(n, now, director)
-            key = pick + (n.conf["animate"], n.conf["blink"], n.conf["clock_icon"]) if getattr(parts, "frames", None) else pick
+            key = pick + (n.conf["animate"],) if getattr(parts, "frames", None) else pick
             level = level_at(n.conf, now)
             if level <= DIM:
                 level = 1

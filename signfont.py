@@ -76,4 +76,12 @@ GLYPHS = {
     '|': "1010101010101010101010101010",
     '}': "1010101008081010101010102020",
     '~': "00000000000000002626d6d6c8c8",
+    '°': "6090906000000000000000000000",
+}
+
+# Six-dot versions, for the few that don't survive losing a middle column.
+NARROW = {
+    "N": "ccccecececfcfcdcdcdccccccccc",
+    "V": "cccccccccccccccccc7878783030",
+    "7": "fcfc0c0c0c181818303030303030",
 }

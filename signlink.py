@@ -29,7 +29,7 @@ import struct
 import sys
 import time
 
-from signfont import GLYPHS
+from signfont import GLYPHS, NARROW
 
 CTL, DAT = 77, 80                     # characteristic handles on this sign
 MTU = 185
@@ -68,36 +68,97 @@ def packet(serial, content):
     return raw + _checksum(raw) + content
 
 
+def _rows(ch, table=GLYPHS):
+    """Fourteen strings of seven, '1' for lit."""
+    return [format(b, "08b")[:7] for b in bytes.fromhex(table[ch])]
+
+
+def _trim(rows):
+    """Cut the unlit columns off both sides."""
+    lit = [i for r in rows for i, d in enumerate(r) if d == "1"]
+    return [r[min(lit):max(lit) + 1] for r in rows] if lit else rows
+
+
+def _cell(rows, left):
+    """Rows of dots -> 32 bytes, a 16x16 cell with a blank row top and bottom."""
+    bits = [("0" * left + r).ljust(16, "0")[:16] for r in rows]
+    return bytes(2) + b"".join(int(r, 2).to_bytes(2, "big") for r in bits) + bytes(2)
+
+
 def glyph(ch):
-    """32 bytes: a 16x16 cell whose left half holds the letter."""
-    rows = bytes.fromhex(GLYPHS[ch])
-    return bytes(2) + b"".join(bytes([r, 0]) for r in rows) + bytes(2)
+    """One letter for scrolling text. The sign spaces these every 8 dots, so
+    seven-dot letters slim to six to leave a two-dot gap. M and W can't."""
+    rows = _trim(_rows(ch, NARROW if ch in NARROW else GLYPHS))
+    if len(rows[0]) == 7 and ch not in "MW ":
+        rows = [r[:3] + r[4:] for r in rows]
+    return _cell(rows, (8 - len(rows[0]) + 1) // 2 if len(rows[0]) < 7 else 0)
 
 
-def shapes(message):
-    return _block(5, struct.pack(">H", len(message))) + b"".join(
-        _block(13, struct.pack(">BHHHB", 1, 16, 16, ord(c), 32) + glyph(c))
-        for c in message)
+def _block_text(items):
+    """items = [(code, rgb, 32-byte cell), ...] -> the two uploads' halves."""
+    shapes = _block(5, struct.pack(">H", len(items))) + b"".join(
+        _block(13, struct.pack(">BHHHB", 1, 16, 16, code, 32) + cell)
+        for code, _, cell in items)
+    text = _block(4, struct.pack(">HB", len(items), 1)) + b"".join(
+        _block(2, bytes(rgb)) + _block(3, struct.pack(">H", code))
+        for code, rgb, _ in items)
+    return shapes, text
 
 
-def words(message, colors, still=False, speed=50):
-    out = _block(4, struct.pack(">HB", len(message), 1))
-    for ch, rgb in zip(message, colors):
-        out += _block(2, bytes(rgb)) + _block(3, struct.pack(">H", ord(ch)))
-    out += _block(7, struct.pack(">BH", 0, 200))
+def encode(items, still=False, speed=50):
+    shapes, text = _block_text(items)
+    text += _block(7, struct.pack(">BH", 0, 200))
     if not still:
-        out += _block(9, bytes([speed]))
-    return out + _block(8, bytes([STATIC if still else SCROLL_LEFT]))
+        text += _block(9, bytes([speed]))
+    return shapes, text + _block(8, bytes([STATIC if still else SCROLL_LEFT]))
 
 
-def flatten(parts):
-    """[(color name, text)] -> message, one colour per letter. Cut to fit."""
-    message, colors = "", []
-    for name, text in parts:
-        for ch in str(text).upper():
-            message += ch if ch in GLYPHS else "?"
-            colors.append(COLORS[name])
-    return message[:MAX_CHARS], colors[:MAX_CHARS]
+def line(text, gap=2, space=4):
+    """Text drawn dot by dot, each letter only as wide as it is."""
+    out = [""] * 14
+    for ch in text:
+        if ch == " ":
+            out = [r + "0" * space for r in out]
+            continue
+        sep = "0" * (gap if out[0] else 0)
+        out = [o + sep + r for o, r in zip(out, _trim(_rows(ch)))]
+    return out
+
+
+def layout(parts):
+    """Still text as six 16-dot tiles, or None if it won't fit.
+
+    A tile is one colour, so each part gets tiles of its own. The first part
+    sits left, the last right, a lone one in the middle. Only for still text:
+    letters cut across tiles tear when they scroll.
+    """
+    drawn = [(COLORS[n], line(clean(t).strip())) for n, t in parts if clean(t).strip()]
+    tiles = [-(-len(rows[0]) // 16) for _, rows in drawn]
+    if not drawn or sum(tiles) > 6:
+        return None
+    if len(drawn) == 1:
+        tiles = [6]
+    else:
+        tiles[0] += 6 - sum(tiles)
+    items = []
+    for i, ((rgb, rows), n) in enumerate(zip(drawn, tiles)):
+        room = n * 16 - len(rows[0])
+        left = room // 2 if len(drawn) == 1 else room if i == len(drawn) - 1 else 0
+        rows = [("0" * left + r).ljust(n * 16, "0") for r in rows]
+        for x in range(0, n * 16, 16):
+            items.append((0x4E00 + len(items), rgb,
+                          _cell([r[x:x + 16] for r in rows], 0)))
+    return items
+
+
+def clean(text):
+    return "".join(c if c in GLYPHS else "?" for c in str(text).upper())
+
+
+def letters(parts):
+    """One item per letter, repeats included. Cut to what the sign can hold."""
+    return [(ord(ch), COLORS[name], glyph(ch))
+            for name, text in parts for ch in clean(text)][:MAX_CHARS]
 
 
 # ---------------------------------------------------------------- bluetooth
@@ -187,16 +248,16 @@ class Link:
         self.serial += 1
         self.upload(packet(self.serial, _block(14, bytes([level]))))
 
-    def show(self, message, colors, **kw):
-        for content in (shapes(message), words(message, colors, **kw)):
+    def show(self, items, **kw):
+        for content in encode(items, **kw):
             self.serial += 1
             self.upload(packet(self.serial, content))
 
 
 def show(address, parts, still=False, speed=50, brightness=None):
     """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
-    message, colors = flatten(parts)
-    if not message:
+    items = (layout(parts) if still else None) or letters(parts)
+    if not items:
         raise ValueError("nothing to show")
     sock = _dial(address)
     try:
@@ -207,7 +268,7 @@ def show(address, parts, still=False, speed=50, brightness=None):
                 link.brightness(max(0, min(100, brightness)))
             except SignError as e:       # a bright sign beats a blank one
                 print("brightness: %s" % e, file=sys.stderr)
-        link.show(message, colors, still=still, speed=speed)
+        link.show(items, still=still, speed=speed)
     finally:
         sock.close()
 

@@ -54,6 +54,8 @@ FEED_OLD = 600                        # live feed not updated: race is over
 STATE_OLD = 2700                      # state.json not updated: board is stuck
 ALERTS_OLD = 3600
 
+GAP = " " * 4                         # between sections of a scrolling card
+
 
 def _when(s):
     try:
@@ -92,17 +94,17 @@ def race_parts(live, now):
 
     color, word = flag
     series = SERIES.get(live.get("series_id"), "NASCAR")
-    parts = [(color, "%s  " % word)]
+    parts = [(color, "%s    " % word)]
     if live["flag_state"] == 4:
         parts.append(("white", "%s WINNER " % series))
-        parts.append(("yellow", _last_name(cars[0]) + "  "))
+        parts.append(("yellow", _last_name(cars[0]) + GAP))
         cars = cars[1:]
     elif live.get("laps_in_race"):
-        parts.append(("white", "%s LAP %s/%s  " % (
+        parts.append(("white", "%s LAP %s/%s    " % (
             series, live.get("lap_number") or 0, live["laps_in_race"])))
     for v in cars:
         parts.append(("orange", "%d " % v["running_position"]))
-        parts.append(("white", _last_name(v) + "  "))
+        parts.append(("white", _last_name(v) + GAP))
     return ("race", live.get("race_id"), live["flag_state"]), parts
 
 
@@ -133,13 +135,12 @@ def is_night(now):
 # Each returns parts, [(color, text), ...], or [] when it has nothing to say.
 
 def clock_parts(temp, now):
-    """Exactly the twelve letters that fit without scrolling."""
-    t = "%d:%02d" % (now.hour % 12 or 12, now.minute)
+    """Laid out by signlink: time on the left, temperature on the right."""
+    t = "%d:%02d %s" % (now.hour % 12 or 12, now.minute, now.strftime("%p"))
     if temp is None:
-        return [("white", (t + now.strftime(" %p")).center(12))]
+        return [("white", t)]
     color = "cyan" if temp <= 32 else "orange" if temp >= 80 else "green"
-    return [("white", (t + now.strftime("%p")).rjust(7)),
-            (color, ("%dF" % temp).rjust(5))]
+    return [("white", t), (color, "%d\u00b0" % temp)]
 
 
 def sky(code):
@@ -173,8 +174,8 @@ def forecast_parts(doc, now):
         name = "TODAY" if date == today else \
             dt.date.fromisoformat(date).strftime("%a").upper()
         days.append([("orange", name + " "), ("green", "%d/%d " % (round(hi), round(lo))),
-                     (color, word + "  ")])
-    first = [("white", now.strftime("%a %b %-d   ").upper())] if days else []
+                     (color, word + GAP)])
+    first = [("white", now.strftime("%a %b %-d    ").upper())] if days else []
     return [first + sum(days[:4], []), sum(days[4:], [])]
 
 
@@ -182,11 +183,11 @@ def playing_parts(jf):
     jf = jf or {}
     if not jf.get("playing") or jf.get("paused"):
         return []
-    parts = [("purple", "NOW PLAYING  "), ("white", str(jf["title"]).upper()[:60] + "  ")]
+    parts = [("purple", "NOW PLAYING    "), ("white", str(jf["title"]).upper()[:60] + GAP)]
     if jf.get("sub"):
-        parts.append(("cyan", str(jf["sub"]).upper()[:30] + "  "))
+        parts.append(("cyan", str(jf["sub"]).upper()[:30] + GAP))
     if jf.get("streams", 1) > 1:
-        parts.append(("orange", "+%d MORE  " % (jf["streams"] - 1)))
+        parts.append(("orange", "+%d MORE    " % (jf["streams"] - 1)))
     return parts
 
 
@@ -199,7 +200,7 @@ def warning_parts(doc, now):
         name = a["event"].upper()
         if not (ends and ends < now) and name not in names:
             names.append(name)
-    return [("red" if "WARNING" in n else "orange", n + "   ") for n in names[:3]]
+    return [("red" if "WARNING" in n else "orange", n + GAP) for n in names[:3]]
 
 
 def nascar_parts(nascar, now):
@@ -209,11 +210,11 @@ def nascar_parts(nascar, now):
         return []
     t, r = min(rows, key=lambda x: x[0])
     where = " AT " + r["venue"] if r.get("venue") else ""
-    parts = [("yellow", "%s%s  " % (r["label"], where)),
-             ("green", _countdown(t, now) + "  "),
-             ("white", ("%s %s" % (r["date"], r["time"])).upper() + "  ")]
+    parts = [("yellow", "%s%s    " % (r["label"], where)),
+             ("green", _countdown(t, now) + GAP),
+             ("white", ("%s %s" % (r["date"], r["time"])).upper() + GAP)]
     if r.get("net"):
-        parts.append(("cyan", r["net"] + "  "))
+        parts.append(("cyan", r["net"] + GAP))
     return parts
 
 
@@ -223,18 +224,18 @@ def dirt_parts(dirt):
     if state in (None, "unknown") or track in ("", "SEASON OVER"):
         return []
     if state == "rained":
-        return [("red", "%s RAINED OUT  " % track)]
+        return [("red", "%s RAINED OUT    " % track)]
     color = {"racing": "green", "watch": "yellow"}.get(state, "white")
     tail = " ".join(str(dirt.get(k) or "") for k in ("countdown", "label")).strip()
-    return [("orange", track + "  "), (color, tail + "  ")]
+    return [("orange", track + GAP), (color, tail + GAP)]
 
 
 def pihole_parts(ph):
     if not (ph or {}).get("total"):
         return []
     if not ph.get("enabled", True):
-        return [("red", "PI-HOLE IS PAUSED  ")]
-    return [("white", "PI-HOLE  "), ("green", "%d%% BLOCKED TODAY  " % round(ph.get("pct") or 0))]
+        return [("red", "PI-HOLE IS PAUSED    ")]
+    return [("white", "PI-HOLE "), ("green", "%d%% BLOCKED TODAY    " % round(ph.get("pct") or 0))]
 
 
 def cards(state, forecast, alerts, now):
@@ -250,7 +251,7 @@ def cards(state, forecast, alerts, now):
     playing = playing_parts(state.get("jellyfin"))
     week = forecast_parts(forecast, now)
     out = [
-        ("outage", [("red", "DOWN: %s   " % ", ".join(down[:4]))] if down else [],
+        ("outage", [("red", "DOWN: %s    " % ", ".join(down[:4]))] if down else [],
          tuple(down)),
         ("warning", warn, tuple(warn)),
         ("playing", playing, (state.get("jellyfin") or {}).get("title")),
@@ -259,7 +260,7 @@ def cards(state, forecast, alerts, now):
         ("dirt", dirt_parts(state.get("dirt")), None),
         ("nascar", nascar_parts(state.get("nascar"), now), None),
         ("pihole", pihole_parts(state.get("pihole")), None),
-        ("stale", [] if fresh else [("orange", "BOARD NOT UPDATING   ")], None),
+        ("stale", [] if fresh else [("orange", "BOARD NOT UPDATING    ")], None),
     ]
     return [c for c in out if c[1]]
 
@@ -406,7 +407,8 @@ def main():
     if race:
         shown.append(("race", race[1], None))
     for name, parts, _ in shown:
-        print("%-10s %s" % (name, "".join(t for _, t in parts)), flush=True)
+        print("%-10s %s" % (name, (" " if name == "clock" else "").join(
+            t for _, t in parts)), flush=True)
         if a.tour_:
             signlink.show(SIGN_ADDR, parts, still=name == "clock", speed=SIGN_SPEED)
             time.sleep(30)

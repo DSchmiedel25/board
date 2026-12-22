@@ -337,6 +337,33 @@ class Settings(Base):
         self.assertEqual(seen[::2], ["NOW PLAYING"] * 3)
         self.assertNotIn("NOW PLAYING", seen[1::2])
 
+    def test_jellyfin_is_asked_directly(self):
+        session = [{"UserName": "x", "PlayState": {}, "NowPlayingItem": {
+            "Type": "Movie", "Name": "Heat", "ProductionYear": 1995}}]
+        old = (NOW - dt.timedelta(hours=9)).isoformat()
+        with patch.object(ticker, "JELLYFIN_KEY", "k"):
+            with patch("jellyfin.sessions", return_value=session):
+                got = ticker.with_jellyfin(state(generated=old))
+            deck = {n: text(p) for n, p, _ in ticker.cards(got, None, None, NOW, conf=ALL)}
+            self.assertEqual(deck["playing"], "NOW PLAYING    HEAT    1995    ")
+            with patch("jellyfin.sessions", return_value=[]):
+                self.assertFalse(ticker.with_jellyfin(state(jellyfin=SHOW))["jellyfin"]["playing"])
+        self.assertEqual(ticker.with_jellyfin(state(jellyfin=SHOW))["jellyfin"], SHOW)
+        self.assertEqual(set(signpage.QUIET), {k for k, _, _ in ticker.CARDS})
+
+    def test_playing_shows_at_night(self):
+        d = ticker.Director()
+        d.seen = {"": True}
+        seen = []
+        for s in range(0, 7 * 60, 10):
+            t = NOW + dt.timedelta(seconds=s)
+            deck = ticker.cards(state(generated=t.isoformat(), jellyfin=SHOW), FORECAST, None, t,
+                                conf=ALL)
+            got = text(d.pick(t, ticker.clock_parts(31, t), deck, None, conf=ALL)[1])[:3]
+            if not seen or seen[-1] != got:
+                seen.append(got)
+        self.assertEqual(seen, ["NOW", "10:", "NOW", "10:", "NOW"])
+
     def test_show_it_now(self):
         self.assertTrue(signpage.handle({"do": "show", "card": "nope"}))
         self.assertEqual(signpage.handle({"do": "show", "card": "stocks"}), "")

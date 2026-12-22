@@ -146,13 +146,30 @@ def _handle(form, do):
     return "Nothing to do."
 
 
+# Under a preview, when the card has nothing real to show.
+QUIET = {
+    "now": "Example. Waiting for weather from the board.",
+    "weather": "Example. The forecast hasn't loaded yet.",
+    "weather 2": "Example. The forecast hasn't loaded yet.",
+    "warning": "Example. No weather alerts right now.",
+    "playing": "Example. Nothing is playing.",
+    "stocks": "Example. No stock data yet.",
+    "countdown": "Example. Add a countdown below.",
+    "outage": "Example. Everything is up.",
+    "race": "Example. Shows during a race.",
+    "nascar": "Example. No race scheduled.",
+    "dirt": "Example. No dirt races coming up.",
+    "pihole": "Example. No Pi-hole data.",
+}
+
+
 def cards_now():
     """Every card as the sign would show it this minute, as JSON for the page."""
     import signlink
     import ticker
     now = dt.datetime.now().astimezone()
     sign, data = load(), ticker._file("signdata.json") or {}
-    state = ticker._file("state.json") or {}
+    state = ticker.with_jellyfin(ticker._file("state.json") or {})
     conf = ticker.settings(sign)
     animate, ink = conf["animate"], ticker.Ink(conf["colors"])
     real = {}
@@ -443,9 +460,10 @@ def _settings(d):
     rows = "".join(
         '<div class="card"><label class="tog"><span>%s</span><input type="checkbox" name="c_%s"%s></label>'
         '<canvas width="768" height="128" data-card="%s" role="img" aria-label="%s preview"></canvas>'
-        '<div class="under"><span class="hint" id="n_%s" hidden>Example. Nothing to show right now.</span>'
+        '<div class="under"><span class="hint" id="n_%s" hidden>%s</span>'
         '<button type="button" class="quiet" data-show="%s">Show it now</button></div>%s</div>' % (
-            label, key, " checked" if conf["cards"][key] else "", key, label, key, key, inks(key))
+            label, key, " checked" if conf["cards"][key] else "", key, label, key,
+            QUIET[key], key, inks(key))
         for key, label, _ in ticker.CARDS)
     return (("SLIDERS", _slider("day", "Daytime", conf["day"], 0, 100, "%")
              + _slider("night", "Night, %s to %s" % (hour(NIGHT_START), hour(NIGHT_END)),

@@ -9,7 +9,8 @@ ticker.py — clock and info ticker on the Bluetooth LED sign.
 The clock, with the weather outside, is on most of the time. Every few minutes
 one card scrolls for a minute in its place. Which cards, how often and how
 bright are set on the control panel's /sign page. A new outage, weather alert or
-stream shows right away. At night it's the clock alone, unless something breaks.
+stream shows right away. At night it's the clock, plus whatever is playing,
+unless something breaks.
 
 If live NASCAR is switched on, a race in progress replaces the cards.
 
@@ -40,7 +41,7 @@ import signlink
 import signsky
 import signstocks
 import signweather
-from config import (DATA_DIR, LAT, LON, NIGHT_END, NIGHT_START, SIGN_ADDR,
+from config import (DATA_DIR, JELLYFIN_KEY, JELLYFIN_URL, JELLYFIN_USER, LAT, LON, NIGHT_END, NIGHT_START, SIGN_ADDR,
                     SIGN_BRIGHTNESS, SIGN_CARD_EVERY, SIGN_NIGHT_BRIGHTNESS,
                     SIGN_SPEED, STOCKS_KEY)
 
@@ -384,8 +385,8 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None):
     state = state or {}
     stamp = _when(state.get("generated"))
     fresh = bool(stamp and (now - stamp).total_seconds() < STATE_OLD)
-    if not fresh:
-        state = {}
+    if not fresh:                         # Jellyfin is asked directly, so it stays
+        state = {"jellyfin": state.get("jellyfin")}
     down = sorted((state.get("services") or {}).get("down") or [])
     warn = warning_parts(alerts, now, ink)
     week = forecast_parts(forecast, now, ink)
@@ -466,7 +467,7 @@ class Director:
             if news is None or self.seen.get(name) == news:
                 continue
             self.seen[name] = news
-            if name == "outage" or not (first_look or (night and name == "playing")):
+            if name == "outage" or not first_look:
                 self.news, self.until = (name, parts), now + dt.timedelta(seconds=NEWS_FOR)
         present = {name for name, _, _ in deck}
         # Forget what ended, so it counts as news if it comes back.
@@ -493,7 +494,9 @@ class Director:
             if minute % 3 == 0:
                 return clock
             return ("race", race[0], minute), race[1], False
-        if night or not deck or minute % conf["every"]:
+        if night:                         # only what somebody is watching
+            deck = [c for c in deck if c[0] == "playing"]
+        if not deck or minute % conf["every"]:
             return clock
         if self.slot != minute:       # one card for the whole minute
             # While something is playing, it gets every other turn.
@@ -589,6 +592,8 @@ class Sources:
         self.racing = bool(race)
 
         state = _file("state.json") or {}
+        if conf["cards"]["playing"]:
+            state = with_jellyfin(state)
         args = (state, self.forecast, _file("alerts.json"), now)
         kw = {"sign": sign, "stocks": self.stocks.data}
         show = sign.get("show")
@@ -600,6 +605,21 @@ class Sources:
         else:
             show = None
         return Now(face(state, now, Ink(conf["colors"])), cards(*args, conf=conf, **kw), race, sign, conf, show)
+
+
+def with_jellyfin(state):
+    """state.json is up to five minutes old, so ask Jellyfin itself. It's on
+    this network and answers at once."""
+    if not JELLYFIN_KEY:
+        return state
+    import jellyfin
+    try:
+        got = jellyfin.build(jellyfin.sessions(JELLYFIN_URL, JELLYFIN_KEY), None,
+                             user=JELLYFIN_USER)
+    except (TypeError, ValueError, KeyError, AttributeError) as e:
+        print("jellyfin: %r" % e, file=sys.stderr)
+        return state
+    return {**state, "jellyfin": got}
 
 
 def face(state, now, ink=INK):

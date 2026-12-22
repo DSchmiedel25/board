@@ -212,6 +212,8 @@ def _handle(form, do):
         for key in ("msg_for", "msg_gap"):
             if form.get(key, "").isdigit():
                 new[key], new["guests"] = int(form[key]), "guests" in form
+        if "has_blink" in form:
+            new["blink"] = "blink" in form
         for key in ("from", "to"):
             if form.get(key):
                 new[key] = form[key][:5]
@@ -311,7 +313,7 @@ def cards_now():
     spare = ticker.samples(now, ink)
     out = {"clock": signlink.preview(
         ticker.dim_clock(now) if 0 < ticker.level_at(conf, now) <= ticker.DIM
-        else ticker.face(state, now, ink), True), "pps": conf["pps"]}
+        else ticker.ticking(ticker.face(state, now, ink), now, conf), True, animate), "pps": conf["pps"]}
     for key, _, _ in ticker.CARDS:
         parts = real.get(key) or spare[key]
         out[key] = {**signlink.preview(parts, False, animate), "sample": key not in real,
@@ -623,7 +625,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <p class="hint">At night it's just the clock, plus what's playing, messages, timers and alerts. Rain can wait for morning.</p></details></section>
 <section><details id="d_cards"><summary><h2>What's on the sign</h2></summary>
 <p class="hint">The clock is always there. These take turns with it.</p>
-<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div>
+<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><input type="hidden" name="has_blink" value="1"><label class="tog"><span>Blinking colon</span><input type="checkbox" name="blink"{{BLINK}}></label><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div>
 {{CARDS}}
 <div class="card"><strong>Messages</strong><p class="hint">A new one shows right away, then keeps coming back until it's erased. If several people send one, they take turns.</p>{{MSGTIMES}}
 <label class="tog"><span>Messages from guests<small>The switch for everyone. Each person has their own under Guest links.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label></div>
@@ -726,7 +728,7 @@ def _settings(d):
             ("MSGTIMES", _slider("msg_for", "Shows for", conf["msg_for"], 10, 300, step=10)
              + _slider("msg_gap", "Time between showings", conf["msg_gap"], 10, 1800, step=10)),
             ("PPS", "%g" % conf["pps"]),
-            ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("ANIMATE", " checked" if conf["animate"] else ""))
+            ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("BLINK", " checked" if conf["blink"] else ""), ("ANIMATE", " checked" if conf["animate"] else ""))
 
 
 GAPS = ((0, "No wait"), (60, "1 min"), (300, "5 min"), (900, "15 min"), (1800, "30 min"),

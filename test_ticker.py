@@ -413,7 +413,7 @@ class Settings(Base):
             return ticker.choose(n, self.NOON, ticker.Director())
         usual = ticker.clock_parts(32, self.NOON, "SNOW")
         self.assertEqual(up(0)[0], ("off",))
-        self.assertIs(up(6)[1], usual)
+        self.assertEqual(up(6)[1], usual)
         for level in (1, 5):
             key, parts, still = up(level)
             self.assertEqual((key[0], still), ("clock", True))
@@ -1018,6 +1018,35 @@ class GuestRules(Guests):
 
 
 class Moving(Base):
+    def test_colon_blinks_and_nothing_else_does(self):
+        colon = len(signlink.typeset([("white", ":")]))
+        for animate, temp, word in ((False, 31, "SNOW"), (True, 31, "SUNNY"), (True, None, None)):
+            conf = ticker.settings({"settings": {"animate": animate}})
+            for h in range(24):
+                now = NOW.replace(hour=h, minute=58)
+                still = ticker.clock_parts(temp, now, word)
+                got = ticker.ticking(still, now, conf)
+                self.assertEqual(text(got), text(still))
+                self.assertEqual(got.ms * len(got.frames), 2000)
+                for f in got.frames:
+                    self.assertPicture(f)
+                on, off = got.frames[0], got.frames[-1]
+                n = len(got.frames)
+                # Same moment of the icon, so only the colon can differ.
+                base = (still.frames if n == 4 else [got.columns] * 2)[-1]
+                gone = [x for x in range(96) if off[x] != base[x]]
+                self.assertEqual(len(gone), colon, (h, animate))
+                self.assertTrue(all(d == signlink.DARK for x in gone for d in off[x]))
+                self.assertEqual(sum(d != signlink.DARK for x in gone for d in base[x]), 8)
+        self.assertIs(ticker.ticking(still, now, {**conf, "blink": False}), still)
+        t = {"id": "a", "name": "", "secs": 600, "ends": now.timestamp() + 600}
+        self.assertEqual(len(ticker.ticking(signtimer.beside(t, now), now, conf).frames), 2)
+
+    def test_blink_setting(self):
+        signpage_conf = ticker.settings({"settings": {}})
+        self.assertTrue(signpage_conf["blink"])
+        self.assertFalse(ticker.settings({"settings": {"blink": False}})["blink"])
+
     def test_the_sun_is_round_and_moves(self):
         got = signsky.frames("SUNNY")
         for f in got:

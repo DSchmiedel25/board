@@ -92,12 +92,15 @@ def frames(word, night=False):
     return out
 
 
-def small(word, night=False):
-    """The 11x9 icon from the forecast, centered in 16 rows, for the clock."""
+def small(word, night=False, f=None):
+    """The 11x9 icon from the forecast, centered in 16 rows, for the clock. f
+    picks one of 4 moving frames. The moon and stars hold still."""
     import signweather
     if night and word in ("SUNNY", "PARTLY SUNNY"):
         return [c for c in frames(word, True)[0] if any(d != signlink.DARK for d in c)]
-    rows = ["." * 11] * 3 + signweather.ICONS[word].split() + ["." * 11] * 4
+    rows = ["." * 11] * 3 + (
+        signweather.ICONS[word].split() if f is None else signweather.moving(word, f)
+        ) + ["." * 11] * 4
     return signlink.ink(rows, signweather.PALETTE)
 
 

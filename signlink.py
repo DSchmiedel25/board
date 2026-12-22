@@ -207,11 +207,17 @@ def two_lines(top, bottom):
 
 class Picture(list):
     """Parts, for anything that wants words, that already know how to look.
-    frames, if given, are pictures to cycle through; columns is the still one."""
+    frames, if given, are pictures to cycle through, ms each; columns is the
+    still one. always: move even when the owner has animation turned off."""
 
-    def __init__(self, parts, columns, frames=None):
+    def __init__(self, parts, columns, frames=None, ms=FRAME_MS, always=False):
         super().__init__(parts)
-        self.columns, self.frames = columns, frames
+        self.columns, self.frames, self.ms, self.always = columns, frames, ms, always
+
+
+def moving(parts, animate):
+    """The frames to cycle through, or None."""
+    return getattr(parts, "frames", None) if animate or getattr(parts, "always", False) else None
 
 
 def width(shapes):
@@ -279,16 +285,18 @@ def layout(parts):
     return None
 
 
-def program(frames, scroll=False, speed=50, ms=1000):
-    """Pictures as one upload."""
+def program(frames, scroll=False, speed=50, ms=1000, effect=None):
+    """Pictures as one upload. effect is one of the sign's own, by number."""
+    if effect is None:
+        effect = SCROLL_LEFT if scroll else STATIC
     out = _block(11, struct.pack(">H", len(frames)))
     for columns in frames:
         dots = b"".join(bytes(c[y]) for y in range(HEIGHT) for c in columns)
         out += _block(96, struct.pack(">HHB", WIDTH, HEIGHT, 24) + dots)
     out += _block(7, struct.pack(">BH", 0, ms))
-    if scroll:
+    if effect != STATIC:
         out += _block(9, bytes([speed]))
-    return out + _block(8, bytes([SCROLL_LEFT if scroll else STATIC]))
+    return out + _block(8, bytes([effect]))
 
 
 # ---------------------------------------------------------------- choosing
@@ -424,10 +432,10 @@ def preview(parts, still=False, animate=False):
     """The same arrangement as plain data for a web page to draw."""
     columns, shapes = arrange(parts, still)
     if columns:
-        frames = (getattr(parts, "frames", None) if animate else None) or [columns]
+        frames = moving(parts, animate) or [columns]
         return {"still": True, "width": WIDTH, "shapes": _by_color(frames[0]),
                 "frames": [_by_color(f) for f in frames] if len(frames) > 1 else [],
-                "ms": FRAME_MS}
+                "ms": getattr(parts, "ms", FRAME_MS)}
     out, x = [], 0
     for rgb, rows in shapes:
         if any(rgb):                          # black ones are only gaps
@@ -444,8 +452,8 @@ def show(address, parts, still=False, speed=50, brightness=None, tries=4, animat
     if not ADDRESS.fullmatch(address or ""):
         raise SignError("SIGN_ADDR is not a Bluetooth address: %r" % address)
     if columns:
-        frames = getattr(parts, "frames", None) if animate else None
-        contents = [program(frames or [columns], ms=FRAME_MS if frames else 1000)]
+        frames = moving(parts, animate)
+        contents = [program(frames or [columns], ms=parts.ms if frames else 1000)]
     else:
         contents = encode(_items(shapes), speed=speed)
     _send(address, contents, brightness, tries)

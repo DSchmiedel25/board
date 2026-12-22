@@ -1,44 +1,44 @@
 """
 signsplit.py — two less important cards sharing the LED sign, side by side.
 
-The forecast takes the left and gives up a day or two to make room. Everything
+Two weather notices go together. Otherwise the forecast takes the left and
+gives up a day to make room. Everything
 else has a short two-line version, small enough that any two fit.
 """
 
 import signlink
 
-HALF = (signlink.WIDTH - 5) // 2
+ROOM = signlink.WIDTH - 5             # for the two of them, with a line between
+WIDEST = 47                           # eight small letters
 LINE = (45, 45, 45)
 # Cards that can share, and whether they do unless told otherwise.
 CAN = {"weather": True, "watch": True, "freeze": False, "stocks": False,
        "countdown": False, "nascar": False, "pihole": False}
-# What a watch is about, short enough to sit over the word WATCH.
-SHORT = (("THUNDERSTORM", "STORM"), ("WINTER", "SNOW"), ("SNOW", "SNOW"), ("BLIZZARD", "SNOW"),
-         ("ICE", "ICE"), ("FLOOD", "FLOOD"), ("WIND", "WIND"), ("COLD", "COLD"), ("CHILL", "COLD"),
-         ("FREEZE", "FREEZE"), ("HEAT", "HEAT"), ("FIRE", "FIRE"), ("TROPICAL", "STORM"),
-         ("HURRICANE", "STORM"))
+# What an alert is about, short enough to sit over the word WATCH.
+SHORT = (("THUNDERSTORM", "STORM"), ("WINTER WEATHER", "WINTER"), ("WINTER", "SNOW"),
+         ("SNOW", "SNOW"), ("BLIZZARD", "SNOW"), ("ICE", "ICE"), ("FREEZING", "ICE"),
+         ("FLOOD", "FLOOD"), ("WIND", "WIND"), ("COLD", "COLD"), ("CHILL", "COLD"),
+         ("FREEZE", "FREEZE"), ("FROST", "FROST"), ("HEAT", "HEAT"), ("FIRE", "FIRE"),
+         ("FOG", "FOG"), ("AIR", "AIR"), ("TROPICAL", "STORM"), ("HURRICANE", "STORM"))
 
 
 def small(top, bottom, color):
-    """Two lines no wider than half the sign, or None."""
+    """Two short lines, or None if they're too long to share."""
     top, bottom = top.upper(), bottom.upper()
     rows = signlink.two_lines(top.center(len(bottom)), bottom.center(len(top)))
-    return signlink.ink(rows, signlink.rgb_of(color)) if rows and len(rows[0]) <= HALF else None
+    return signlink.ink(rows, signlink.rgb_of(color)) if rows and len(rows[0]) <= WIDEST else None
 
 
 def watch(name, color):
     word = next((short for key, short in SHORT if key in name), "WEATHER")
-    return small(word, "WATCH", color)
+    return small(word, name.split()[-1], color)
 
 
 def _forecast(draw, room, f=None):
-    """As many days as fit in room."""
-    for n in (2, 1):
-        blocks = draw(n, f)
-        out = [c for b in blocks[:-1] for c in b + signlink.blank(4)] + blocks[-1]
-        if len(out) <= room:
-            return out
-    return None
+    """Two days. Fewer than that isn't worth giving up the third."""
+    a, b = (draw(2, f) + [None])[:2]
+    out = a + signlink.blank(4) + b if b else []
+    return out if 0 < len(out) <= room else None
 
 
 def _join(left, right):
@@ -57,17 +57,27 @@ def pair(deck, halves, draw=None):
     found = {name: parts for name, parts, _ in deck}
     waiting = [n for n in found if halves.get(n)]
     pairs = []
-    if draw and "weather" in found and waiting:
-        pairs.append(("weather", waiting.pop(0)))
-    while len(waiting) > 1:
-        pairs.append((waiting.pop(0), waiting.pop(0)))
+
+    def match(names):
+        """Pair off whoever fits together, first come first."""
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                if a in waiting and b in waiting and len(halves[a]) + len(halves[b]) <= ROOM:
+                    pairs.append((a, b))
+                    waiting.remove(a)
+                    waiting.remove(b)
+    match([n for n in waiting if n.startswith("watch")])      # weather keeps together
+    if draw and "weather" in found:
+        beside = next((n for n in waiting if _forecast(draw, ROOM - len(halves[n]))), None)
+        if beside:
+            pairs.append(("weather", beside))
+            waiting.remove(beside)
+    match(list(waiting))
     made, used = {}, set()
     for a, b in pairs:
         frames = None
         if a == "weather":
-            room = signlink.WIDTH - len(halves[b]) - 5
-            if not _forecast(draw, room):
-                continue
+            room = ROOM - len(halves[b])
             columns = _join(_forecast(draw, room), halves[b])
             frames = [_join(_forecast(draw, room, f), halves[b]) for f in range(4)]
         else:

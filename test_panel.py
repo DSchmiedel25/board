@@ -1,6 +1,7 @@
 """Offline checks for the panel's front door and what it asks of the LED sign."""
 import datetime as dt
 import http.client
+import json
 import os
 import tempfile
 import threading
@@ -9,6 +10,7 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 import control
+import feeds
 import fetch
 import signpage
 import ticker
@@ -20,6 +22,8 @@ class Panel(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         for mod, name, value in ((signpage, "DATA_DIR", tmp.name), (ticker, "DATA_DIR", tmp.name),
+                                 (feeds, "DATA_DIR", tmp.name),
+                                 (fetch, "DEST", os.path.join(tmp.name, "news.json")),
                                  (signpage, "SIGN", os.path.join(tmp.name, "sign.json")),
                                  (ticker, "level_at", lambda conf, now: 50)):
             p = patch.object(mod, name, value)
@@ -71,6 +75,66 @@ class Panel(unittest.TestCase):
         self.assertEqual(show(), "")
         with patch.object(ticker, "level_at", return_value=0):
             self.assertIn("0%", show())
+
+    def test_news_feeds(self):
+        def rss(name, *titles):
+            return ("<rss><channel><title>%s</title>%s</channel></rss>" % (name, "".join(
+                "<item><title>%s</title><link>https://x.example/%s</link></item>" % (t, t[:5])
+                for t in titles))).encode()
+        web = {"https://news.example/feed": rss("Times &amp; Union - Local News", "First story"),
+               "https://site.example": b'<html><LINK rel=alternate type="application/rss+xml" '
+                                       b'href="/rss?a=1&amp;b=2"></html>',
+               "https://site.example/rss?a=1&b=2": rss("", "Second story"),
+               "https://plain.example": b"<html><p>Hi</html>",
+               "https://empty.example": rss("Empty"),
+               "https://big.example": b"x" * (feeds.MAX_BYTES + 1)}
+
+        class Reply:
+            def __init__(self, link):
+                self.url, self.content = link, web.get(link, b"")
+                self.status_code = 200 if link in web else 404
+            __enter__ = lambda self: self
+            __exit__ = lambda self, *a: None
+
+            def iter_content(self, n):
+                return iter([self.content])
+
+            def raise_for_status(self):
+                if self.status_code != 200:
+                    raise fetch.requests.HTTPError("404")
+
+        class Now:                                   # do it here, not in the background
+            def __init__(self, target, daemon):
+                self.start = target
+
+        def do(what, **form):
+            return signpage.handle({"do": what, **form})
+        with patch.object(fetch.requests, "get", lambda link, **kw: Reply(link)), \
+                patch.object(feeds.threading, "Thread", Now), \
+                patch.object(feeds, "NEWS_FEEDS", [("OLD", "https://old.example/feed")]):
+            self.assertEqual(feeds.load(), [("OLD", "https://old.example/feed")])
+            self.assertEqual(do("feed", link=" news.example/feed "), "")
+            self.assertEqual(do("feed", link="https://site.example", name="mine"), "")
+            self.assertEqual([n for n, _ in feeds.load()], ["OLD", "TIMES", "MINE"])
+            self.assertEqual(feeds.failing(), {"OLD"})
+            self.assertIn("Not loading", signpage.page())
+            for link, why in (("news.example/feed", "already"), ("https://plain.example", "isn't a news"),
+                              ("https://empty.example", "isn't a news"), ("https://gone.example", "404"),
+                              ("https://big.example", "too big"), ("file:///etc/passwd", "http"),
+                              ("javascript:alert(1)", ""), ("", "http")):
+                self.assertIn(why, do("feed", link=link) or "accepted!", link)
+            self.assertEqual(do("unfeed", name="MINE"), "")
+
+            def shown():
+                with open(fetch.DEST) as f:
+                    return [i["title"] for i in json.load(f)["items"]]
+            self.assertEqual(shown(), ["First story"])                     # gone right away
+            self.assertIn("taken", do("feed", link="https://site.example", name="old"))
+            for name in ("OLD", "TIMES"):
+                do("unfeed", name=name)
+            self.assertEqual((feeds.load(), shown()), ([], []))            # stays empty
+            self.assertTrue(fetch.headlines())
+            self.assertIn("No feeds yet", signpage.page())
 
     def test_revised_alerts_still_count(self):
         def feature(event, kind):

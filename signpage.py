@@ -255,6 +255,10 @@ def _handle(form, do):
             if form["card"] == "clock":       # and stop a timer that's flashing
                 d["timers"] = [t for t in d.get("timers") or [] if t["ends"] > time.time()]
         return ""
+    if do in ("feed", "unfeed"):
+        import feeds
+        return (feeds.add(form.get("link", ""), form.get("name", "")) if do == "feed"
+                else feeds.remove(form.get("name", "")))
     if do == "countdown":
         name = tidy(form.get("name", ""), MAX_NAME)
         try:
@@ -666,6 +670,16 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <label class="f" for="date">Date</label>
 <input type="date" id="date" name="date" min="{{TODAY}}" required>
 {{PREVIEW}}<button>Add countdown</button></form></details></section>
+<section><details id="d_feeds"><summary><h2>News feeds</h2></summary>
+<p class="hint">Used by the sign and your wall board. The sign shows one headline at a time.</p>{{FEEDS}}
+<form method="post" action="/sign">
+<input type="hidden" name="do" value="feed">
+<label class="f" for="link">Link</label>
+<input type="text" id="link" name="link" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" maxlength="500" placeholder="https://example.com/feed" required>
+<label class="f" for="fname">Short name (optional)</label>
+<input type="text" id="fname" name="name" maxlength="12" autocomplete="off">
+<p class="hint">A site's main page often works too. Checking it takes a few seconds.</p>
+<button>Add feed</button></form></details></section>
 <section><details id="d_guests"><summary><h2>Guest links</h2></summary>
 <p class="hint">Lets someone send messages from anywhere, and nothing else. Anyone who has the link can use it.</p>{{GUESTS}}
 <form method="post" action="/sign">
@@ -693,6 +707,15 @@ def _item(title, small, do, button, name=""):
             '<input type="hidden" name="do" value="%s"><input type="hidden" name="name" value="%s">'
             '<button class="quiet" aria-label="%s %s">%s</button></form></div>' % (
                 e(title), e(small), do, e(name), button, e(title), button))
+
+
+def _feeds():
+    import feeds
+    down = feeds.failing()
+    return "".join(_item(name, ("Not loading. " if name in down else "")
+                         + re.sub(r"^https?://(www\.)?", "", link)[:60],
+                         "unfeed", "Remove", name) for name, link in feeds.load()) or (
+        '<p class="hint">No feeds yet.</p>')
 
 
 def _time(secs):
@@ -845,7 +868,7 @@ def page(err=""):
                 ("clock", "Clock"), ("now", "Weather"), ("weather", "Forecast"), ("stocks", "Stocks")))),
             ("PRESETS", "".join('<button type="button" class="quiet" data-min="%d" aria-label="%d minutes">%d</button>' % (
                 m, m, m) for m in (5, 10, 15, 30, 60))),
-            ("NOW", up), ("LIST", rows), ("GUESTS", _guests()),
+            ("NOW", up), ("FEEDS", _feeds()), ("LIST", rows), ("GUESTS", _guests()),
             ("PREVIEW", PREVIEW), ("PICKER", PICKER), ("CUSTOM", CUSTOM), ("SCRIPT", SCRIPT), ("OWNER", OWNER_SCRIPT), *_settings(d), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
             ("COLORS", _chips("color", [(c, c.capitalize()) for c in COLORS], "white")),
             ("STAY", _chips("stay", STAY, "30")), ("TODAY", today.isoformat())):

@@ -29,7 +29,8 @@ from xml.etree import ElementTree as ET
 
 import requests
 
-from config import (NEWS_FEEDS, NEWS_KEEP, NEWS_MAX_AGE_HOURS, DATA_DIR,
+import feeds
+from config import (NEWS_KEEP, NEWS_MAX_AGE_HOURS, DATA_DIR,
                     LAT, LON)
 
 try:
@@ -223,15 +224,14 @@ def write_alerts():
     os.replace(tmp, ALERTS)
 
 
-def main():
-    os.makedirs(DATA_DIR, exist_ok=True)
-    write_alerts()
-    prev = load_previous()
+def headlines():
+    """Read every feed and write news.json. False if nothing at all came back."""
+    prev, listed = load_previous(), feeds.load()
     now = time.time()
     floor = now - NEWS_MAX_AGE_HOURS * 3600
 
     by_source, failed = {}, []
-    for label, url in NEWS_FEEDS:
+    for label, url in listed:
         try:
             r = requests.get(url, timeout=TIMEOUT, headers=UA)
             r.raise_for_status()
@@ -250,7 +250,7 @@ def main():
     # time. Straight chronological order lets whichever outlet posts most
     # often own the panel; round-robin means the card is never one masthead.
     merged, seen_url, seen_fp = [], set(), set()
-    order = [lbl for lbl, _u in NEWS_FEEDS if lbl in by_source]
+    order = [lbl for lbl, _u in listed if lbl in by_source]
     depth = max((len(v) for v in by_source.values()), default=0)
     for i in range(depth):
         if len(merged) >= NEWS_KEEP:
@@ -274,12 +274,21 @@ def main():
                 break
 
     doc = {"ts": int(now), "items": merged, "sources": order, "failed": failed}
-    tmp = DEST + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(doc, f, separators=(",", ":"))
-    os.replace(tmp, DEST)          # atomic: the page never reads a half file
+    with feeds.lock():
+        # One removed while this was reading stays removed.
+        kept = {lbl for lbl, _u in feeds.load()}
+        doc["items"] = [i for i in merged if i["source"] in kept]
+        doc["sources"] = [lbl for lbl in order if lbl in kept]
+        doc["failed"] = [lbl for lbl in failed if lbl in kept]
+        feeds.write("news.json", doc)     # atomic: the page never reads a half file
     print("wrote %d headlines to %s" % (len(merged), DEST))
-    if failed and not merged:
+    return bool(merged or not failed)
+
+
+def main():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    write_alerts()
+    if not headlines():
         sys.exit(1)
 
 

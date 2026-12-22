@@ -171,7 +171,7 @@ Edit at `:8081/layout`. Gallery uploads and per-photo framing at `:8081/gallery`
 | Racing | 3 dirt tracks and 3 NASCAR series |
 | Weather | Now, three-day forecast, and NWS alerts |
 | Radar | Rain moving in, with the three tracks pinned |
-| Wire | Headlines from `NEWS_FEEDS` |
+| Wire | Headlines from the feeds picked at `:8081/sign`, or `NEWS_FEEDS` until then |
 | Now playing | Jellyfin, only while something streams |
 | Services | Uptime Kuma health |
 | Pi-hole | Share of DNS blocked today, and traffic |

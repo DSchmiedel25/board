@@ -42,6 +42,7 @@ MTU = 185
 MAX_SHAPES = 150                      # what fits the sign's 7280-byte buffer
 STATIC, SCROLL_LEFT = 0, 3
 WIDTH, HEIGHT, BUFFER = 96, 16, 7280
+QUICK = 1200                          # bytes that load too fast to see
 FRAME_MS = 300                        # each picture of an animation
 LETTER, WORD, SECTION = 1, 5, 14      # gaps, in dots
 EMOJI_GAP = 3                         # text mode can't make a gap of 2
@@ -285,6 +286,53 @@ def layout(parts):
     return None
 
 
+def as_letters(columns):
+    """A still picture as text-mode shapes in the very same places, or None if
+    it can't be. That's an eighth of the data, and changes on the real sign in
+    a few hundredths of a second instead of most of one. Each shape is a run
+    of columns up to 16 wide in one color, with a dark column to either side."""
+    whole = []                            # [first column, one past the last, color]
+    for x, column in enumerate(columns):
+        lit = {dot for dot in column if dot != DARK}
+        if len(lit) > 1:
+            return None
+        if lit:
+            rgb = lit.pop()
+            if whole and whole[-1][1] == x:
+                if whole[-1][2] != rgb:
+                    return None
+                whole[-1][1] = x + 1
+            else:
+                whole.append([x, x + 1, rgb])
+    runs = []                             # joined where they fit in one shape
+    for start, end, rgb in whole:
+        if end - start > 16:
+            return None
+        if runs and runs[-1][2] == rgb and end - runs[-1][0] <= 16:
+            runs[-1][1] = end
+        else:
+            runs.append([start, end, rgb])
+    if not runs:
+        return None
+    # A margin of one dot can't be made, but a dot to the side it can.
+    left, right = runs[0][0], len(columns) - runs[-1][1]
+    shift = next((s for s in (0, 1, -1) if 1 not in (left + s, right - s)
+                  and left + s >= 0 and right - s >= 0), None)
+    if shift is None or any(b[0] - a[1] == 2 for a, b in zip(runs, runs[1:])):
+        return None                       # nor can a gap of two
+
+    def margin(n):
+        return _spacer(n + 1) if n else []
+    out, at = margin(left + shift), None
+    for start, end, rgb in runs:
+        if at is not None:
+            out += _spacer(start - at)
+        out.append((rgb, ["".join("1" if c[y] != DARK else "0" for c in columns[start:end])
+                          for y in range(HEIGHT)]))
+        at = end
+    return out + margin(right - shift)
+
+
 def program(frames, scroll=False, speed=50, ms=1000, effect=None):
     """Pictures as one upload. effect is one of the sign's own, by number."""
     if effect is None:
@@ -447,7 +495,7 @@ def preview(parts, still=False, animate=False):
 def show(address, parts, still=False, speed=50, brightness=None, tries=4, animate=False,
          hide=False):
     """parts = [(color name, text), ...]. Raises OSError if it didn't land.
-    hide keeps the sign dark while it loads, and needs the brightness to go
+    hide keeps the sign dark through a slow load, and needs the brightness to go
     back to. Otherwise it blinks a play icon, about half a second a picture."""
     columns, shapes = arrange(parts, still)
     if not columns and not shapes:
@@ -456,10 +504,13 @@ def show(address, parts, still=False, speed=50, brightness=None, tries=4, animat
         raise SignError("SIGN_ADDR is not a Bluetooth address: %r" % address)
     if columns:
         frames = moving(parts, animate)
-        contents = [program(frames or [columns], ms=parts.ms if frames else 1000)]
+        letters = None if frames else as_letters(columns)
+        contents = encode(_items(letters), still=True) if letters else [
+            program(frames or [columns], ms=parts.ms if frames else 1000)]
     else:
         contents = encode(_items(shapes), speed=speed)
-    _send(address, contents, brightness, tries, hide and brightness is not None)
+    _send(address, contents, brightness, tries, hide
+          and brightness is not None and sum(map(len, contents)) > QUICK)
 
 
 def dim(address, level):

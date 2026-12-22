@@ -106,6 +106,17 @@ def small(word, night=False, f=None):
     return signlink.ink(rows, signweather.PALETTE)
 
 
+PLAIN = {"SUNNY": (255, 200, 0), "PARTLY SUNNY": (255, 200, 0), "RAIN": (0, 160, 255),
+         "STORMS": (255, 200, 0), "ICE": (160, 0, 255)}
+
+
+def plain(word, night=False, f=None):
+    """The small icon in one color, without dark columns at its sides."""
+    moon = night and word in ("SUNNY", "PARTLY SUNNY")
+    rgb = (255, 240, 180) if moon else PLAIN.get(word, (255, 255, 255))
+    return [[rgb if sum(d) > 200 else signlink.DARK for d in c] for c in small(word, night, f)]
+
+
 def now_picture(parts, word, night, temp, color, feels, wind, small_print="white"):
     """Icon, temperature, then two small lines."""
     lines = signlink.two_lines("FEELS %d" % feels, "WIND %d" % wind)

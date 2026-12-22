@@ -1205,7 +1205,7 @@ class Moving(Base):
             with patch.object(ticker, "is_dark", return_value=dark):
                 for word in signweather.ICONS:
                     got = [ticker.clock_parts(31, NOW.replace(minute=m), word) for m in range(10, 15)]
-                    icons = [signsky.small(word, dark, m % 4) for m in range(10, 15)]
+                    icons = [signsky.plain(word, dark, m % 4) for m in range(10, 15)]
                     self.assertEqual(len({len(i) for i in icons}), 1, word)     # stays put
                     for a, b in zip(icons, icons[1:]):
                         self.assertNotEqual(a, b, (word, dark))
@@ -1223,6 +1223,49 @@ class Moving(Base):
         timer = lambda n: ("clock", (("white", "12:01    "), ("orange", "%d MIN" % n)), True)
         self.assertFalse(ticker.only_degrees(timer(4), timer(5)))
 
+    def drawn(self, shapes):
+        """What the sign makes of text-mode shapes: trimmed, one dot apart."""
+        out = []
+        for i, (rgb, rows) in enumerate(shapes):
+            self.assertLessEqual(len(rows[0]), 16)
+            self.assertTrue(any(r[0] == "1" for r in rows) and any(r[-1] == "1" for r in rows))
+            out += (signlink.blank(1) if i else []) + signlink.ink(rows, rgb)
+        return out
+
+    def test_letters_come_out_the_same(self):
+        def same(columns):
+            shapes = signlink.as_letters(columns)
+            if not shapes:
+                return False
+            got = self.drawn(shapes)
+            self.assertEqual(len(got), 96)
+            self.assertIn(columns, (got, got[1:] + got[:1], got[-1:] + got[:-1]))
+            return True
+        for dark in (True, False):                # every clock there can be
+            with patch.object(ticker, "is_dark", return_value=dark):
+                for h in range(24):
+                    for m in range(h % 3, 60, 7):
+                        now = NOW.replace(hour=h, minute=m)
+                        for word in signweather.ICONS:
+                            for temp in (-12, 5, 34, 101):
+                                got = ticker.clock_parts(temp, now, word)
+                                got = getattr(got, "columns", None) or signlink.layout(got)
+                                self.assertTrue(same(got), (h, m, word, temp, dark))
+        for m in range(60):
+            self.assertTrue(same(signlink.arrange(ticker.dim_clock(NOW.replace(minute=m)), True)[0]))
+        self.assertTrue(same(ticker.watch_parts("WINTER STORM WATCH", NOW, NOW).columns))
+        same(ticker.watch_parts("WIND ADVISORY", NOW, NOW).columns)     # right if it can be at all
+        self.assertFalse(same(ticker.samples(NOW)["weather"].columns))           # too many colors
+        self.assertFalse(same(signlink.blank(96)))
+
+    def test_quick_loads_arent_hidden(self):
+        sent = []
+        with patch.object(signlink, "_send", lambda a, c, b, t, hide: sent.append((sum(map(len, c)), hide))):
+            for parts in (ticker.clock_parts(34, NOW, "SUNNY"), ticker.samples(NOW)["weather"]):
+                signlink.show("AA:BB:CC:DD:EE:FF", parts, still=True, brightness=50, hide=True)
+        self.assertLess(sent[0][0], 1000)
+        self.assertEqual([h for _, h in sent], [False, True])
+
     def test_dark_while_it_loads(self):
         log, fail = [], []
 
@@ -1235,6 +1278,7 @@ class Moving(Base):
                 if fail:
                     raise fail.pop()
         with patch.object(signlink, "Link", Link), patch.object(signlink, "_dial"), \
+                patch.object(signlink, "QUICK", 0), \
                 patch.object(signlink.time, "sleep"):
             def show(**kw):
                 log.clear()

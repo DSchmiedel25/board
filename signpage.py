@@ -115,6 +115,9 @@ def _handle(form, do):
         for key in ("day", "night", "clock", "scrolls"):
             if form.get(key, "").isdigit():
                 new[key] = int(form[key])
+        for key in ("from", "to"):
+            if form.get(key):
+                new[key] = form[key][:5]
         new["secs"] = {k: int(form["t_" + k]) for k, _, _ in ticker.CARDS
                        if form.get("t_" + k, "").isdigit()}
         with changing() as d:
@@ -368,7 +371,7 @@ section{background:var(--panel);border-radius:14px;padding:16px;margin-bottom:16
 label.f,legend{display:block;font-size:15px;color:var(--slate);margin:14px 0 6px}
 legend{margin-top:0}
 fieldset{border:0;margin-top:16px}
-input[type=text],input[type=date]{width:100%;min-height:48px;padding:11px 12px;font:inherit;
+input[type=text],input[type=date],input[type=time]{width:100%;min-height:48px;padding:11px 12px;font:inherit;
   color:var(--dust);background:var(--sunk);border:1px solid var(--rail);border-radius:10px;
   color-scheme:dark}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -403,6 +406,7 @@ button.quiet{width:auto;white-space:nowrap;min-height:44px;margin:0;padding:0 14
 input[type=color]{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:36px;padding:0;border:2px solid var(--rail);border-radius:9px;background:none;cursor:pointer}
 input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
 .chips .own span input{position:static;opacity:1;width:32px;height:28px}
+.hours{display:flex;gap:12px;margin:8px 0 12px}.hours label{flex:1;min-width:0;color:var(--slate);font-size:15px}.hours input{margin-top:6px;-webkit-appearance:none;appearance:none}
 .sl{margin-bottom:14px}.card .sl{margin:12px 0 0}.sl div{display:flex;justify-content:space-between;gap:12px}
 .sl input{width:100%;height:44px;accent-color:var(--sodium)}
 #saved{position:sticky;bottom:12px;z-index:5;text-align:center;font-weight:600;color:#12100c;background:#7ddc78;border-radius:11px;margin-bottom:16px}
@@ -433,7 +437,8 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 {{PREVIEW}}<button>Send to sign</button></form></section>
 <form id="settings" method="post" action="/sign">
 <input type="hidden" name="do" value="settings">
-<section><h2>Brightness</h2>{{SLIDERS}}<p class="hint">0% is completely dark.</p></section>
+<section><h2>Brightness</h2>{{SLIDERS}}<p class="hint">0% is completely dark.</p><div class="hours">{{NIGHT}}</div>
+<p class="hint">At night it's just the clock, plus what's playing, messages and alerts.</p></section>
 <section><h2>What's on the sign</h2>
 <p class="hint">The clock is always there. These take turns with it.</p>
 <div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas>{{CLOCKTIME}}{{CLOCKINKS}}</div>
@@ -500,11 +505,8 @@ def _slider(name, label, value, low, high, unit="", step=1):
 def _settings(d):
     import signlink
     import ticker
-    from config import NIGHT_END, NIGHT_START
     conf = ticker.settings(d)
 
-    def hour(h):
-        return "%d %s" % (h % 12 or 12, "AM" if h % 24 < 12 else "PM")
     def inks(card):
         out = ""
         for slot, (label, usual) in ticker.SLOTS.items():
@@ -531,8 +533,9 @@ def _settings(d):
             + '<p class="hint" id="l_%s" hidden></p>' % key, inks(key))
         for key, label, _ in ticker.CARDS)
     return (("SLIDERS", _slider("day", "Daytime", conf["day"], 0, 100, "%")
-             + _slider("night", "Night, %s to %s" % (hour(NIGHT_START), hour(NIGHT_END)),
-                       conf["night"], 0, 100, "%")),
+             + _slider("night", "Night", conf["night"], 0, 100, "%")),
+            ("NIGHT", "".join('<label>%s<input type="time" name="%s" value="%s" required></label>' % (
+                label, key, conf[key]) for key, label in (("from", "Night starts"), ("to", "Night ends")))),
             ("CARDS", rows), ("CLOCKINKS", inks("clock")), ("CLOCKTIME", _slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)),
             ("PPS", "%g" % conf["pps"]),
             ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("ANIMATE", " checked" if conf["animate"] else ""))

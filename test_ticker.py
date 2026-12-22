@@ -422,6 +422,27 @@ class Settings(Base):
         self.assertEqual(ticker.choose(n, self.NOON, ticker.Director())[0], ("off",))
         self.assertEqual(ticker.choose(n, self.NOON.replace(hour=23), ticker.Director())[0][0], "clock")
 
+    def test_night_hours(self):
+        def nights(conf):
+            return [h for h in range(24) if ticker.is_night(self.NOON.replace(hour=h), conf)]
+        usual = [0, 1, 2, 3, 4, 5, 22, 23]
+        self.assertEqual(nights(None), usual)
+        self.assertEqual(nights(ticker.settings(None)), usual)
+        signpage.handle({"do": "settings", "from": "23:30", "to": "08:00"})
+        conf = ticker.settings(signpage.load())
+        self.assertEqual((conf["from"], conf["to"]), ("23:30", "08:00"))
+        self.assertFalse(ticker.is_night(self.NOON.replace(hour=23, minute=29), conf))
+        self.assertTrue(ticker.is_night(self.NOON.replace(hour=23, minute=30), conf))
+        self.assertTrue(ticker.is_night(self.NOON.replace(hour=7, minute=59), conf))
+        self.assertFalse(ticker.is_night(self.NOON.replace(hour=8, minute=0), conf))
+        self.assertIn('name="from" value="23:30"', signpage.page())
+        signpage.handle({"do": "settings", "from": "01:00", "to": "09:00"})
+        self.assertEqual(nights(ticker.settings(signpage.load())), list(range(1, 9)))
+        signpage.handle({"do": "settings", "from": "", "to": "99:99"})      # junk
+        conf = ticker.settings(signpage.load())
+        self.assertEqual((conf["from"], conf["to"]), ("01:00", "06:00"))
+        self.assertEqual(nights({"from": "05:00", "to": "05:00"}), [])
+
     def test_timing_the_scroll(self):
         dots = signlink.travel(ticker.SCROLL_TEST)
         self.assertGreater(dots, 200)

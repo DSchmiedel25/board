@@ -179,8 +179,13 @@ def _countdown(target, now):
     return {0: "TODAY", 1: "TOMORROW"}.get(days, "%d DAYS" % days)
 
 
-def is_night(now):
-    return now.hour >= NIGHT_START or now.hour < NIGHT_END
+def is_night(now, conf=None):
+    """By the hours picked for the sign, or without conf the board's own."""
+    conf = conf or {"from": "%02d:00" % (NIGHT_START % 24), "to": "%02d:00" % (NIGHT_END % 24)}
+    at, start, end = now.strftime("%H:%M"), conf["from"], conf["to"]
+    if start <= end:                      # the same time twice means no night
+        return start <= at < end
+    return at >= start or at < end
 
 
 # ---------------------------------------------------------------- cards
@@ -391,12 +396,17 @@ def settings(sign):
     def seconds(key):
         v = secs.get(key, 60)
         return max(10, min(300, int(v))) if isinstance(v, (int, float)) else 60
+    def hour(key, default):
+        v = s.get(key)
+        ok = isinstance(v, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v)
+        return v if ok else "%02d:00" % (default % 24)
     pps = s.get("pps")
     pps = max(4, min(200, float(pps))) if isinstance(pps, (int, float)) else SIGN_DOTS_A_SECOND
     # Older settings had "a card every N minutes", each lasting one of them.
     wait = (number("every", SIGN_CARD_EVERY, 2, 15) - 1) * 60
     return {"day": number("day", SIGN_BRIGHTNESS, 0, 100),
             "night": number("night", SIGN_NIGHT_BRIGHTNESS, 0, 100),
+            "from": hour("from", NIGHT_START), "to": hour("to", NIGHT_END),
             "clock": number("clock", wait, 10, 900),
             "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60, "test": 180},
             "pps": pps, "scrolls": number("scrolls", 2, 1, 4),
@@ -487,7 +497,7 @@ class Director:
         """(key, parts, still). The sign is only touched when key changes."""
         conf = conf or settings(None)
         clock = (("clock", tuple(clock)), clock, True)
-        night = is_night(now)
+        night = is_night(now, conf)
 
         first_look = not self.seen
         for name, parts, news in deck:
@@ -678,7 +688,7 @@ def face(state, now, ink=INK):
 
 
 def level_at(conf, now):
-    return conf["night" if is_night(now) else "day"]
+    return conf["night" if is_night(now, conf) else "day"]
 
 
 def fade_of(level):

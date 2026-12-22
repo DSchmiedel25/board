@@ -12,6 +12,7 @@ Links live in guests.json beside this file. They are deliberately not in
 DATA_DIR: nginx serves that directory to the whole network.
 """
 
+import datetime as dt
 import fcntl
 import hmac
 import html
@@ -117,12 +118,12 @@ def send(token, form, now=None):
     text = signpage.tidy(form.get("text", ""), MAX_TEXT)
     if not text:
         return "Type a message first. The sign can only show the emoji offered here."
-    from config import NIGHT_END, NIGHT_START
-    hour = time.localtime(now).tm_hour
+    import ticker
+    night = ticker.is_night(dt.datetime.fromtimestamp(now), ticker.settings(signpage.load()))
     g = find(token)
     if not g:
         return "This link has been turned off."
-    if not g.get("night") and (hour >= NIGHT_START or hour < NIGHT_END):
+    if not g.get("night") and night:
         return "The sign is asleep for the night. Try again in the morning."
     if signpage.load().get("off"):
         return "The sign is turned off right now. Try again later."

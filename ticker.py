@@ -7,8 +7,7 @@ ticker.py — clock and info ticker on the Bluetooth LED sign.
     python3 ticker.py --loop      # what ticker.service runs
 
 The clock, with the weather outside, is on most of the time. Every few minutes
-one card scrolls for a minute in its place. Which cards, how often and how
-bright are set on the control panel's /sign page. A new outage, weather alert or
+one card takes its place. Which cards, for how long and how bright are set on the control panel's /sign page. A new outage, weather alert or
 stream shows right away. At night it's the clock, plus whatever is playing,
 unless something breaks.
 
@@ -59,7 +58,7 @@ FLAGS = {1: ("green", "GREEN"), 2: ("yellow", "CAUTION"), 3: ("red", "RED FLAG")
 SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
-NEWS_FOR = 45                         # seconds a new outage or stream holds
+NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
 RETRY = 30                            # after the sign couldn't be reached
 FORECAST_EVERY, FORECAST_OLD = 1800, 6 * 3600
 EVENING = 19                          # forecast starts from tomorrow after this
@@ -362,6 +361,11 @@ CARDS = [
 ]
 
 
+def base(name):
+    """"countdown 2" -> "countdown", but "weather 2" is a card of its own."""
+    return "countdown" if name.startswith("countdown") else name
+
+
 def settings(sign):
     """What the settings page saved, with anything missing or odd made sane."""
     s = (sign or {}).get("settings") or {}
@@ -370,9 +374,17 @@ def settings(sign):
         v = s.get(key, default)
         return max(low, min(high, int(v))) if isinstance(v, (int, float)) else default
     chosen = s.get("cards") or {}
+    secs = s.get("secs") if isinstance(s.get("secs"), dict) else {}
+
+    def seconds(key):
+        v = secs.get(key, 60)
+        return max(10, min(300, int(v))) if isinstance(v, (int, float)) else 60
+    # Older settings had "a card every N minutes", each lasting one of them.
+    wait = (number("every", SIGN_CARD_EVERY, 2, 15) - 1) * 60
     return {"day": number("day", SIGN_BRIGHTNESS, 0, 100),
             "night": number("night", SIGN_NIGHT_BRIGHTNESS, 0, 100),
-            "every": number("every", SIGN_CARD_EVERY, 2, 15),
+            "clock": number("clock", wait, 10, 900),
+            "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60},
             "animate": bool(s.get("animate", False)),
             "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
@@ -413,8 +425,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None):
 def cards(*args, conf=None, **kw):
     """The ones that are switched on."""
     on = (conf or settings(kw.get("sign")))["cards"]
-    return [c for c in all_cards(*args, **kw) if on.get(c[0].split(" 1")[0].replace(
-        "countdown 2", "countdown"), True)]
+    return [c for c in all_cards(*args, **kw) if on.get(base(c[0]), True)]
 
 
 def samples(now, ink=INK):
@@ -453,7 +464,8 @@ class Director:
     def __init__(self):
         self.seen = {}                # card name -> news last announced
         self.turn = 0
-        self.slot = self.card = None
+        self.card = None              # (name, parts, when it went up)
+        self.clock_at = None          # when the clock last came back
         self.news, self.until = None, None
 
     def pick(self, now, clock, deck, race, message=None, conf=None, show=None):
@@ -468,21 +480,26 @@ class Director:
                 continue
             self.seen[name] = news
             if name == "outage" or not first_look:
-                self.news, self.until = (name, parts), now + dt.timedelta(seconds=NEWS_FOR)
+                self.news = (name, parts)
+                self.until = now + dt.timedelta(
+                    seconds=max(NEWS_LEAST, conf["secs"].get(base(name), 60)))
         present = {name for name, _, _ in deck}
         # Forget what ended, so it counts as news if it comes back.
         self.seen = {k: v for k, v in self.seen.items() if k in present or k == ""}
         self.seen[""] = True
 
-        if show and 0 <= now.timestamp() - show["at"] < NEWS_FOR:    # asked for
+        if show and 0 <= now.timestamp() - show["at"] < conf["secs"][show["card"]]:
+            self.card, self.clock_at = None, now.timestamp()          # asked for
             return ("show", show["card"], show["at"]), show["parts"], False
 
         if self.until and now < self.until and self.news[0] in present:
+            self.card, self.clock_at = None, now.timestamp()
             return ("news", self.news[0], self.until), self.news[1], False
 
         # Someone typed this and is waiting to see it, so it shows at any hour.
         # Every third minute is still the clock.
         if message and message["sent"] <= now.timestamp() < message["until"]:
+            self.card, self.clock_at = None, now.timestamp()
             third, part = divmod(int((now.timestamp() - message["sent"]) // 60), 3)
             if part == 2:
                 return clock
@@ -494,20 +511,29 @@ class Director:
             if minute % 3 == 0:
                 return clock
             return ("race", race[0], minute), race[1], False
+
         if night:                         # only what somebody is watching
             deck = [c for c in deck if c[0] == "playing"]
-        if not deck or minute % conf["every"]:
+        ts = now.timestamp()
+        if self.card:
+            name, parts, began = self.card
+            if ts - began < conf["secs"][base(name)] - 1 and name in {c[0] for c in deck}:
+                return ("card", name, began), parts, False
+            self.card, self.clock_at = None, ts
+        if self.clock_at is None:
+            self.clock_at = ts
+        if not deck or ts - self.clock_at < conf["clock"] - 1:
             return clock
-        if self.slot != minute:       # one card for the whole minute
-            # While something is playing, it gets every other turn.
-            playing = [c for c in deck if c[0] == "playing"]
-            others = [c for c in deck if c[0] != "playing"]
-            if playing and (self.turn % 2 == 0 or not others):
-                self.card = playing[0]
-            else:
-                self.card = others[(self.turn // 2 if playing else self.turn) % len(others)]
-            self.slot, self.turn = minute, self.turn + 1
-        return ("card", minute), self.card[1], False
+        # While something is playing, it gets every other turn.
+        playing = [c for c in deck if c[0] == "playing"]
+        others = [c for c in deck if c[0] != "playing"]
+        if playing and (self.turn % 2 == 0 or not others):
+            card = playing[0]
+        else:
+            card = others[(self.turn // 2 if playing else self.turn) % len(others)]
+        self.turn += 1
+        self.card = (card[0], card[1], ts)
+        return ("card", card[0], ts), card[1], False
 
 
 # ---------------------------------------------------------------- gathering
@@ -597,7 +623,7 @@ class Sources:
         args = (state, self.forecast, _file("alerts.json"), now)
         kw = {"sign": sign, "stocks": self.stocks.data}
         show = sign.get("show")
-        if show and 0 <= now.timestamp() - show["at"] < NEWS_FOR:
+        if show and 0 <= now.timestamp() - show["at"] < conf["secs"].get(show["card"], 0):
             real = {c[0]: c[1] for c in reversed(all_cards(*args, **kw))}
             key = show["card"]
             parts = real.get(key) or real.get(key + " 1") or samples(now, Ink(conf["colors"])).get(key)

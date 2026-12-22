@@ -106,9 +106,11 @@ def _handle(form, do):
         new = {"cards": {k: "c_" + k in form for k, _, _ in ticker.CARDS},
                "animate": "animate" in form,
                "colors": {k: form.get("k_" + k, "").lower() for k in ticker.SLOTS}}
-        for key in ("day", "night", "every"):
+        for key in ("day", "night", "clock"):
             if form.get(key, "").isdigit():
                 new[key] = int(form[key])
+        new["secs"] = {k: int(form["t_" + k]) for k, _, _ in ticker.CARDS
+                       if form.get("t_" + k, "").isdigit()}
         with changing() as d:
             d["settings"] = {**(d.get("settings") or {}), **new}
             d["settings"] = ticker.settings(d)
@@ -276,8 +278,10 @@ OWNER_SCRIPT = r"""
       for (const k in shown){ const p = all[k]; if (!p) continue; const note = document.getElementById("n_" + k);
         if (note) note.hidden = !p.sample; delete p.sample; shown[k].set(p); } } catch (e) {} }
   form.querySelector(".save").hidden = true;
-  form.addEventListener("input", e => { const o = document.getElementById("v_" + e.target.name);
-    if (o) o.textContent = e.target.value + o.dataset.unit; });
+  form.addEventListener("input", e => { const o = document.getElementById("v_" + e.target.name.replaceAll(" ", "_"));
+    if (!o) return; const v = +e.target.value, m = Math.floor(v / 60), s = v % 60;
+    o.textContent = o.dataset.unit ? v + o.dataset.unit
+      : [m && m + " min", s && s + " sec"].filter(Boolean).join(" "); });
   form.addEventListener("change", async () => { if (await send(new FormData(form), "Saved")) look(); });
   let soon = 0;
   form.querySelectorAll("input[data-slot]").forEach(c => {
@@ -354,7 +358,7 @@ button.quiet{width:auto;white-space:nowrap;min-height:44px;margin:0;padding:0 14
 input[type=color]{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:36px;padding:0;border:2px solid var(--rail);border-radius:9px;background:none;cursor:pointer}
 input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
 .chips .own span input{position:static;opacity:1;width:32px;height:28px}
-.sl{margin-bottom:14px}.sl div{display:flex;justify-content:space-between;gap:12px}
+.sl{margin-bottom:14px}.card .sl{margin:12px 0 0}.sl div{display:flex;justify-content:space-between;gap:12px}
 .sl input{width:100%;height:44px;accent-color:var(--sodium)}
 #saved{position:sticky;bottom:12px;z-index:5;text-align:center;font-weight:600;color:#12100c;background:#7ddc78;border-radius:11px;margin-bottom:16px}
 #saved:not(:empty){padding:12px}
@@ -386,8 +390,8 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <section><h2>Brightness</h2>{{SLIDERS}}</section>
 <section><h2>What's on the sign</h2>
 <p class="hint">The clock is always there. These take turns with it.</p>
-<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas>{{CLOCKINKS}}</div>
-{{CARDS}}{{EVERY}}
+<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas>{{CLOCKTIME}}{{CLOCKINKS}}</div>
+{{CARDS}}
 <label class="tog"><span>Animate the weather icon<small>If the sign shows a play icon instead, turn this off.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
 </section><button class="save">Save settings</button></form>
 <p id="saved" role="status"></p>
@@ -428,10 +432,18 @@ def _item(title, small, do, button, name=""):
                 e(title), e(small), do, e(name), button, e(title), button))
 
 
-def _slider(name, label, value, low, high, unit):
-    return ('<div class="sl"><div><label for="s_%s">%s</label><output id="v_%s" data-unit="%s">%d%s'
-            '</output></div><input type="range" id="s_%s" name="%s" min="%d" max="%d" value="%d"></div>'
-            % (name, label, name, unit, value, unit, name, name, low, high, value))
+def _time(secs):
+    m, s = divmod(secs, 60)
+    return " ".join(x for x in ("%d min" % m if m else "", "%d sec" % s if s else "") if x)
+
+
+def _slider(name, label, value, low, high, unit="", step=1):
+    """unit "" means seconds, shown as minutes and seconds."""
+    key = name.replace(" ", "_")
+    return ('<div class="sl"><div><label for="s_%s">%s</label><output id="v_%s" data-unit="%s">%s'
+            '</output></div><input type="range" id="s_%s" name="%s" min="%d" max="%d" step="%d" value="%d"></div>'
+            % (key, label, key, unit, "%d%s" % (value, unit) if unit else _time(value),
+               key, name, low, high, step, value))
 
 
 def _settings(d):
@@ -461,14 +473,15 @@ def _settings(d):
         '<div class="card"><label class="tog"><span>%s</span><input type="checkbox" name="c_%s"%s></label>'
         '<canvas width="768" height="128" data-card="%s" role="img" aria-label="%s preview"></canvas>'
         '<div class="under"><span class="hint" id="n_%s" hidden>%s</span>'
-        '<button type="button" class="quiet" data-show="%s">Show it now</button></div>%s</div>' % (
+        '<button type="button" class="quiet" data-show="%s">Show it now</button></div>%s%s</div>' % (
             label, key, " checked" if conf["cards"][key] else "", key, label, key,
-            QUIET[key], key, inks(key))
+            QUIET[key], key,
+            _slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10), inks(key))
         for key, label, _ in ticker.CARDS)
     return (("SLIDERS", _slider("day", "Daytime", conf["day"], 0, 100, "%")
              + _slider("night", "Night, %s to %s" % (hour(NIGHT_START), hour(NIGHT_END)),
                        conf["night"], 0, 100, "%")),
-            ("CARDS", rows), ("CLOCKINKS", inks("clock")), ("EVERY", _slider("every", "Minutes between cards", conf["every"], 2, 15, "")),
+            ("CARDS", rows), ("CLOCKINKS", inks("clock")), ("CLOCKTIME", _slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)),
             ("ANIMATE", " checked" if conf["animate"] else ""))
 
 

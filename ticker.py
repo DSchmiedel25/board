@@ -231,7 +231,8 @@ def clock_parts(temp, now, word=None, ink=INK):
         left, right = (signlink.typeset([p]) for p in parts)
         # It holds still, since every load puts the sign out for a moment, but
         # each minute brings its next picture.
-        icon = signsky.small(word, is_dark(now), now.minute % 4)
+        # One color, so the whole clock can go as letters, which load at once.
+        icon = signsky.plain(word, is_dark(now), now.minute % 4)
         room = signlink.WIDTH - len(left) - len(right) - len(icon) - 3
         if room >= 3:
             return signlink.Picture(parts, left + signlink.blank(room) + icon

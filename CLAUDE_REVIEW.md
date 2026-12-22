@@ -39,23 +39,19 @@ In ticker.choose(), completed timer flashes alternate between the normal/inverte
 
 That may defeat the whole low-pixel night strategy. Please verify on the real panel. A safer night behavior may be to make BOTH completion frames sparse/red and flash by changing the pixel pattern rather than lighting a full 96x16 inverse frame.
 
-### 2. Guest endpoint has no send rate limit
-
-The token entropy is strong, but once a legitimate link is shared or leaked, the current tests explicitly allow repeated sends with no cooldown. Consider a lightweight per-token throttle (for example one accepted send every 5-15 seconds) while keeping previews responsive.
-
-### 3. Owner panel trust model / CSRF
+### 2. Owner panel trust model / CSRF
 
 The README correctly says never publish port 8081 because the owner panel has no password. Please review whether trusted-LAN-only is sufficient. A cross-origin HTML form can still POST to a local service even when JavaScript cannot read the response. If worth the complexity, consider same-origin validation and/or a CSRF token. Do not over-engineer unless the actual exposure justifies it.
 
-### 4. NASCAR live polling during a race
+### 3. NASCAR live polling during a race
 
 Sources.look() fetches the live NASCAR feed every ticker loop while self.racing is true, which is roughly every 10 seconds. LIVE_IDLE=60 only limits idle polling. This may be intentional for flag/lap responsiveness. Confirm whether 10 seconds is acceptable to the undocumented source and whether failed refreshes should retain prior live state longer.
 
-### 5. dim(parts) assumes non-empty input
+### 4. dim(parts) assumes non-empty input
 
 ticker.dim() indexes small[0]. Current callers appear to provide populated parts, so this may be safe today. Please confirm there is no reachable empty-list path. A defensive early return for empty parts would make future cards safer.
 
-### 6. Simultaneous interrupt precedence
+### 5. Simultaneous interrupt precedence
 
 Please reason through and ideally test:
 - timer final minute + outage
@@ -67,19 +63,19 @@ Please reason through and ideally test:
 
 Current high-level precedence appears to be: off/0% -> timer takeover -> Director logic (show/news/message/race/card/clock). That means timer takeover wins over everything. This may be exactly right; it should just be intentional and tested.
 
-### 7. Show it now while timer takeover is active
+### 6. Show it now while timer takeover is active
 
 Because timer takeover happens before Director.pick(), a last-minute or finished timer can block a manual show-now card until the timer leaves takeover state. Confirm the owner page makes that understandable rather than looking like the button failed.
 
-### 8. Card frequency versus duration
+### 7. Card frequency versus duration
 
 Cards have per-card display duration, but long-term usefulness would improve if some cards also had a minimum revisit interval. Examples: weather-now frequent, 3-day forecast less frequent, Pi-hole infrequent, countdowns infrequent, stocks conditional, race cards more frequent on race day. This is a future enhancement, not a required rewrite.
 
-### 9. CI
+### 8. CI
 
 A lookup for .github/workflows returned 404, so there does not appear to be GitHub Actions CI. Consider a minimal workflow that runs: python3 -m unittest on push and pull request, assuming no tests require real Bluetooth hardware or secrets.
 
-### 10. Minor cleanup
+### 9. Minor cleanup
 
 The top docstring in ticker.py repeats the state.json / forecast / NASCAR explanation. Harmless, easy cleanup.
 
@@ -127,3 +123,233 @@ Please leave one of these conclusions after review:
 - Behavior change proposed — describe the exact visible LED-sign behavior change before implementing it.
 
 If making changes, preserve existing behavior where possible, run the full unittest suite, and add tests for any change in timer priority, guest behavior, dim mode, interrupts or scheduler timing.
+
+## Suggestion box — fun / optional ideas
+
+These are optional future ideas, not required fixes. Prioritize usefulness and keep the clock dominant. Do not add calendar features.
+
+### Animated transitions between pages/cards
+
+Use a short 0.5-1.5 second transition when switching from one normal card/page to the next.
+
+Possible transitions:
+- horizontal wipe
+- center-out reveal
+- pixel dissolve
+- scan line
+- subtle glitch/static flicker
+- checkered-flag wipe for race content
+- rain/snow transition into weather
+- tiny car driving across before NASCAR/dirt cards
+- heart transition before girlfriend messages
+- satellite pass before Starlink/network content
+
+Suggested setting:
+- Off
+- Subtle
+- Fun
+
+Urgent alerts should be able to skip the transition and appear immediately.
+
+Because this sign is not a normal framebuffer, transitions can be implemented as short multi-frame Picture animations rather than true compositing of old/new screens.
+
+### Fun animations
+
+Good fits for 96x16:
+- bouncing ball
+- Pac-Man-style chase
+- Knight Rider scanner
+- Matrix-style rain
+- snowfall
+- fireworks
+- lightning flash
+- moon/cloud animation
+- sunrise/sunset
+- Christmas tree/lights
+- Halloween pumpkin/ghost
+- checkered flag
+- green/yellow/red race flag animations
+- tiny race car driving across
+- UFO/dinosaur/ghost easter eggs
+- bouncing DVD-style dot/logo
+- animated equalizer
+- Wi-Fi bars dropping during an outage
+- satellite/dish animation for Starlink status
+
+Prefer event-driven animations instead of constant animation.
+
+Examples:
+- checkered flag after a NASCAR finish
+- snow animation when snow starts
+- fireworks at midnight New Year's
+- heart animation before girlfriend messages
+- quick startup animation when the sign reconnects
+- caution animation on NASCAR yellow
+- countdown celebration when a countdown reaches zero
+
+### Idle / screensaver behavior
+
+If there is no active message, alert, timer, race, or especially useful card, optionally run a 5-10 second fun animation once in a while, then return to the clock.
+
+This should be rare enough that the panel still feels like an information display rather than a toy.
+
+### RSS / news feeds
+
+Add a generic RSS/Atom engine instead of hard-coding each feed.
+
+Potential categories:
+- Tech / AI / cybersecurity
+- General breaking news
+- Local Capital Region news
+- Motorsports
+- Space/science
+- Custom feeds entered from /sign
+
+Recommended behavior:
+- only show recent headlines
+- deduplicate similar stories
+- strip source boilerplate
+- cap scrolling length
+- remember already-shown headlines
+- optionally show one headline every 15-30 minutes
+- support per-feed enable/disable
+- support per-feed frequency
+- preview each feed card
+- allow Show it now
+
+A breaking-news-only mode may be more useful than constantly rotating headlines.
+
+### Girlfriend / guest reactions
+
+Since the guest link is currently only being shared with Dave's girlfriend, abuse/rate limiting is not a priority.
+
+Optional guest reaction buttons:
+- heart
+- kiss
+- laugh
+- angry face
+- celebration
+
+Each reaction could trigger a short themed animation before the message.
+
+Could also support quick canned messages/reactions without typing.
+
+### Mini-scenes / modes
+
+Add one-tap scenes that temporarily change enabled cards, brightness, animation style, and rotation behavior.
+
+Examples:
+- Race Night
+  - prioritize race cards
+  - use checkered/race transitions
+  - suppress stocks
+  - show green/yellow/checkered animations
+- Christmas
+  - snowflakes
+  - Christmas countdown
+  - festive transitions
+- Quiet Night
+  - minimal red-only clock
+  - timers/messages/urgent alerts only
+  - no novelty animations
+- Storm Mode
+  - emphasize weather alerts
+  - rain/lightning animations
+  - suppress low-value cards
+- Party
+  - more frequent fun animations
+  - brighter colors
+  - less utility clutter
+
+### Weather personality
+
+Optional weather-reactive visuals:
+- rain streaks
+- snowflakes
+- lightning
+- drifting clouds
+- sunrise/sunset transitions
+- moon phase
+- freeze effect
+- storm warning animation
+
+Also consider useful weather cards beyond generic forecast:
+- snow accumulation forecast
+- air quality
+- UV
+- pollen
+- road-condition alerts if a reliable feed exists
+
+### Race-day enhancements
+
+Ideas:
+- race countdown animation in final hour
+- green flag sweep
+- yellow caution pulse
+- red flag flash
+- white flag animation
+- checkered finish animation
+- halfway / 10-to-go / final-lap milestones
+- post-race winner card
+- dirt-track event-day emphasis
+
+### Network / home-status visuals
+
+Potential event cards or animations:
+- Internet down
+- Internet restored
+- Starlink online/offline
+- Pi-hole paused/down
+- Jellyfin unavailable
+- multiple active Jellyfin streams
+- service recovery animation
+- optional internet-speed snapshot
+- optional home network/device status
+
+Prefer state-change alerts over constant "everything is fine" cards.
+
+### Media / music
+
+If media metadata is available:
+- artist/title card
+- animated equalizer
+- album/track transition
+- new movie/show added to Jellyfin
+- active-stream count
+
+### Package / travel / practical cards
+
+Optional future ideas:
+- package delivery status
+- delivery approaching
+- commute/travel time
+- sunrise/sunset
+- power outage / UPS runtime
+- local closures
+- road-condition alert
+
+Only add these if data sources are reliable and they do not clutter the rotation.
+
+### Mini-games / interactive toys
+
+Potential phone-controlled extras:
+- Pong
+- Snake
+- simple reaction game
+- one-button runner
+- pixel race
+
+Keep these completely optional and separate from normal sign behavior.
+
+### Design principle
+
+The panel should gain more possible behavior without showing more clutter all the time.
+
+Prefer:
+- event-driven
+- conditional
+- short
+- visually bold
+- easy to read from across the room
+- themed transitions only when appropriate
+- instant bypass for urgent alerts

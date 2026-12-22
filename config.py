@@ -138,6 +138,10 @@ SYS_WAN_HOST = "1.1.1.1"
 SYS_TAILSCALE = True                  # read `tailscale status` if installed
 SYS_NET_EVERY = 60                    # seconds between pings
 
+# Bluetooth LED sign driven by ticker.py. Blank SIGN_ADDR leaves it off.
+SIGN_ADDR = ""
+SIGN_SPEED = 50                       # scroll speed, 0-100
+
 try:
     from local_config import *          # noqa: F401,F403  (overrides above)
 except ImportError:

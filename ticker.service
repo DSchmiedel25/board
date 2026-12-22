@@ -1,0 +1,15 @@
+[Unit]
+Description=Race ticker on the Bluetooth LED sign
+After=network-online.target bluetooth.service pixoo.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jellyfin
+WorkingDirectory=/home/jellyfin/board
+ExecStart=/usr/bin/python3 /home/jellyfin/board/ticker.py --loop
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

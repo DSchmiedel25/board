@@ -32,6 +32,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import sys
 import time
 
@@ -69,6 +70,42 @@ ALERTS_OLD = 3600
 GAP = " " * 4                         # between sections of a scrolling card
 
 
+# Every color that can be picked: name on the settings page, and the usual one.
+# None means it follows the news: temperature, or how serious an alert is.
+SLOTS = {
+    "clock.time": ("Time", "white"), "clock.temp": ("Temperature", None),
+    "now.temp": ("Temperature", None), "now.text": ("Feels like, wind", "white"),
+    "weather.day": ("Days", "white"), "weather.high": ("Highs", "#ff6e00"),
+    "weather.low": ("Lows", "#008cff"),
+    "warning.text": ("Alert", None),
+    "playing.label": ("Label", "purple"), "playing.title": ("Title", "white"),
+    "playing.sub": ("Episode or year", "cyan"),
+    "stocks.label": ("Label", "white"), "stocks.up": ("Up", "green"),
+    "stocks.down": ("Down", "red"),
+    "countdown.days": ("Number", "orange"), "countdown.name": ("Name", "white"),
+    "outage.text": ("Outage", "red"),
+    "race.names": ("Drivers", "white"), "race.places": ("Places", "orange"),
+    "nascar.race": ("Race", "yellow"), "nascar.days": ("Countdown", "green"),
+    "nascar.date": ("Date", "white"),
+    "dirt.track": ("Track", "orange"),
+    "pihole.label": ("Label", "white"), "pihole.text": ("Number", "green"),
+}
+
+
+class Ink:
+    """ink("clock.time") -> the color picked for it, or its usual one."""
+
+    def __init__(self, picked=None):
+        self.picked = {k: v for k, v in (picked or {}).items()
+                       if k in SLOTS and re.fullmatch(r"#[0-9a-f]{6}", str(v)) and v != "#000000"}
+
+    def __call__(self, slot, usual=None):
+        return self.picked.get(slot) or usual or SLOTS[slot][1]
+
+
+INK = Ink()
+
+
 def _when(s):
     try:
         t = dt.datetime.fromisoformat(str(s))
@@ -88,7 +125,7 @@ def _last_name(vehicle):
     return name
 
 
-def race_parts(live, now):
+def race_parts(live, now, ink=INK):
     """(key, parts) while a race is on, else None. A new key sends at once."""
     live = live or {}
     flag = FLAGS.get(live.get("flag_state"))
@@ -115,8 +152,8 @@ def race_parts(live, now):
         parts.append(("white", "%s LAP %s/%s    " % (
             series, live.get("lap_number") or 0, live["laps_in_race"])))
     for v in cars:
-        parts.append(("orange", "%d " % v["running_position"]))
-        parts.append(("white", _last_name(v) + GAP))
+        parts.append((ink("race.places"), "%d " % v["running_position"]))
+        parts.append((ink("race.names"), _last_name(v) + GAP))
     return ("race", live.get("race_id"), live["flag_state"]), parts
 
 
@@ -146,13 +183,13 @@ def is_night(now):
 #
 # Each returns parts, [(color, text), ...], or [] when it has nothing to say.
 
-def clock_parts(temp, now, word=None):
+def clock_parts(temp, now, word=None, ink=INK):
     """Time on the left, temperature on the right, and the sky between them if
     there's room."""
     t = "%d:%02d %s" % (now.hour % 12 or 12, now.minute, now.strftime("%p"))
     if temp is None:
-        return [("white", t)]
-    parts = [("white", t), (warmth(temp), "%d\u00b0" % temp)]
+        return [(ink("clock.time"), t)]
+    parts = [(ink("clock.time"), t), (ink("clock.temp", warmth(temp)), "%d\u00b0" % temp)]
     if word:
         left, right = (signlink.typeset([p]) for p in parts)
         icon = signsky.small(word, is_night(now))
@@ -183,7 +220,7 @@ def warmth(temp):
     return "cyan" if temp <= 32 else "orange" if temp >= 80 else "green"
 
 
-def now_parts(wx, now):
+def now_parts(wx, now, ink=INK):
     """Conditions right now, from the board's own weather."""
     if not wx or None in (wx.get("temp"), wx.get("code")):
         return []
@@ -192,10 +229,11 @@ def now_parts(wx, now):
     night = now.hour >= 19 or now.hour < 6
     label = "CLEAR" if night and word == "SUNNY" else word
     parts = [(color, "NOW %d %s FEELS %d WIND %d%s" % (temp, label, feels, wind, GAP))]
-    return signsky.now_picture(parts, word, night, temp, warmth(temp), feels, wind)
+    return signsky.now_picture(parts, word, night, temp, ink("now.temp", warmth(temp)),
+                               feels, wind, ink("now.text"))
 
 
-def forecast_parts(doc, now):
+def forecast_parts(doc, now, ink=INK):
     """Two still pictures of three days each. In the evening it starts from
     tomorrow, since today is mostly over."""
     day = (doc or {}).get("daily") or {}
@@ -212,52 +250,53 @@ def forecast_parts(doc, now):
         drawn.append((name, word, hi, lo))
         words.append((color, "%s %d/%d %s%s" % (
             name, hi, lo, word + (" %d%%" % pct if wet and pct else ""), GAP)))
-    return [signlink.Picture(words[i:i + 3], signweather.draw(drawn[i:i + 3]))
+    return [signlink.Picture(words[i:i + 3], signweather.draw(
+        drawn[i:i + 3], [signlink.rgb_of(ink("weather." + k)) for k in ("day", "high", "low")]))
             for i in (0, 3)]
 
 
-def countdown_parts(name, date, now):
+def countdown_parts(name, date, now, ink=INK):
     """A big number beside "DAYS TO / CHRISTMAS", or scrolling if it's long."""
     days = (dt.date.fromisoformat(date) - now.date()).days
     name = str(name).strip().upper()
     if days < 0 or not name:
         return []
     if days == 0:
-        return [("yellow", name), ("white", " IS TODAY!" + GAP)]
+        return [(ink("countdown.days"), name), (ink("countdown.name"), " IS TODAY!" + GAP)]
     unit = "DAY TO" if days == 1 else "DAYS TO"
-    parts = [("orange", "%d " % days), ("white", "%s %s%s" % (unit, name, GAP))]
+    parts = [(ink("countdown.days"), "%d " % days), (ink("countdown.name"), "%s %s%s" % (unit, name, GAP))]
     small = signlink.two_lines(unit, name)
     if small:
-        columns = (signlink.typeset([("orange", str(days))]) + signlink.blank(5)
-                   + signlink.ink(small, signlink.COLORS["white"]))
+        columns = (signlink.typeset([(ink("countdown.days"), str(days))]) + signlink.blank(5)
+                   + signlink.ink(small, signlink.rgb_of(ink("countdown.name"))))
         if len(columns) <= signlink.WIDTH:
             return signlink.Picture(parts, signlink.centered(columns))
     return parts
 
 
-def countdown_cards(sign, now):
+def countdown_cards(sign, now, ink=INK):
     """The two nearest dates set on the control panel."""
     out = []
     for c in sorted((sign or {}).get("countdowns") or [], key=lambda c: c["date"]):
-        parts = countdown_parts(c["name"], c["date"], now)
+        parts = countdown_parts(c["name"], c["date"], now, ink)
         if parts:
             out.append(("countdown %d" % (len(out) + 1), parts, None))
     return out[:2]
 
 
-def playing_parts(jf):
+def playing_parts(jf, ink=INK):
     jf = jf or {}
     if not jf.get("playing") or jf.get("paused"):
         return []
-    parts = [("purple", "NOW PLAYING    "), ("white", str(jf["title"]).upper()[:60] + GAP)]
+    parts = [(ink("playing.label"), "NOW PLAYING    "), (ink("playing.title"), str(jf["title"]).upper()[:60] + GAP)]
     if jf.get("sub"):
-        parts.append(("cyan", str(jf["sub"]).upper()[:30] + GAP))
+        parts.append((ink("playing.sub"), str(jf["sub"]).upper()[:30] + GAP))
     if jf.get("streams", 1) > 1:
         parts.append(("orange", "+%d MORE    " % (jf["streams"] - 1)))
     return parts
 
 
-def warning_parts(doc, now):
+def warning_parts(doc, now, ink=INK):
     if now.timestamp() - ((doc or {}).get("ts") or 0) > ALERTS_OLD:
         return []
     names = []
@@ -266,25 +305,26 @@ def warning_parts(doc, now):
         name = a["event"].upper()
         if not (ends and ends < now) and name not in names:
             names.append(name)
-    return [("red" if "WARNING" in n else "orange", n + GAP) for n in names[:3]]
+    return [(ink("warning.text", "red" if "WARNING" in n else "orange"), n + GAP)
+            for n in names[:3]]
 
 
-def nascar_parts(nascar, now):
+def nascar_parts(nascar, now, ink=INK):
     rows = [(t, r) for r in (nascar or {}).get("rows") or []
             if (t := _race_time(r, now))]
     if not rows:
         return []
     t, r = min(rows, key=lambda x: x[0])
     where = " AT " + r["venue"] if r.get("venue") else ""
-    parts = [("yellow", "%s%s    " % (r["label"], where)),
-             ("green", _countdown(t, now) + GAP),
-             ("white", ("%s %s" % (r["date"], r["time"])).upper() + GAP)]
+    parts = [(ink("nascar.race"), "%s%s    " % (r["label"], where)),
+             (ink("nascar.days"), _countdown(t, now) + GAP),
+             (ink("nascar.date"), ("%s %s" % (r["date"], r["time"])).upper() + GAP)]
     if r.get("net"):
         parts.append(("cyan", r["net"] + GAP))
     return parts
 
 
-def dirt_parts(dirt):
+def dirt_parts(dirt, ink=INK):
     dirt = dirt or {}
     state, track = dirt.get("state"), str(dirt.get("track") or "").upper()
     if state in (None, "unknown") or track in ("", "SEASON OVER"):
@@ -293,15 +333,15 @@ def dirt_parts(dirt):
         return [("red", "%s RAINED OUT    " % track)]
     color = {"racing": "green", "watch": "yellow"}.get(state, "white")
     tail = " ".join(str(dirt.get(k) or "") for k in ("countdown", "label")).strip()
-    return [("orange", track + GAP), (color, tail + GAP)]
+    return [(ink("dirt.track"), track + GAP), (color, tail + GAP)]
 
 
-def pihole_parts(ph):
+def pihole_parts(ph, ink=INK):
     if not (ph or {}).get("total"):
         return []
     if not ph.get("enabled", True):
         return [("red", "PI-HOLE IS PAUSED    ")]
-    return [("white", "PI-HOLE "), ("green", "%d%% BLOCKED TODAY    " % round(ph.get("pct") or 0))]
+    return [(ink("pihole.label"), "PI-HOLE "), (ink("pihole.text"), "%d%% BLOCKED TODAY    " % round(ph.get("pct") or 0))]
 
 
 # key, name on the settings page, on unless told otherwise
@@ -333,34 +373,37 @@ def settings(sign):
             "night": number("night", SIGN_NIGHT_BRIGHTNESS, 0, 100),
             "every": number("every", SIGN_CARD_EVERY, 2, 15),
             "animate": bool(s.get("animate", False)),
-            "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS}}
+            "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
+            "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
 
 
 def all_cards(state, forecast, alerts, now, sign=None, stocks=None):
     """[(key, parts, news)] for everything with something to say, wanted or not.
     news identifies something worth interrupting for, or is None."""
+    ink = Ink(settings(sign)["colors"])
     state = state or {}
     stamp = _when(state.get("generated"))
     fresh = bool(stamp and (now - stamp).total_seconds() < STATE_OLD)
     if not fresh:
         state = {}
     down = sorted((state.get("services") or {}).get("down") or [])
-    warn = warning_parts(alerts, now)
-    week = forecast_parts(forecast, now)
+    warn = warning_parts(alerts, now, ink)
+    week = forecast_parts(forecast, now, ink)
     out = [
-        ("outage", [("red", "DOWN: %s    " % ", ".join(down[:4]))] if down else [],
+        ("outage", [(ink("outage.text"), "DOWN: %s    " % ", ".join(down[:4]))] if down else [],
          tuple(down)),
-        ("warning", warn, tuple(warn)),
-        ("now", now_parts(state.get("weather"), now), None),
-        ("playing", playing_parts(state.get("jellyfin")),
+        ("warning", warn, tuple(words for _, words in warn)),
+        ("now", now_parts(state.get("weather"), now, ink), None),
+        ("playing", playing_parts(state.get("jellyfin"), ink),
          (state.get("jellyfin") or {}).get("title")),
         ("weather", week[0], None),
         ("weather 2", week[1], None),
-        ("stocks", signstocks.parts(stocks, now, GAP), None),
-        *countdown_cards(sign, now),
-        ("dirt", dirt_parts(state.get("dirt")), None),
-        ("nascar", nascar_parts(state.get("nascar"), now), None),
-        ("pihole", pihole_parts(state.get("pihole")), None),
+        ("stocks", signstocks.parts(
+            stocks, now, GAP, tuple(ink("stocks." + k) for k in ("label", "up", "down"))), None),
+        *countdown_cards(sign, now, ink),
+        ("dirt", dirt_parts(state.get("dirt"), ink), None),
+        ("nascar", nascar_parts(state.get("nascar"), now, ink), None),
+        ("pihole", pihole_parts(state.get("pihole"), ink), None),
         ("stale", [] if fresh else [("orange", "BOARD NOT UPDATING    ")], None),
     ]
     return [c for c in out if c[1]]
@@ -373,29 +416,31 @@ def cards(*args, conf=None, **kw):
         "countdown 2", "countdown"), True)]
 
 
-def samples(now):
+def samples(now, ink=INK):
     """Stand-ins for cards with nothing to say, so they can still be previewed."""
     days = [(now + dt.timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
     week = forecast_parts({"daily": {
         "time": days, "weather_code": [2, 61, 73, 0, 95, 3, 2],
         "temperature_2m_max": [41, 48, 30, 35, 52, 44, 40],
         "temperature_2m_min": [28, 35, 19, 21, 38, 33, 29],
-        "precipitation_probability_max": [0, 80, 70, 0, 60, 10, 0]}}, now)
+        "precipitation_probability_max": [0, 80, 70, 0, 60, 10, 0]}}, now, ink)
     return {
-        "now": now_parts({"temp": 34, "feels": 27, "wind": 12, "code": 73}, now),
+        "now": now_parts({"temp": 34, "feels": 27, "wind": 12, "code": 73}, now, ink),
         "weather": week[0], "weather 2": week[1] or week[0],
-        "warning": [("red", "WINTER STORM WARNING    ")],
-        "playing": playing_parts({"playing": True, "title": "Movie title", "sub": "2024"}),
+        "warning": [(ink("warning.text", "red"), "WINTER STORM WARNING    ")],
+        "playing": playing_parts({"playing": True, "title": "Movie title", "sub": "2024"}, ink),
         "stocks": signstocks.parts({"at": now.timestamp(), "up": [["ABC", 9.4], ["XYZ", 7.1]],
-                                    "down": [["DEF", -8.2], ["QRS", -6.5]]}, now, GAP),
+                                    "down": [["DEF", -8.2], ["QRS", -6.5]]}, now, GAP,
+                                   tuple(ink("stocks." + k) for k in ("label", "up", "down"))),
         "countdown": countdown_parts("Christmas", "%d-12-25" % (
-            now.year + (now.month == 12 and now.day > 25)), now),
-        "outage": [("red", "DOWN: SERVICE NAME    ")],
+            now.year + (now.month == 12 and now.day > 25)), now, ink),
+        "outage": [(ink("outage.text"), "DOWN: SERVICE NAME    ")],
         "race": [("green", "GREEN    "), ("white", "CUP LAP 42/267    "),
-                 ("orange", "1 "), ("white", "LEADER    ")],
-        "nascar": [("yellow", "CUP AT TRACK    "), ("green", "9 DAYS    ")],
-        "dirt": [("orange", "TRACK    "), ("white", "2D 4H TO GATES    ")],
-        "pihole": pihole_parts({"total": 1, "pct": 21}),
+                 (ink("race.places"), "1 "), (ink("race.names"), "LEADER    ")],
+        "nascar": [(ink("nascar.race"), "CUP AT TRACK    "), (ink("nascar.days"), "9 DAYS    "),
+                   (ink("nascar.date"), "SUN 2:30 PM    ")],
+        "dirt": [(ink("dirt.track"), "TRACK    "), ("white", "2D 4H TO GATES    ")],
+        "pihole": pihole_parts({"total": 1, "pct": 21}, ink),
     }
 
 
@@ -538,7 +583,7 @@ class Sources:
             if self.racing or self.live_at is None or clock - self.live_at >= LIVE_IDLE:
                 self.live, self.live_at = _web(LIVE_URL, "nascar live"), clock
             try:
-                race = race_parts(self.live, now)
+                race = race_parts(self.live, now, Ink(conf["colors"]))
             except (TypeError, ValueError, KeyError, AttributeError, IndexError) as e:
                 print("nascar live changed shape? %r" % e, file=sys.stderr)
         self.racing = bool(race)
@@ -550,20 +595,21 @@ class Sources:
         if show and 0 <= now.timestamp() - show["at"] < NEWS_FOR:
             real = {c[0]: c[1] for c in reversed(all_cards(*args, **kw))}
             key = show["card"]
-            parts = real.get(key) or real.get(key + " 1") or samples(now).get(key)
+            parts = real.get(key) or real.get(key + " 1") or samples(now, Ink(conf["colors"])).get(key)
             show = {**show, "parts": parts} if parts else None
         else:
             show = None
-        return Now(face(state, now), cards(*args, conf=conf, **kw), race, sign, conf, show)
+        return Now(face(state, now, Ink(conf["colors"])), cards(*args, conf=conf, **kw), race, sign, conf, show)
 
 
-def face(state, now):
+def face(state, now, ink=INK):
     """The clock, with the weather if the board's is recent."""
     stamp = _when((state or {}).get("generated"))
     fresh = stamp and (now - stamp).total_seconds() < STATE_OLD
     wx = ((state or {}).get("weather") or {}) if fresh else {}
     code = wx.get("code")
-    return clock_parts(wx.get("temp"), now, sky(code)[1] if code is not None else None)
+    return clock_parts(wx.get("temp"), now, sky(code)[1] if code is not None else None,
+                       ink)
 
 
 def loop():

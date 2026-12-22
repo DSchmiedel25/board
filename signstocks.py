@@ -92,10 +92,10 @@ class Movers:
         return False
 
 
-def parts(data, now, gap="    "):
+def parts(data, now, gap="    ", colors=("white", "green", "red")):
     if not data or now.timestamp() - data["at"] > OLD:
         return []
-    out = [("white", "MOVERS" + gap)]
-    for color, key in (("green", "up"), ("red", "down")):
+    out = [(colors[0], "MOVERS" + gap)]
+    for color, key in ((colors[1], "up"), (colors[2], "down")):
         out += [(color, "%s %+.1f%%%s" % (s, p, gap)) for s, p in data.get(key) or []]
     return out if len(out) > 1 else []

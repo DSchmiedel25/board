@@ -114,6 +114,11 @@ def encode(items, still=False, speed=50):
     return shapes, text + _block(8, bytes([STATIC if still else SCROLL_LEFT]))
 
 
+def rgb_of(name):
+    """A name from COLORS, or "#rrggbb"."""
+    return COLORS[name] if name in COLORS else tuple(bytes.fromhex(name[1:]))
+
+
 def clean(text):
     return "".join(c if c in GLYPHS or c in EMOJI else "?" for c in str(text).upper())
 
@@ -135,7 +140,7 @@ def compose(parts):
     together. One space is a word gap, two or more a section gap."""
     out, shape, spaces = [], None, 0
     for name, text in parts:
-        rgb = COLORS[name]
+        rgb = rgb_of(name)
         for ch in clean(text):
             if ch == " ":
                 spaces += 1
@@ -234,7 +239,7 @@ def typeset(parts, letter=LETTER, word=WORD):
                 palette, rows = COLOR[ch]
                 out += ink(rows, palette)
             else:
-                out += ink(_trim(_rows(ch)), COLORS[name])
+                out += ink(_trim(_rows(ch)), rgb_of(name))
             spaces, last = 0, ch
     return out
 

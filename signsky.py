@@ -96,11 +96,11 @@ def small(word, night=False):
     return signlink.ink(rows, signweather.PALETTE)
 
 
-def now_picture(parts, word, night, temp, color, feels, wind):
+def now_picture(parts, word, night, temp, color, feels, wind, small_print="white"):
     """Icon, temperature, then two small lines."""
     lines = signlink.two_lines("FEELS %d" % feels, "WIND %d" % wind)
     rest = (signlink.typeset([(color, "%d\u00b0" % temp)]) + signlink.blank(4)
-            + signlink.ink(lines, W))
+            + signlink.ink(lines, signlink.rgb_of(small_print)))
     out = []
     for icon in frames(word, night):
         columns = icon + signlink.blank(4) + rest

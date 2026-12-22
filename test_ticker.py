@@ -290,6 +290,36 @@ class Settings(Base):
         for key, p in got.items():
             self.assertTrue(p["shapes"], key)
 
+    def test_colors(self):
+        everything = {"k_" + k: "#010203" for k in ticker.SLOTS}
+        self.assertEqual(signpage.handle({"do": "settings", **everything}), "")
+        ink = ticker.Ink(ticker.settings(signpage.load())["colors"])
+        self.assertEqual(set(ink.picked), set(ticker.SLOTS))
+
+        def used(parts):
+            columns, shapes = signlink.arrange(parts, True)
+            return {dot for c in columns for dot in c} if columns else {rgb for rgb, _ in shapes}
+        plain = ticker.samples(NOW)
+        for slot in ticker.SLOTS:                 # each really changes its card
+            one, card = ticker.Ink({slot: "#010203"}), slot.split(".")[0]
+            if card == "clock":
+                got = ticker.clock_parts(31, NOW, "SNOW", one)
+            else:
+                got = ticker.samples(NOW, one)[card]
+                self.assertNotIn((1, 2, 3), used(plain[card]), slot)
+            self.assertIn((1, 2, 3), used(got), slot)
+        self.assertEqual(ticker.Ink({"clock.time": "#000000", "clock.temp": "red",
+                                     "x": "#111111"}).picked, {})
+        signpage.handle({"do": "settings"})
+        self.assertEqual(ticker.settings(signpage.load())["colors"], {})
+
+    def test_custom_message_color(self):
+        for color, own, want in (("custom", "#FF69B4", "#ff69b4"), ("custom", "#000000", "white"),
+                                 ("custom", "nope", "white"), ("red", "#ff69b4", "red")):
+            signpage.handle({"do": "message", "text": "hi", "color": color, "custom": own})
+            self.assertEqual(signpage.load()["message"]["color"], want)
+        self.assertEqual(signlink.rgb_of("#ff69b4"), (255, 105, 180))
+
     def test_switched_off_cards_stay_off(self):
         on = {"cards": {**{k: False for k, _, _ in ticker.CARDS}, "countdown": True}}
         sign = {"countdowns": [{"name": "A", "date": "2027-01-01"}, {"name": "B", "date": "2027-02-01"}]}

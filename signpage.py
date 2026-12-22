@@ -11,6 +11,7 @@ import fcntl
 import html
 import json
 import os
+import re
 import time
 from contextlib import contextmanager
 
@@ -61,13 +62,20 @@ def tidy(text, limit):
     return " ".join(text.split())[:limit].strip()
 
 
+def color_of(form):
+    """One of the names, or a "#rrggbb" from the custom picker. Never black."""
+    color, own = form.get("color"), str(form.get("custom", "")).lower()
+    if color == "custom" and re.fullmatch(r"#[0-9a-f]{6}", own) and own != "#000000":
+        return own
+    return color if color in COLORS else "white"
+
+
 def post(text, color, minutes, sender="", now=None):
     """Put a message up. Returns what went wrong, or ""."""
     now = now or time.time()
     try:
         with changing() as d:
-            d["message"] = {"text": text, "color": color if color in COLORS else "white",
-                            "sent": now, "until": now + minutes * 60, "from": sender}
+            d["message"] = {"text": text, "color": color, "sent": now, "until": now + minutes * 60, "from": sender}
     except OSError as e:
         return "Could not save: %s" % e
     return ""
@@ -87,7 +95,7 @@ def _handle(form, do):
         if not text:
             return "Type a message first. The sign can only show the emoji offered here."
         stay = form.get("stay") if form.get("stay") in dict(STAY) else "5"
-        return post(text, form.get("color"), int(stay) or FOREVER)
+        return post(text, color_of(form), int(stay) or FOREVER)
     if do in ("guest", "unguest", "night"):
         import guest
         return (guest.add(form.get("name", "")) if do == "guest" else
@@ -96,7 +104,8 @@ def _handle(form, do):
     if do == "settings":
         import ticker
         new = {"cards": {k: "c_" + k in form for k, _, _ in ticker.CARDS},
-               "animate": "animate" in form}
+               "animate": "animate" in form,
+               "colors": {k: form.get("k_" + k, "").lower() for k in ticker.SLOTS}}
         for key in ("day", "night", "every"):
             if form.get(key, "").isdigit():
                 new[key] = int(form[key])
@@ -144,14 +153,15 @@ def cards_now():
     now = dt.datetime.now().astimezone()
     sign, data = load(), ticker._file("signdata.json") or {}
     state = ticker._file("state.json") or {}
-    animate = ticker.settings(sign)["animate"]
+    conf = ticker.settings(sign)
+    animate, ink = conf["animate"], ticker.Ink(conf["colors"])
     real = {}
     for key, parts, _ in ticker.all_cards(state, data.get("forecast"),
                                           ticker._file("alerts.json"), now, sign=sign,
                                           stocks=data.get("stocks")):
         real.setdefault(key[:-2] if key.startswith("countdown") else key, parts)
-    spare = ticker.samples(now)
-    out = {"clock": signlink.preview(ticker.face(state, now), True)}
+    spare = ticker.samples(now, ink)
+    out = {"clock": signlink.preview(ticker.face(state, now, ink), True)}
     for key, _, _ in ticker.CARDS:
         out[key] = {**signlink.preview(real.get(key) or spare[key], False, animate),
                     "sample": key not in real}
@@ -171,7 +181,7 @@ def preview(form, limit=MAX_TEXT):
         still = False
     else:
         text = tidy(form.get("text", ""), limit)
-        color = form.get("color") if form.get("color") in COLORS else "white"
+        color = color_of(form)
         parts, still = [(color, text + "    ")] if text else [], True
     return json.dumps(signlink.preview(parts, still) if parts else {"shapes": []})
 
@@ -228,6 +238,9 @@ document.querySelectorAll("form[data-preview]").forEach(form => {
     t.setRangeText(b.textContent, a, z, "end");
     form.dispatchEvent(new Event("input"));
   }));
+  const own = form.querySelector("input[name=custom]");
+  if (own) ["input", "click"].forEach(e => own.addEventListener(e, () => {
+    form.querySelector("input[value=custom]").checked = true; }));
   form.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(ask, 150); });
   ask();
 });
@@ -249,11 +262,22 @@ OWNER_SCRIPT = r"""
   form.addEventListener("input", e => { const o = document.getElementById("v_" + e.target.name);
     if (o) o.textContent = e.target.value + o.dataset.unit; });
   form.addEventListener("change", async () => { if (await send(new FormData(form), "Saved")) look(); });
+  let soon = 0;
+  form.querySelectorAll("input[data-slot]").forEach(c => {
+    const real = document.getElementById("k_" + c.dataset.slot), back = c.closest(".ink").querySelector("button");
+    c.addEventListener("change", e => e.stopPropagation());      // saved below, as you drag
+    c.addEventListener("input", () => { real.value = c.value; back.hidden = false; clearTimeout(soon);
+      soon = setTimeout(async () => { if (await send(new FormData(form), "Saved")) look(); }, 350); });
+    back.addEventListener("click", async () => { real.value = ""; c.value = c.dataset.usual; back.hidden = true;
+      if (await send(new FormData(form), "Back to the usual color")) look(); });
+  });
   form.addEventListener("submit", e => e.preventDefault());
   form.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () =>
     send({do: "show", card: b.dataset.show}, "On the sign in about 15 seconds")));
   look(); setInterval(look, 30000); }
 """
+CUSTOM = ('<label class="own"><input type="radio" name="color" value="custom"><span>'
+          '<input type="color" name="custom" value="#ff69b4" aria-label="Custom color">Custom</span></label>')
 PICKER = '<div class="emo" role="group" aria-label="Add an emoji">%s</div>' % "".join(
     '<button type="button">%s</button>' % (c + ("\ufe0f" if c in "\u2764\u2b50\u2615" else ""))
     for c in PICK)
@@ -306,6 +330,13 @@ button.quiet{width:auto;white-space:nowrap;min-height:44px;margin:0;padding:0 14
 .tog input:checked{background:#3f9a3b}.tog input:checked::after{left:26px}
 .card .under{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}
 .card .under .hint{margin:0}.card .under button{margin-left:auto}
+.inks{margin-top:10px}
+.ink{display:flex;align-items:center;gap:10px;min-height:48px}
+.ink label{flex:1;display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
+.ink small{display:block;color:var(--slate);font-size:14px}
+input[type=color]{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:36px;padding:0;border:2px solid var(--rail);border-radius:9px;background:none;cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
+.chips .own span input{position:static;opacity:1;width:32px;height:28px}
 .sl{margin-bottom:14px}.sl div{display:flex;justify-content:space-between;gap:12px}
 .sl input{width:100%;height:44px;accent-color:var(--sodium)}
 #saved{position:sticky;bottom:12px;z-index:5;text-align:center;font-weight:600;color:#12100c;background:#7ddc78;border-radius:11px;margin-bottom:16px}
@@ -330,7 +361,7 @@ button.quiet{width:auto;white-space:nowrap;min-height:44px;margin:0;padding:0 14
 <input type="hidden" name="do" value="message">
 <label class="f" for="text">Text</label>
 <input type="text" id="text" name="text" maxlength="{{MAX}}" autocomplete="off" required>{{PICKER}}
-<fieldset><legend>Color</legend><div class="chips">{{COLORS}}</div></fieldset>
+<fieldset><legend>Color</legend><div class="chips">{{COLORS}}{{CUSTOM}}</div></fieldset>
 <fieldset><legend>Keep it up for</legend><div class="chips">{{STAY}}</div></fieldset>
 {{PREVIEW}}<button>Send to sign</button></form></section>
 <form id="settings" method="post" action="/sign">
@@ -338,7 +369,7 @@ button.quiet{width:auto;white-space:nowrap;min-height:44px;margin:0;padding:0 14
 <section><h2>Brightness</h2>{{SLIDERS}}</section>
 <section><h2>What's on the sign</h2>
 <p class="hint">The clock is always there. These take turns with it.</p>
-<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas></div>
+<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas>{{CLOCKINKS}}</div>
 {{CARDS}}{{EVERY}}
 <label class="tog"><span>Animate the weather icon<small>If the sign shows a play icon instead, turn this off.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
 </section><button class="save">Save settings</button></form>
@@ -387,23 +418,39 @@ def _slider(name, label, value, low, high, unit):
 
 
 def _settings(d):
+    import signlink
     import ticker
     from config import NIGHT_END, NIGHT_START
     conf = ticker.settings(d)
 
     def hour(h):
         return "%d %s" % (h % 12 or 12, "AM" if h % 24 < 12 else "PM")
+    def inks(card):
+        out = ""
+        for slot, (label, usual) in ticker.SLOTS.items():
+            if slot.split(".")[0] != card:
+                continue
+            picked = conf["colors"].get(slot, "")
+            plain = "#%02x%02x%02x" % tuple(signlink.rgb_of(
+                usual or ("red" if card == "warning" else "cyan")))
+            out += ('<div class="ink"><label><input type="color" data-slot="%s" data-usual="%s" value="%s">'
+                    '<span>%s%s</span></label><button type="button" class="quiet"%s>Reset</button>'
+                    '<input type="hidden" id="k_%s" name="k_%s" value="%s"></div>' % (
+                        slot, plain, picked or plain, label,
+                        "" if usual else "<small>Automatic until you pick one</small>",
+                        "" if picked else " hidden", slot, slot, picked))
+        return '<div class="inks">%s</div>' % out if out else ""
     rows = "".join(
         '<div class="card"><label class="tog"><span>%s</span><input type="checkbox" name="c_%s"%s></label>'
         '<canvas width="768" height="128" data-card="%s" role="img" aria-label="%s preview"></canvas>'
         '<div class="under"><span class="hint" id="n_%s" hidden>Example. Nothing to show right now.</span>'
-        '<button type="button" class="quiet" data-show="%s">Show it now</button></div></div>' % (
-            label, key, " checked" if conf["cards"][key] else "", key, label, key, key)
+        '<button type="button" class="quiet" data-show="%s">Show it now</button></div>%s</div>' % (
+            label, key, " checked" if conf["cards"][key] else "", key, label, key, key, inks(key))
         for key, label, _ in ticker.CARDS)
     return (("SLIDERS", _slider("day", "Daytime", conf["day"], 0, 100, "%")
              + _slider("night", "Night, %s to %s" % (hour(NIGHT_START), hour(NIGHT_END)),
                        conf["night"], 0, 100, "%")),
-            ("CARDS", rows), ("EVERY", _slider("every", "Minutes between cards", conf["every"], 2, 15, "")),
+            ("CARDS", rows), ("CLOCKINKS", inks("clock")), ("EVERY", _slider("every", "Minutes between cards", conf["every"], 2, 15, "")),
             ("ANIMATE", " checked" if conf["animate"] else ""))
 
 
@@ -452,7 +499,7 @@ def page(err=""):
     for key, value in (
             ("ERR", '<p class="err" role="alert">%s</p>' % html.escape(err) if err else ""),
             ("NOW", up), ("LIST", rows), ("GUESTS", _guests()),
-            ("PREVIEW", PREVIEW), ("PICKER", PICKER), ("SCRIPT", SCRIPT), ("OWNER", OWNER_SCRIPT), *_settings(d), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
+            ("PREVIEW", PREVIEW), ("PICKER", PICKER), ("CUSTOM", CUSTOM), ("SCRIPT", SCRIPT), ("OWNER", OWNER_SCRIPT), *_settings(d), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
             ("COLORS", _chips("color", [(c, c.capitalize()) for c in COLORS], "white")),
             ("STAY", _chips("stay", STAY, "30")), ("TODAY", today.isoformat())):
         out = out.replace("{{%s}}" % key, value)

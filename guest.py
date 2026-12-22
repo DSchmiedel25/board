@@ -124,7 +124,7 @@ def send(token, form, now=None):
         return "This link has been turned off."
     if not g.get("night") and (hour >= NIGHT_START or hour < NIGHT_END):
         return "The sign is asleep for the night. Try again in the morning."
-    return signpage.post(text, form.get("color"), 30 if form.get("stay") == "30" else 5,
+    return signpage.post(text, signpage.color_of(form), 30 if form.get("stay") == "30" else 5,
                          g["name"], now)
 
 
@@ -144,12 +144,12 @@ def page(token, nonce, err="", sent=False):
             '<form method="post" action="/%s" data-preview="/%s/preview">'
             '<label class="f" for="text">Message</label>'
             '<input type="text" id="text" name="text" maxlength="%d" autocomplete="off" required>%s'
-            '<fieldset><legend>Color</legend><div class="chips">%s</div></fieldset>'
+            '<fieldset><legend>Color</legend><div class="chips">%s%s</div></fieldset>'
             '<fieldset><legend>Keep it up for</legend><div class="chips">%s</div></fieldset>'
             '%s<button>Send to sign</button></form></section>'
             '<script nonce="%s">%s</script></body></html>' % (
                 token, token, MAX_TEXT, signpage.PICKER, signpage._chips("color", [(c, c.capitalize())
-                                                    for c in signpage.COLORS], "white"),
+                                                    for c in signpage.COLORS], "white"), signpage.CUSTOM,
                 signpage._chips("stay", STAY, "5"), signpage.PREVIEW, nonce,
                 signpage.SCRIPT))
 

@@ -128,19 +128,19 @@ def _number(n):
     return [".".join(g[y] for g in glyphs) for y in range(7)]
 
 
-def _day(name, icon, hi, lo):
+def _day(name, icon, hi, lo, colors):
     high, low = _number(hi), _number(lo)
     wide = max(len(high[0]), len(low[0]))
     left = (signlink.ink(_name(name) + ["." * 11] * 2 + ICONS[icon].split(),
-                         {**PALETTE, "1": NAME}))
+                         {**PALETTE, "1": colors[0]}))
     temps = ([r.rjust(wide, ".") for r in high] + ["." * wide] * 2
              + [r.rjust(wide, ".").replace("1", "2") for r in low])
-    return left + signlink.blank(GAP) + signlink.ink(temps, {"1": HIGH, "2": LOW})
+    return left + signlink.blank(GAP) + signlink.ink(temps, {"1": colors[1], "2": colors[2]})
 
 
-def draw(days):
+def draw(days, colors=(NAME, HIGH, LOW)):
     """days = [(name, icon, hi, lo), ...], up to three -> a full picture."""
-    blocks = [_day(*d) for d in days]
+    blocks = [_day(*d, colors) for d in days]
     room = signlink.WIDTH - sum(map(len, blocks))
     out = []
     for i, block in enumerate(blocks):

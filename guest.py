@@ -88,8 +88,15 @@ def rules(g, several=None):
     if several is None:
         several = len(guests()) > 1
     most = g.get("most", LONGEST)
+
+    def number(key, high):
+        v = g.get(key, 0)
+        return max(0, min(high, int(v))) if isinstance(v, (int, float)) else 0
     return {"on": bool(g.get("on", True)), "night": bool(g.get("night", False)),
             "now": bool(g.get("now", True)),              # shows at once, or waits a turn
+            "gap": number("gap", 86400),                  # seconds between messages
+            "daily": number("daily", 1000),               # messages a day
+            "ends": number("ends", 1 << 40),              # when the link stops; 0s are never
             "sign": bool(g.get("sign", several)),         # their name on the sign
             "most": max(5, min(LONGEST, int(most))) if isinstance(most, (int, float)) else LONGEST}
 
@@ -132,12 +139,51 @@ def address():
 
 # ---------------------------------------------------------------- sending
 
+ENDED = "This link has ended."
 PAUSED = "Your link is paused right now. Try again later."
 
 
 def name_on_sign(g):
     """Their name, usually once there's more than one guest to tell apart."""
     return signpage.tidy(g["name"], 12) if rules(g)["sign"] else ""
+
+
+def used(g, now):
+    """How many went through today."""
+    today = dt.date.fromtimestamp(now).isoformat()
+    return g.get("count", 0) if g.get("day") == today else 0
+
+
+def _span(secs):
+    hours, rest = divmod(int(secs), 3600)
+    return " ".join(x for x in ("%d hr" % hours if hours else "", signpage._time(rest)) if x)
+
+
+def _count(token, now):
+    """Take one from this link's allowance. Returns why not, or ""."""
+    with changing() as lst:               # checked and counted in one go
+        g = next((g for g in lst if g["token"] == token), None)
+        if not g:
+            return "This link has been turned off."
+        can, sent = rules(g, False), used(g, now)
+        if can["daily"] and sent >= can["daily"]:
+            return "That's all for today. Try again tomorrow."
+        left = g.get("last", 0) + can["gap"] - now
+        if can["gap"] and 0 < left <= can["gap"]:
+            return "You can send another in %s." % _span(
+                left if left < 60 else 60 * -(-left // 60))
+        g.update(day=dt.date.fromtimestamp(now).isoformat(), count=sent + 1, last=now)
+    return ""
+
+
+def allowance(g, now):
+    """What the page says about this link's limits, or ""."""
+    can, says = rules(g, False), []
+    if can["gap"]:
+        says.append("One message every %s." % _span(can["gap"]))
+    if can["daily"]:
+        says.append("%d left today." % max(0, can["daily"] - used(g, now)))
+    return " ".join(says)
 
 
 def send(token, form, now=None):
@@ -155,6 +201,8 @@ def send(token, form, now=None):
     can = rules(g)
     if not can["on"]:
         return PAUSED
+    if can["ends"] and now >= can["ends"]:
+        return ENDED
     if not can["night"] and night:
         return "The sign is asleep for the night. Try again in the morning."
     if signpage.load().get("off"):
@@ -164,6 +212,9 @@ def send(token, form, now=None):
     minutes = max(5, min(can["most"], minutes))
     if not conf["guests"]:
         return "Messages are turned off right now. Try again later."
+    why = _count(token, now)
+    if why:
+        return why
     return signpage.post(text, signpage.color_of(form), minutes,
                          g["name"], now, name_on_sign(g), wait=not can["now"])
 
@@ -178,9 +229,11 @@ def pace():
 
 
 def page(token, nonce, err="", sent=False):
-    can = rules(find(token) or {"name": ""})
-    if not can["on"] and not err:
-        err = PAUSED
+    g = find(token) or {"name": ""}
+    can, limits = rules(g), allowance(g, time.time())
+    if not err:
+        err = (PAUSED if not can["on"] else
+               ENDED if can["ends"] and time.time() >= can["ends"] else "")
     style = signpage.PAGE[signpage.PAGE.index("<style>"):signpage.PAGE.index("</style>") + 8]
     note = ('<p class="err" role="alert">%s</p>' % html.escape(err) if err else
             '<p class="ok" role="status">Sent! It will be up shortly.</p>'
@@ -196,12 +249,13 @@ def page(token, nonce, err="", sent=False):
             '<input type="text" id="text" name="text" maxlength="%d" autocomplete="off" required>%s'
             '<fieldset><legend>Color</legend><div class="chips">%s%s</div></fieldset>'
             '<div style="margin-top:18px">%s</div>'
-            '%s<button>Send to sign</button></form></section>'
+            '%s%s<button>Send to sign</button></form></section>'
             '<script nonce="%s">%s</script></body></html>' % (
                 token, token, MAX_TEXT, signpage.PICKER, signpage._chips("color", [(c, c.capitalize())
                                                     for c in signpage.COLORS], "white"), signpage.CUSTOM,
                 signpage._slider("stay", "Erase it after", min(30, can["most"]), 5, can["most"], " min", step=5)
-                if can["most"] > 5 else '<p class="hint">It stays up for 5 min.</p>', signpage.PREVIEW, nonce,
+                if can["most"] > 5 else '<p class="hint">It stays up for 5 min.</p>', signpage.PREVIEW,
+                '<p class="hint">%s</p>' % limits if limits else "", nonce,
                 signpage.SCRIPT))
 
 

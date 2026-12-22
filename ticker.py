@@ -71,6 +71,7 @@ SCROLL_TEST = [("white", "SCROLL TEST 1 2 3 4 5")]
 RETRY = 30                            # after the sign couldn't be reached
 FORECAST_EVERY, FORECAST_OLD = 900, 6 * 3600
 EVENING = 19                          # forecast starts from tomorrow after this
+LIVE_KEEP = 120                       # hold the last good answer if a poll fails
 LIVE_IDLE = 60                        # live feed poll when no race is on
 FEED_OLD = 600                        # live feed not updated: race is over
 STATE_OLD = 2700                      # state.json not updated: board is stuck
@@ -210,8 +211,10 @@ def clock_parts(temp, now, word=None, ink=INK):
         icon = signsky.small(word, is_night(now))
         room = signlink.WIDTH - len(left) - len(right) - len(icon) - 3
         if room >= 3:
-            return signlink.Picture(parts, left + signlink.blank(room) + icon
-                                    + signlink.blank(3) + right)
+            def whole(icon):
+                return left + signlink.blank(room) + icon + signlink.blank(3) + right
+            return signlink.Picture(parts, whole(icon), [
+                whole(signsky.small(word, is_night(now), f)) for f in range(4)])
     return parts
 
 
@@ -434,6 +437,7 @@ def settings(sign):
             "pps": pps, "scrolls": number("scrolls", 2, 1, 4),
             "guests": bool(s.get("guests", True)), 
             "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
+            "blink": bool(s.get("blink", True)),
             "animate": bool(s.get("animate", False)),
             "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
@@ -694,6 +698,7 @@ class Sources:
         self.forecast_try = None
         self.stocks = signstocks.Movers(STOCKS_KEY, saved.get("stocks"))
         self.live, self.live_at, self.racing = None, None, False
+        self.live_got = 0
 
     def look(self, now):
         clock, news = time.monotonic(), False
@@ -716,7 +721,11 @@ class Sources:
         race = None
         if conf["cards"]["race"]:
             if self.racing or self.live_at is None or clock - self.live_at >= LIVE_IDLE:
-                self.live, self.live_at = _web(LIVE_URL, "nascar live"), clock
+                got, self.live_at = _web(LIVE_URL, "nascar live"), clock
+                if got:
+                    self.live, self.live_got = got, clock
+                elif clock - self.live_got > LIVE_KEEP:
+                    self.live = None
             try:
                 race = race_parts(self.live, now, Ink(conf["colors"]))
             except (TypeError, ValueError, KeyError, AttributeError, IndexError) as e:
@@ -765,6 +774,27 @@ def face(state, now, ink=INK):
                        ink)
 
 
+def ticking(parts, now, conf):
+    """The clock with its colon going on and off, a second each. If the icons
+    are allowed to move, the one beside it does too."""
+    columns, _ = signlink.arrange(parts, True)
+    if not columns or not conf["blink"]:
+        return parts
+    start = next((x for x, c in enumerate(columns) if any(d != signlink.DARK for d in c)), 0)
+    hour, colon = (len(signlink.typeset([("white", s)]))
+                   for s in (str(now.hour % 12 or 12), ":"))
+    start += hour + signlink.LETTER
+
+    def off(columns):
+        return columns[:start] + signlink.blank(colon) + columns[start + colon:]
+    icons = signlink.moving(parts, conf["animate"])
+    if icons:                                 # four frames, half a second each
+        frames, ms = icons[:2] + [off(f) for f in icons[2:]], 500
+    else:
+        frames, ms = [columns, off(columns)], 1000
+    return signlink.Picture(parts, columns, frames, ms, always=True)
+
+
 def message_parts(message):
     """The words, after the sender's name when more than one guest has a link."""
     who = [("cyan" if message["color"] == "white" else "white", message["who"] + ": ")
@@ -805,6 +835,8 @@ def choose(n, now, director):
             return got + (True,)
     clock = (dim_clock(now, timer) if low else
              signtimer.beside(timer, now, Ink(n.conf["colors"])("clock.time")) if timer else n.clock)
+    if not low:
+        clock = ticking(clock, now, n.conf)
     deck, race, show = n.deck, n.race, n.show
     messages = [m for m in signpage.messages(n.sign) if n.conf["guests"] or not m.get("from")]
     if low:
@@ -837,7 +869,7 @@ def loop():
             now = dt.datetime.now().astimezone()
             n = sources.look(now)
             pick, parts, still = choose(n, now, director)
-            key = pick + (n.conf["animate"],) if getattr(parts, "frames", None) else pick
+            key = pick + (n.conf["animate"], n.conf["blink"]) if getattr(parts, "frames", None) else pick
             level = level_at(n.conf, now)
             if level <= DIM:
                 level = 1

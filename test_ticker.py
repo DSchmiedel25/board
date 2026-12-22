@@ -14,6 +14,7 @@ import guest
 import signlink
 import signpage
 import signrain
+import signsky
 import signstocks
 import signtimer
 import signweather
@@ -412,7 +413,7 @@ class Settings(Base):
             return ticker.choose(n, self.NOON, ticker.Director())
         usual = ticker.clock_parts(32, self.NOON, "SNOW")
         self.assertEqual(up(0)[0], ("off",))
-        self.assertIs(up(6)[1], usual)
+        self.assertEqual(up(6)[1], usual)
         for level in (1, 5):
             key, parts, still = up(level)
             self.assertEqual((key[0], still), ("clock", True))
@@ -944,6 +945,57 @@ class GuestRules(Guests):
         self.assertNotIn('name="stay"', guest.page(self.token, "n"))
         self.assertEqual(self.send(), "")
 
+    def test_wait_and_daily_limit(self):
+        guest.add("Jo")
+        jo = guest.guests()[1]["token"]
+        for _ in range(5):                                       # off unless asked for
+            self.assertEqual(self.send(), "")
+        self.save(on="on", gap="300", daily="3", ends="keep")
+        with signpage.changing() as d:
+            d["messages"] = []
+        with guest.changing() as lst:
+            lst[0].update(count=0, last=0)
+        self.assertEqual(self.send(at=self.noon), "")
+        self.assertIn("another in 5 min", self.send(at=self.noon + 1))
+        self.assertIn("another in 30 sec", self.send(at=self.noon + 270))
+        self.assertEqual(self.send(at=self.noon + 300), "")
+        self.assertEqual(self.send(at=self.noon + 600), "")
+        self.assertIn("all for today", self.send(at=self.noon + 9000))
+        self.assertEqual(guest.send(jo, {"text": "hi"}, self.noon + 9000), "")      # not theirs
+        self.assertEqual(self.send(at=self.noon + 86400), "")                       # a new day
+        g = guest.guests()[0]
+        self.assertEqual(guest.allowance(g, self.noon + 86400), "One message every 5 min. 2 left today.")
+        self.assertIn("One message every", guest.page(self.token, "n"))
+        self.assertNotIn("One message every", guest.page(jo, "n"))
+        self.assertEqual([guest._span(s) for s in (30, 60, 3600, 21600, 5400)],
+                         ["30 sec", "1 min", "1 hr", "6 hr", "1 hr 30 min"])
+        self.save(on="on", gap="7", daily="x")                   # junk changes nothing
+        self.assertEqual((guest.guests()[0]["gap"], guest.guests()[0]["daily"]), (300, 3))
+
+    def test_a_refusal_isnt_counted_and_a_crowd_cant_slip_by(self):
+        self.save(on="on", daily="3")
+        self.send(text="")
+        self.send(at=self.noon + 11 * 3600)                      # asleep
+        self.assertEqual(guest.used(guest.guests()[0], self.noon), 0)
+        got = []
+        crowd = [threading.Thread(target=lambda: got.append(self.send(at=self.noon))) for _ in range(20)]
+        [t.start() for t in crowd]
+        [t.join() for t in crowd]
+        self.assertEqual(got.count(""), 3)
+
+    def test_link_ends(self):
+        self.save(on="on", ends="3600")
+        ends = guest.guests()[0]["ends"]
+        self.assertAlmostEqual(ends, time.time() + 3600, delta=5)
+        self.save(on="on", ends="keep")                          # other changes don't extend it
+        self.assertEqual(guest.guests()[0]["ends"], ends)
+        with guest.changing() as lst:
+            lst[0]["ends"] = int(self.noon)
+        self.assertEqual(self.send(at=self.noon - 1), "")
+        self.assertIn("ended", self.send(at=self.noon))
+        self.save(on="on", ends="0")
+        self.assertEqual(self.send(at=self.noon), "")
+
     def test_new_link(self):
         self.assertEqual(signpage.handle({"do": "renew", "name": "Sam"}), "")
         self.assertIsNone(guest.find(self.token))
@@ -966,6 +1018,45 @@ class GuestRules(Guests):
 
 
 class Moving(Base):
+    def test_colon_blinks_and_nothing_else_does(self):
+        colon = len(signlink.typeset([("white", ":")]))
+        for animate, temp, word in ((False, 31, "SNOW"), (True, 31, "SUNNY"), (True, None, None)):
+            conf = ticker.settings({"settings": {"animate": animate}})
+            for h in range(24):
+                now = NOW.replace(hour=h, minute=58)
+                still = ticker.clock_parts(temp, now, word)
+                got = ticker.ticking(still, now, conf)
+                self.assertEqual(text(got), text(still))
+                self.assertEqual(got.ms * len(got.frames), 2000)
+                for f in got.frames:
+                    self.assertPicture(f)
+                on, off = got.frames[0], got.frames[-1]
+                n = len(got.frames)
+                # Same moment of the icon, so only the colon can differ.
+                base = (still.frames if n == 4 else [got.columns] * 2)[-1]
+                gone = [x for x in range(96) if off[x] != base[x]]
+                self.assertEqual(len(gone), colon, (h, animate))
+                self.assertTrue(all(d == signlink.DARK for x in gone for d in off[x]))
+                self.assertEqual(sum(d != signlink.DARK for x in gone for d in base[x]), 8)
+        self.assertIs(ticker.ticking(still, now, {**conf, "blink": False}), still)
+        t = {"id": "a", "name": "", "secs": 600, "ends": now.timestamp() + 600}
+        self.assertEqual(len(ticker.ticking(signtimer.beside(t, now), now, conf).frames), 2)
+
+    def test_blink_setting(self):
+        signpage_conf = ticker.settings({"settings": {}})
+        self.assertTrue(signpage_conf["blink"])
+        self.assertFalse(ticker.settings({"settings": {"blink": False}})["blink"])
+
+    def test_the_sun_is_round_and_moves(self):
+        got = signsky.frames("SUNNY")
+        for f in got:
+            self.assertEqual(f, f[::-1])                                  # left and right
+            self.assertEqual(f, [c[::-1] for c in f])                     # top and bottom
+            self.assertEqual(f, [list(r) for r in zip(*f)])               # as wide as tall
+        rays = [{(x, y) for x in range(16) for y in range(16) if f[x][y] == signsky.O} for f in got]
+        for a, b in zip(rays, rays[1:] + rays[:1]):
+            self.assertGreaterEqual(len(a ^ b), 12)                       # enough to notice
+
     def test_forecast_icons_move_in_place(self):
         for word in signweather.ICONS:
             got = [signweather.moving(word, f) for f in range(4)]

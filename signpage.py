@@ -94,6 +94,21 @@ def post(text, color, minutes, sender="", now=None, who="", wait=False):
     return ""
 
 
+def _cant_show(d):
+    """Why a card wouldn't appear if it was asked for now, or ""."""
+    import signtimer
+    import ticker
+    now = dt.datetime.now().astimezone()
+    if not ticker.level_at(ticker.settings(d), now):
+        return "Brightness is at 0% right now. Raise it first."
+    timer = next(iter(signtimer.live(d, now.timestamp())), None)
+    if timer and timer["ends"] <= now.timestamp():
+        return "A timer is up. Dismiss it first."
+    if timer and signtimer.takeover(timer, now.timestamp()):
+        return "A timer is in its last minute. Cancel it, or try again after."
+    return ""
+
+
 def _start_timer(form):
     import signtimer
     import ticker
@@ -177,6 +192,12 @@ def _handle(form, do):
         new = {k: k in form for k in ("on", "night", "now", "sign")}
         if form.get("most", "").isdigit():
             new["most"] = int(form["most"])
+        for key, choices in (("gap", GAPS), ("daily", DAILY)):
+            if form.get(key) in {str(v) for v, _ in choices}:
+                new[key] = int(form[key])
+        if form.get("ends") in {str(v) for v, _ in ENDS}:       # or leave it be
+            wait = int(form["ends"])
+            new["ends"] = int(time.time()) + wait if wait else 0
         return guest.set_rules(name, **new)
     if do == "settings":
         import ticker
@@ -191,6 +212,8 @@ def _handle(form, do):
         for key in ("msg_for", "msg_gap"):
             if form.get(key, "").isdigit():
                 new[key], new["guests"] = int(form[key]), "guests" in form
+        if "has_blink" in form:
+            new["blink"] = "blink" in form
         for key in ("from", "to"):
             if form.get(key):
                 new[key] = form[key][:5]
@@ -218,6 +241,10 @@ def _handle(form, do):
         import ticker
         if form.get("card") not in [k for k, _, _ in ticker.CARDS] + ["test", "clock"]:
             return "No such card."
+        if form["card"] != "clock":
+            why = _cant_show(load())
+            if why:
+                return why
         with changing() as d:
             d["show"] = {"card": form["card"], "at": time.time()}
             if form["card"] == "clock":       # and stop a timer that's flashing
@@ -286,7 +313,7 @@ def cards_now():
     spare = ticker.samples(now, ink)
     out = {"clock": signlink.preview(
         ticker.dim_clock(now) if 0 < ticker.level_at(conf, now) <= ticker.DIM
-        else ticker.face(state, now, ink), True), "pps": conf["pps"]}
+        else ticker.ticking(ticker.face(state, now, ink), now, conf), True, animate), "pps": conf["pps"]}
     for key, _, _ in ticker.CARDS:
         parts = real.get(key) or spare[key]
         out[key] = {**signlink.preview(parts, False, animate), "sample": key not in real,
@@ -448,8 +475,9 @@ OWNER_SCRIPT = r"""
     f.addEventListener("input", e => { if (e.target.type === "range")
       e.target.closest(".sl").querySelector("output").textContent = e.target.value + " min"; });
     f.addEventListener("change", async e => { const b = e.target;
-      if (await send(new FormData(f), "Saved"))
-        f.closest(".guest").querySelector(".state").textContent = f.elements.on.checked ? "" : "Paused";
+      if (await send(new FormData(f), "Saved")){
+        if (b.name === "ends") location.reload();        // it now has a real date
+        else if (b.name === "on") f.closest(".guest").querySelector(".state").textContent = b.checked ? "" : "Paused"; }
       else if (b.type === "checkbox") b.checked = !b.checked; }); });
   document.querySelectorAll("form[data-sure]").forEach(f =>
     f.addEventListener("submit", e => { if (!confirm(f.dataset.sure)) e.preventDefault(); }));
@@ -562,6 +590,8 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 .hint{color:var(--slate);font-size:15px;margin-bottom:8px}
 .guest{padding:12px 0;border-bottom:1px solid var(--rail)}
 .guest .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.pick{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}
+.pick select{min-height:44px;max-width:55%;padding:0 10px;border-radius:10px;border:1px solid var(--rail);background:var(--asphalt);color:inherit;font:inherit}
 .rules .tog{padding:8px 0}.rules .sl{margin-top:12px}
 .state{color:var(--slate);font-size:15px;margin-left:10px}.guest summary{font-weight:400;font-size:15px;color:var(--slate)}
 .guest input[readonly]{margin-top:8px;font-size:15px}
@@ -595,7 +625,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <p class="hint">At night it's just the clock, plus what's playing, messages, timers and alerts. Rain can wait for morning.</p></details></section>
 <section><details id="d_cards"><summary><h2>What's on the sign</h2></summary>
 <p class="hint">The clock is always there. These take turns with it.</p>
-<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div>
+<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><input type="hidden" name="has_blink" value="1"><label class="tog"><span>Blinking colon</span><input type="checkbox" name="blink"{{BLINK}}></label><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div>
 {{CARDS}}
 <div class="card"><strong>Messages</strong><p class="hint">A new one shows right away, then keeps coming back until it's erased. If several people send one, they take turns.</p>{{MSGTIMES}}
 <label class="tog"><span>Messages from guests<small>The switch for everyone. Each person has their own under Guest links.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label></div>
@@ -698,7 +728,20 @@ def _settings(d):
             ("MSGTIMES", _slider("msg_for", "Shows for", conf["msg_for"], 10, 300, step=10)
              + _slider("msg_gap", "Time between showings", conf["msg_gap"], 10, 1800, step=10)),
             ("PPS", "%g" % conf["pps"]),
-            ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("ANIMATE", " checked" if conf["animate"] else ""))
+            ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("BLINK", " checked" if conf["blink"] else ""), ("ANIMATE", " checked" if conf["animate"] else ""))
+
+
+GAPS = ((0, "No wait"), (60, "1 min"), (300, "5 min"), (900, "15 min"), (1800, "30 min"),
+        (3600, "1 hour"), (21600, "6 hours"))
+DAILY = ((0, "No limit"), (1, "1"), (3, "3"), (5, "5"), (10, "10"), (25, "25"), (50, "50"))
+ENDS = ((0, "Never"), (3600, "In 1 hour"), (86400, "In 1 day"), (604800, "In 1 week"),
+        (2592000, "In 30 days"))
+
+
+def _select(name, label, choices, current):
+    return '<label class="pick"><span>%s</span><select name="%s">%s</select></label>' % (
+        label, name, "".join('<option value="%s"%s>%s</option>' % (
+            v, " selected" if v == current else "", words) for v, words in choices))
 
 
 GUEST_RULES = (("on", "Can send messages", "Turning this off takes theirs down. The link still opens."),
@@ -725,6 +768,15 @@ def _guests():
                 " checked" if can[key] else "") for key, label, more in GUEST_RULES)
         most = _slider("most", "Messages last at most", can["most"], 5, guest.LONGEST, " min", step=5)
         most = most.replace("s_most", "s_most_%d" % n).replace("v_most", "v_most_%d" % n)
+        ends, now, choices = can["ends"], time.time(), ENDS
+        over = bool(ends) and now >= ends
+        if ends:
+            when = dt.datetime.fromtimestamp(ends).strftime("%b %-d, %-I:%M %p")
+            choices = (("keep", ("Ended " if over else "") + when),) + ENDS
+        limits = (_select("gap", "Wait between messages", GAPS, can["gap"])
+                  + _select("daily", "Messages a day", DAILY, can["daily"])
+                  + _select("ends", "Link stops working", choices, "keep" if ends else 0)
+                  + '<p class="hint">Sent today: %d</p>' % guest.used(g, now))
         acts = "".join(
             '<form method="post" action="/sign" data-sure="%s"><input type="hidden" name="do" value="%s">'
             '<input type="hidden" name="name" value="%s"><button class="quiet">%s</button></form>'
@@ -736,8 +788,8 @@ def _guests():
                 '<form class="rules"><input type="hidden" name="do" value="rules">'
                 '<input type="hidden" name="name" value="%s">%s%s</form>'
                 '<div class="acts">%s</div></details></div>' % (
-                    e(g["name"]), "" if can["on"] else "Paused", link,
-                    hashlib.sha256(g["name"].encode()).hexdigest()[:8], e(g["name"]), togs, most, acts))
+                    e(g["name"]), "Ended" if over else "" if can["on"] else "Paused", link,
+                    hashlib.sha256(g["name"].encode()).hexdigest()[:8], e(g["name"]), togs, most + limits, acts))
     return out
 
 

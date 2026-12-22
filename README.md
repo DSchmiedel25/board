@@ -134,7 +134,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `starlink.py` | Starlink orbital elements from CelesTrak, and where each one is in the sky |
 | `sysnet.py` | Pi health and network health; run standalone to inspect |
 | `lifx_jf.py` | Drives a LIFX bulb from Jellyfin now-playing art |
-| `ticker.py` | Race ticker on the Bluetooth LED sign |
+| `ticker.py` | Clock and info ticker on the Bluetooth LED sign |
 | `signlink.py` / `signfont.py` | Talks to the sign; also puts any text on it |
 | `nextevent.py` | Expands recurring events from a published .ics (Pi) |
 | `nextevent-mac.py` | Reads Calendar.app directly via EventKit (Mac) |
@@ -270,16 +270,20 @@ CUP, XFN or TRK. Finished results are saved separately for each series.
 Live order refreshes every 60 seconds, including while the screen is pinned.
 Install board.py, nascar.py and control.py together for all-series support.
 
-### LED sign race ticker
+### LED sign clock and ticker
 
-`ticker.py` drives a VEVOR S1696 (SpotLED, 96x16) over Bluetooth. During a
-NASCAR race it scrolls the flag, lap and top five; otherwise a countdown to the
-next race plus DirtCheck. Services that Uptime Kuma reports down go first.
+`ticker.py` drives a VEVOR S1696 (SpotLED, 96x16) over Bluetooth. It's a clock
+with the outside temperature, and every `SIGN_CARD_EVERY` minutes one card
+scrolls for a minute: outages, weather warnings, now playing, the week's
+forecast, dirt tracks, the next NASCAR race, Pi-hole. New outages, warnings and
+streams show right away. A live NASCAR race replaces the cards with flag, lap
+and top five. At night it's a dimmed clock.
 
 Set `SIGN_ADDR` in `local_config.py`, then:
 
 ```bash
 python3 ticker.py --print                # preview, no sign needed
+python3 ticker.py --tour                 # every card on the sign, 30 seconds each
 sudo cp ticker.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now ticker
 journalctl -u ticker -f

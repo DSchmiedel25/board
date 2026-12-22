@@ -1,5 +1,5 @@
 [Unit]
-Description=Race ticker on the Bluetooth LED sign
+Description=Clock and info ticker on the Bluetooth LED sign
 After=network-online.target bluetooth.service pixoo.service
 Wants=network-online.target
 

@@ -26,6 +26,7 @@ import os
 import re
 import socket
 import struct
+import sys
 import time
 
 from signfont import GLYPHS
@@ -181,13 +182,18 @@ class Link:
         self._put(CTL, b"\x0a\x03" + head)
         self._reply(4, "finish")
 
+    def brightness(self, level):
+        """0-100. From python-spotled; the phone recording didn't cover it."""
+        self.serial += 1
+        self.upload(packet(self.serial, _block(14, bytes([level]))))
+
     def show(self, message, colors, **kw):
         for content in (shapes(message), words(message, colors, **kw)):
             self.serial += 1
             self.upload(packet(self.serial, content))
 
 
-def show(address, parts, still=False, speed=50):
+def show(address, parts, still=False, speed=50, brightness=None):
     """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
     message, colors = flatten(parts)
     if not message:
@@ -196,6 +202,11 @@ def show(address, parts, still=False, speed=50):
     try:
         link = Link(sock)
         link.open()
+        if brightness is not None:
+            try:
+                link.brightness(max(0, min(100, brightness)))
+            except SignError as e:       # a bright sign beats a blank one
+                print("brightness: %s" % e, file=sys.stderr)
         link.show(message, colors, still=still, speed=speed)
     finally:
         sock.close()
@@ -207,13 +218,15 @@ def main():
     p.add_argument("--still", action="store_true")
     p.add_argument("--speed", type=int, default=50, choices=range(0, 101),
                    metavar="0-100")
+    p.add_argument("--brightness", type=int, choices=range(0, 101),
+                   metavar="0-100")
     a = p.parse_args()
     from config import SIGN_ADDR
     parts = []
     for s in a.parts:
         name, sep, rest = s.partition(":")
         parts.append((name, rest) if sep and name in COLORS else ("white", s))
-    show(SIGN_ADDR, parts, a.still, a.speed)
+    show(SIGN_ADDR, parts, a.still, a.speed, a.brightness)
 
 
 if __name__ == "__main__":

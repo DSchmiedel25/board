@@ -24,16 +24,28 @@ def text(parts):
 
 def state(**kw):
     s = {"generated": NOW.isoformat(),
+         "weather": {"temp": 31},
          "nascar": {"rows": [
              {"label": "TRK", "when": "--", "net": ""},
              {"label": "CUP", "date": "Sun Feb 14", "time": "2:30 PM",
               "net": "FOX", "venue": "DAYTONA"},
              {"label": "XFN", "date": "Sat Feb 20", "time": "5:00 PM",
               "net": "CW", "venue": "ATLANTA"}]},
-         "dirt": {"state": "standby", "track": "FONDA", "countdown": "5D 3H",
-                  "label": "TO GATES", "status": "OK"},
+         "dirt": {"state": "standby", "track": "SEASON OVER"},
+         "pihole": {"total": 9000, "pct": 23.4, "enabled": True},
+         "jellyfin": {"playing": False},
          "services": {"down": []}}
     return {**s, **kw}
+
+
+FORECAST = {"daily": {
+    "time": ["2026-12-%d" % d for d in range(21, 28)],
+    "weather_code": [3, 73, 0, 2, 61, 66, 45],
+    "temperature_2m_max": [31.4, 28.6, 25, 30, 41, 33, 36],
+    "temperature_2m_min": [20, 15, -4.2, 18, 33, 27, 29],
+    "precipitation_probability_max": [10, 80, 0, 5, 65, 40, 20]}}
+SHOW = {"playing": True, "paused": False, "title": "Severance", "sub": "S2E4",
+        "streams": 2}
 
 
 def live(**kw):
@@ -47,52 +59,103 @@ def live(**kw):
     return {**f, **kw}
 
 
-class Messages(unittest.TestCase):
+class Cards(unittest.TestCase):
+    def deck(self, now=NOW, forecast=FORECAST, alerts=None, **kw):
+        return {n: text(p) for n, p, _ in
+                ticker.cards(state(**kw), forecast, alerts, now)}
+
+    def test_clock_always_fits(self):
+        for h, m, temp, want in ((22, 5, 31, "10:05PM  31F"), (9, 42, -5, " 9:42AM  -5F"),
+                                 (0, 0, 101, "12:00AM 101F"), (12, 0, None, "  12:00 PM  ")):
+            got = text(ticker.clock_parts(temp, NOW.replace(hour=h, minute=m)))
+            self.assertEqual((got, len(got)), (want, 12))
+
+    def test_week(self):
+        d = self.deck()
+        self.assertEqual(d["weather"], "MON DEC 21   TODAY 31/20 CLOUDY  TUE 29/15 SNOW 80%  "
+                                       "WED 25/-4 SUNNY  THU 30/18 PARTLY SUNNY  ")
+        self.assertEqual(d["weather 2"], "FRI 41/33 RAIN 65%  SAT 33/27 ICE 40%  SUN 36/29 FOG  ")
+        tomorrow = self.deck(now=NOW + dt.timedelta(hours=3), generated=(
+            NOW + dt.timedelta(hours=3)).isoformat())["weather"]
+        self.assertTrue(tomorrow.startswith("TUE DEC 22   TODAY 29/15"))
+
+    def test_other_cards(self):
+        d = self.deck(jellyfin=SHOW)
+        self.assertEqual(d["playing"], "NOW PLAYING  SEVERANCE  S2E4  +1 MORE  ")
+        self.assertEqual(d["pihole"], "PI-HOLE  23% BLOCKED TODAY  ")
+        self.assertEqual(d["nascar"], "CUP AT DAYTONA  55 DAYS  SUN FEB 14 2:30 PM  FOX  ")
+        self.assertNotIn("dirt", d)
+        self.assertNotIn("playing", self.deck(jellyfin={**SHOW, "paused": True}))
+        self.assertIn("RAINED OUT", self.deck(dirt={"state": "rained", "track": "Fonda"})["dirt"])
+
+    def test_warnings(self):
+        end = (NOW + dt.timedelta(hours=5)).isoformat()
+        doc = {"ts": NOW.timestamp(), "alerts": [
+            {"event": "Winter Storm Warning", "ends": end},
+            {"event": "Winter Storm Warning", "ends": end},
+            {"event": "Flood Watch", "ends": (NOW - dt.timedelta(hours=1)).isoformat()}]}
+        self.assertEqual(self.deck(alerts=doc)["warning"], "WINTER STORM WARNING   ")
+        self.assertNotIn("warning", self.deck(alerts={**doc, "ts": 0}))
+
+    def test_missing_everything(self):
+        self.assertEqual([c[0] for c in ticker.cards(None, None, None, NOW)], ["stale"])
+
     def test_race(self):
-        key, parts = ticker.compose(state(), live(), NOW)
+        key, parts = ticker.race_parts(live(), NOW)
         self.assertEqual(text(parts), "GREEN  CUP LAP 42/267  1 LARSON  2 BYRON  "
                                       "3 STENHOUSE JR.  4 LOGANO  5 ELLIOTT  ")
-        self.assertEqual(parts[0][0], "green")
-
-    def test_caution_is_new_news_but_a_lap_waits(self):
-        k1, p1 = ticker.compose(state(), live(), NOW)
-        k2, p2 = ticker.compose(state(), live(lap_number=43), NOW)
-        k3, p3 = ticker.compose(state(), live(flag_state=2), NOW)
-        self.assertFalse(ticker.due((k1, p1, 100), k2, p2, 110))
-        self.assertTrue(ticker.due((k1, p1, 100), k2, p2, 146))
-        self.assertTrue(ticker.due((k1, p1, 100), k3, p3, 101))
-        self.assertFalse(ticker.due((k1, p1, 0), k1, p1, 9999))
-
-    def test_checkered(self):
-        parts = ticker.compose(state(), live(flag_state=4), NOW)[1]
-        self.assertTrue(text(parts).startswith("CHECKERED  CUP WINNER LARSON  2 BYRON"))
-
-    def test_not_a_race(self):
+        won = text(ticker.race_parts(live(flag_state=4), NOW)[1])
+        self.assertTrue(won.startswith("CHECKERED  CUP WINNER LARSON  2 BYRON"))
         old = (NOW - dt.timedelta(hours=1)).isoformat()
         for feed in (None, {}, live(flag_state=9), live(run_type=1),
                      live(vehicles=[]), live(time_of_day_os=old)):
-            self.assertIn("DAYTONA", text(ticker.compose(state(), feed, NOW)[1]))
+            self.assertIsNone(ticker.race_parts(feed, NOW))
 
-    def test_countdown_crosses_new_year(self):
-        self.assertEqual(text(ticker.compose(state(), None, NOW)[1]),
-                         "CUP AT DAYTONA  55 DAYS  SUN FEB 14 2:30 PM  FOX  "
-                         "FONDA  5D 3H TO GATES  ")
 
-    def test_outage_goes_first_and_sends_at_once(self):
-        k1, p1 = ticker.compose(state(), live(), NOW)
-        k2, p2 = ticker.compose(state(services={"down": ["JELLYFIN"]}), live(), NOW)
-        self.assertEqual(p2[0], ("red", "DOWN: JELLYFIN   "))
-        self.assertIn("LAP 42", text(p2))
-        self.assertTrue(ticker.due((k1, p1, 0), k2, p2, 1))
+class Directing(unittest.TestCase):
+    NOON = NOW.replace(hour=12, minute=0)
 
-    def test_rainout_and_empty_and_stale(self):
-        rain = state(dirt={"state": "rained", "track": "FONDA"})
-        self.assertIn("FONDA RAINED OUT", text(ticker.compose(rain, None, NOW)[1]))
-        bare = state(nascar={}, dirt={}, services={"offline": True})
-        self.assertIn("NO RACES", text(ticker.compose(bare, None, NOW)[1]))
-        stuck = state(generated=(NOW - dt.timedelta(hours=2)).isoformat())
-        self.assertIn("NOT UPDATING", text(ticker.compose(stuck, None, NOW)[1]))
-        self.assertIn("NOT UPDATING", text(ticker.compose(None, None, NOW)[1]))
+    def run_for(self, d, start, minutes, race=None, **kw):
+        """What the sign was sent, in order."""
+        sent, last = [], None
+        for s in range(0, minutes * 60, 10):
+            now = start + dt.timedelta(seconds=s)
+            deck = ticker.cards(state(generated=now.isoformat(), **kw), FORECAST, None, now)
+            key, parts, still = d.pick(now, 31, deck, race)
+            if key != last:
+                sent.append(text(parts))
+                last = key
+        return sent
+
+    def test_clock_with_cards_between(self):
+        got = self.run_for(ticker.Director(), self.NOON, 12)
+        self.assertEqual(len(got), 12)
+        starts = [g[:7] for g in got if not g.endswith("31F")]
+        self.assertEqual(starts, ["MON DEC", "FRI 41/", "CUP AT ", "PI-HOLE"])
+        self.assertEqual(got[1], "12:01PM  31F")
+
+    def test_night_is_just_the_clock(self):
+        got = self.run_for(ticker.Director(), NOW, 9)
+        self.assertTrue(all(g.endswith("31F") for g in got), got)
+
+    def test_news_interrupts_once(self):
+        d = ticker.Director()
+        self.run_for(d, self.NOON, 1)
+        t = self.NOON + dt.timedelta(minutes=1)
+        got = self.run_for(d, t, 2, jellyfin=SHOW)
+        self.assertEqual([g[:11] for g in got], ["NOW PLAYING", "12:01PM  31", "12:02PM  31"])
+        got = self.run_for(d, NOW, 2, services={"down": ["JELLYFIN"]})
+        self.assertEqual(got[0], "DOWN: JELLYFIN   ")
+
+    def test_race_keeps_the_clock_and_flags_are_instant(self):
+        d = ticker.Director()
+        race = ticker.race_parts(live(), NOW)
+        got = self.run_for(d, self.NOON, 3, race=race)
+        self.assertEqual([g[:5] for g in got], ["12:00", "GREEN", "GREEN"])
+        t = self.NOON + dt.timedelta(minutes=1)
+        k1 = d.pick(t, 31, [], race)[0]
+        k2 = d.pick(t, 31, [], ticker.race_parts(live(flag_state=2), NOW))[0]
+        self.assertNotEqual(k1, k2)
 
 
 class Protocol(unittest.TestCase):
@@ -142,6 +205,14 @@ class Protocol(unittest.TestCase):
         self.assertEqual(got[0], signlink.GREETING)
         self.assertEqual(got[-1], APP_HELLO)
         self.assertEqual(len(got), 5)
+
+    def test_brightness_comes_before_the_text(self):
+        ours, got, t = self.fake()
+        with patch.object(signlink, "_dial", return_value=ours):
+            signlink.show("x", [("red", "HI")], brightness=10)
+        t.join(5)
+        self.assertEqual(got[3][15:], bytes.fromhex("00000008000e0a20"))
+        self.assertEqual(len(got), 6)
 
     def test_refusal_is_an_error(self):
         ours, _, t = self.fake(refuse=True)

@@ -1,5 +1,6 @@
 """Offline checks for the LED sign ticker.  python3 -m unittest test_ticker"""
 import datetime as dt
+import http.client
 import os
 import socket
 import tempfile
@@ -8,6 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+import guest
 import signlink
 import signpage
 import ticker
@@ -262,6 +264,89 @@ class Extras(unittest.TestCase):
             self.assertNotIn("{{", signpage.page())
 
 
+class Guests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for mod, name, value in (
+                (signpage, "DATA_DIR", tmp.name),
+                (signpage, "SIGN", os.path.join(tmp.name, "sign.json")),
+                (guest, "GUESTS", os.path.join(tmp.name, "guests.json"))):
+            p = patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.assertEqual(guest.add("Sam"), "")
+        self.token = guest.guests()[0]["token"]
+        self.noon = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, -1))
+
+    def send(self, text_="hi", at=None, **kw):
+        return guest.send(self.token, {"text": text_, **kw}, at or self.noon)
+
+    def test_sends_with_limits(self):
+        self.assertEqual(self.send("x" * 200, stay="0", color="nope"), "")
+        m = signpage.load()["message"]
+        self.assertEqual((len(m["text"]), m["color"], m["from"]), (60, "white", "Sam"))
+        self.assertEqual(m["until"] - m["sent"], 300)
+        for _ in range(9):
+            self.assertEqual(self.send(), "")
+        self.assertIn("a lot", self.send())
+        self.assertEqual(self.send(at=self.noon + 3700), "")
+
+    def test_night(self):
+        late = self.noon + 11 * 3600
+        self.assertIn("asleep", self.send(at=late))
+        guest.set_night("Sam", True)
+        self.assertEqual(self.send(at=late), "")
+
+    def test_turned_off_and_duplicates(self):
+        self.assertTrue(guest.add("sam"))
+        guest.remove("Sam")
+        self.assertIn("turned off", self.send())
+        self.assertIsNone(guest.find(self.token))
+
+    def test_private(self):
+        self.assertGreaterEqual(len(self.token), 32)
+        self.assertEqual(os.stat(guest.GUESTS).st_mode & 0o077, 0)
+        self.send()
+        with open(signpage.SIGN) as f:          # nginx serves this one
+            self.assertNotIn(self.token, f.read())
+
+    def test_over_http(self):
+        srv = guest.ThreadingHTTPServer(("127.0.0.1", 0), guest.Handler)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def ask(method, path, body=None, headers={}):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+            c.request(method, path, body, headers)
+            r = c.getresponse()
+            out = r.status, r.read().decode(), r.getheader("Location")
+            c.close()
+            return out
+        ok = "/" + self.token
+        self.assertEqual(ask("GET", ok)[0], 200)
+        for path in ("/", "/sign", "/gallery", "/guests.json", "/../guests.json",
+                     ok[:-1], ok + "/x", "/" + "A" * 32):
+            self.assertEqual(ask("GET", path)[0], 404, path)
+        self.assertEqual(ask("POST", "/" + "A" * 32, "text=hi")[0], 404)
+        self.assertEqual(ask("POST", ok, "x" * 5000)[0], 413)
+        self.assertEqual(ask("POST", ok, "text=")[0], 400)
+        guest.set_night("Sam", True)
+        self.assertEqual(ask("POST", ok, "text=love+you"), (303, "", ok + "?sent"))
+        self.assertEqual(signpage.load()["message"]["text"], "LOVE YOU")
+        self.assertIn("Sent!", ask("GET", ok + "?sent")[1])
+        self.assertNotIn(self.token, ask("GET", ok)[1])
+
+    def test_owner_page(self):
+        with patch.object(guest, "address", return_value="https://pi.example.ts.net"):
+            self.assertIn("https://pi.example.ts.net/" + self.token, signpage.page())
+        with patch.object(guest, "address", return_value=""):
+            self.assertNotIn(self.token, signpage.page())
+        self.assertEqual(signpage.handle({"do": "unguest", "name": "Sam"}), "")
+        self.assertEqual(guest.guests(), [])
+
+
 class Protocol(unittest.TestCase):
     def test_matches_the_app(self):
         items = [(ord(c), (255, 0, 0), bytes(32)) for c in "HELLO"]
@@ -303,6 +388,17 @@ class Protocol(unittest.TestCase):
             self.assertLess(len(items), 150, text(parts))
             for body in signlink.encode(items):
                 self.assertLess(len(signlink.packet(1, body)), 7280)
+
+    def test_clock_is_kerned_in_pairs(self):
+        shapes = signlink.pairs(("white", "11:10 PM"))
+        self.assertEqual([len(r[0]) for _, r in shapes], [14, 2, 15, 3, 16])
+        self.assertIsNone(signlink.pairs(("white", "101\u00b0")))
+        for h in range(24):
+            for m in range(60):
+                for temp in (-18, 7, 32, 101):
+                    parts = ticker.clock_parts(temp, NOW.replace(hour=h, minute=m))
+                    for _, rows in signlink.layout(parts):
+                        self.assertLessEqual(len(rows[0]), 16)
 
     def test_long_still_text_does_not_fit(self):
         self.assertIsNone(signlink.layout([("red", "THIS IS TOO LONG")]))

@@ -137,6 +137,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `ticker.py` | Clock and info ticker on the Bluetooth LED sign |
 | `signlink.py` / `signfont.py` | Talks to the sign; also puts any text on it |
 | `signpage.py` | The panel's `/sign` page: messages and countdowns |
+| `guest.py` | Message-only page for people with a private link, reachable from outside |
 | `signweather.py` | Draws three days of weather for the sign |
 | `nextevent.py` | Expands recurring events from a published .ics (Pi) |
 | `nextevent-mac.py` | Reads Calendar.app directly via EventKit (Mac) |
@@ -296,3 +297,20 @@ journalctl -u ticker -f
 Close the sign's phone app first: the sign takes one connection at a time.
 To put up your own text, stop the service, then
 `python3 signlink.py "red:HELLO" "white: DAVE  "`.
+
+#### Letting someone send messages from anywhere
+
+`guest.py` is a separate page that can only post a short message. It listens on
+this machine alone; Tailscale Funnel gives it a public address. **Never point
+Funnel at 8081** — the control panel has no password.
+
+```bash
+sudo cp guest.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now guest
+curl -fsSL https://tailscale.com/install.sh | sh     # if it isn't installed
+sudo tailscale up
+sudo tailscale funnel --bg 8082                      # follow the link to allow it
+```
+
+Then make a link at `:8081/sign` and send it to them. "Turn off link" there ends
+one person's access; `sudo tailscale funnel reset` closes the page to everyone.

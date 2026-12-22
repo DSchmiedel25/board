@@ -1,0 +1,16 @@
+[Unit]
+Description=Guest message page for the LED sign
+After=network-online.target
+
+[Service]
+Type=simple
+User=jellyfin
+WorkingDirectory=/home/jellyfin/board
+ExecStart=/usr/bin/python3 /home/jellyfin/board/guest.py
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

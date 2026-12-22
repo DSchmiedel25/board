@@ -49,6 +49,19 @@ def tidy(text, limit):
     return " ".join(text.split())[:limit].strip()
 
 
+def post(text, color, minutes, sender="", now=None):
+    """Put a message up. Returns what went wrong, or ""."""
+    now = now or time.time()
+    d = load()
+    d["message"] = {"text": text, "color": color if color in COLORS else "white",
+                    "sent": now, "until": now + minutes * 60, "from": sender}
+    try:
+        save(d)
+    except OSError as e:
+        return "Could not save: %s" % e
+    return ""
+
+
 def handle(form):
     """Apply one form. Returns what went wrong, or ""."""
     d, do = load(), form.get("do")
@@ -56,11 +69,8 @@ def handle(form):
         text = tidy(form.get("text", ""), MAX_TEXT)
         if not text:
             return "Type a message first. Emoji can't be shown."
-        color = form.get("color") if form.get("color") in COLORS else "white"
         stay = form.get("stay") if form.get("stay") in dict(STAY) else "5"
-        now = time.time()
-        d["message"] = {"text": text, "color": color, "sent": now,
-                        "until": now + (int(stay) or FOREVER) * 60}
+        return post(text, form.get("color"), int(stay) or FOREVER)
     elif do == "clear":
         d["message"] = None
     elif do == "countdown":
@@ -81,6 +91,14 @@ def handle(form):
         d["countdowns"] = kept + [{"name": name, "date": date.isoformat()}]
     elif do == "remove":
         d["countdowns"] = [c for c in d["countdowns"] if c["name"] != form.get("name")]
+    elif do in ("guest", "unguest", "night"):
+        import guest
+        try:
+            return (guest.add(form.get("name", "")) if do == "guest" else
+                    guest.remove(form.get("name")) if do == "unguest" else
+                    guest.set_night(form.get("name"), form.get("on") == "1"))
+        except OSError as e:
+            return "Could not save: %s" % e
     else:
         return "Nothing to do."
     try:
@@ -127,6 +145,11 @@ button.quiet{width:auto;min-height:44px;margin:0;padding:0 14px;font-weight:600;
 .item{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--rail)}
 .item div{flex:1;min-width:0;overflow-wrap:anywhere}
 .item small{display:block;color:var(--slate);font-size:15px}
+.hint{color:var(--slate);font-size:15px;margin-bottom:8px}
+.guest{padding:12px 0;border-bottom:1px solid var(--rail)}
+.guest .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.guest input[readonly]{margin-top:8px;font-size:15px}
+.ok{color:#7ddc78;background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
 .err{color:var(--red);background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
 </style></head><body>
 <a href="/">&larr; Board</a>
@@ -148,6 +171,13 @@ button.quiet{width:auto;min-height:44px;margin:0;padding:0 14px;font-weight:600;
 <label class="f" for="date">Date</label>
 <input type="date" id="date" name="date" min="{{TODAY}}" required>
 <button>Add countdown</button></form></section>
+<section><h2>Guest links</h2>
+<p class="hint">Lets someone send messages from anywhere, and nothing else. Anyone who has the link can use it.</p>{{GUESTS}}
+<form method="post" action="/sign">
+<input type="hidden" name="do" value="guest">
+<label class="f" for="guest">Their name</label>
+<input type="text" id="guest" name="name" maxlength="30" autocomplete="off" required>
+<button>Make a link</button></form></section>
 </body></html>"""
 
 SWATCH = {"white": "#fff", "red": "#f00", "orange": "#ff7a1a", "yellow": "#ffd21f",
@@ -170,13 +200,38 @@ def _item(title, small, do, button, name=""):
                 e(title), e(small), do, e(name), button, e(title), button))
 
 
+def _guests():
+    import guest
+    lst, e = guest.guests(), html.escape
+    if not lst:
+        return ""
+    base, out = guest.address(), ""
+    if not base:
+        out = '<p class="hint">Links work once Tailscale is set up on the Pi. See the README.</p>'
+    for g in lst:
+        night = bool(g.get("night"))
+        link = ('<input type="text" readonly aria-label="Link for %s" value="%s/%s">' % (
+            e(g["name"]), e(base), e(g["token"]))) if base else ""
+        acts = "".join(
+            '<form method="post" action="/sign"><input type="hidden" name="do" value="%s">'
+            '<input type="hidden" name="name" value="%s">%s<button class="quiet">%s</button></form>'
+            % (do, e(g["name"]), extra, label) for do, extra, label in (
+                ("night", '<input type="hidden" name="on" value="%d">' % (not night),
+                 "Stop night messages" if night else "Allow at night"),
+                ("unguest", "", "Turn off link")))
+        out += '<div class="guest"><strong>%s</strong>%s<div class="acts">%s</div></div>' % (
+            e(g["name"]), link, acts)
+    return out
+
+
 def page(err=""):
     d, now, today = load(), time.time(), dt.date.today()
     msg, up = d["message"], ""
     if msg and msg["until"] > now:
         left = (msg["until"] - now) / 60
-        up = _item(msg["text"], "On the sign until you clear it" if left > 60 * 24 * 365
-                   else "On the sign until " + dt.datetime.fromtimestamp(
+        who = "From %s. " % msg["from"] if msg.get("from") else ""
+        up = _item(msg["text"], who + "On the sign until you clear it" if left > 60 * 24 * 365
+                   else who + "On the sign until " + dt.datetime.fromtimestamp(
                        msg["until"]).strftime("%-I:%M %p"), "clear", "Clear")
     rows = ""
     for c in sorted(d["countdowns"], key=lambda c: c["date"]):
@@ -189,7 +244,7 @@ def page(err=""):
     out = PAGE
     for key, value in (
             ("ERR", '<p class="err" role="alert">%s</p>' % html.escape(err) if err else ""),
-            ("NOW", up), ("LIST", rows), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
+            ("NOW", up), ("LIST", rows), ("GUESTS", _guests()), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
             ("COLORS", _chips("color", [(c, c.capitalize()) for c in COLORS], "white")),
             ("STAY", _chips("stay", STAY, "30")), ("TODAY", today.isoformat())):
         out = out.replace("{{%s}}" % key, value)

@@ -209,6 +209,36 @@ class Picture(list):
         self.shapes = shapes
 
 
+MARKS = ":-.,'!\u00b0"
+
+
+def pairs(part):
+    """Tighter still text: letters two dots apart, one either side of a mark.
+
+    The sign can't leave two dots between shapes, only inside one, so this is
+    for words of one or two characters, like the clock's. None otherwise.
+    """
+    name, text = part
+    words = []
+    for word in clean(text).split():
+        runs = [""]
+        for ch in word:
+            if ch in MARKS:
+                runs += [ch, ""]
+            else:
+                runs[-1] += ch
+        words.append([r for r in runs if r])
+    if any(len(r) > 2 for w in words for r in w):
+        return None
+    out = []
+    for word in words:
+        out += _spacer(5) if out else []
+        for run in word:
+            rows = [_trim(_rows(ch)) for ch in run]
+            out.append((COLORS[name], ["00".join(r) for r in zip(*rows)]))
+    return out
+
+
 def width(shapes):
     return sum(len(rows[0]) for _, rows in shapes) + max(0, len(shapes) - 1)
 
@@ -217,6 +247,16 @@ def layout(parts):
     """Still text: the first part at the left edge, the last at the right, a
     lone one in the middle. None if it can't fit."""
     parts = [(n, t.strip()) for n, t in parts if clean(t).strip()]
+    if parts:
+        tight = [pairs(p) or compose([p], False, LETTER, 5) for p in parts]
+        if len(parts) == 1 and pairs(parts[0]):
+            side = (WIDTH - width(tight[0])) // 2
+            if side >= 0:
+                return (_spacer(side + 1) if side > 1 else []) + tight[0]
+        if len(parts) == 2:
+            room = WIDTH - width(tight[0]) - width(tight[1])
+            if room > 3:
+                return tight[0] + _spacer(room) + tight[1]
     for letter, word in ((LETTER, 5), (1, 4)):
         left = compose(parts[:-1] or parts, False, letter, word)
         if len(parts) == 1:

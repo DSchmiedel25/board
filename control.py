@@ -1005,8 +1005,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_error(404)
 
+    def _elsewhere(self):
+        """Whether another website's page sent this. The panel has no password,
+        so any page open on a phone at home could otherwise post to it.
+        Browsers name the page in Origin; Shortcuts and curl don't send one."""
+        origin = self.headers.get("Origin")
+        return origin is not None and \
+            origin.partition("://")[2].lower() != (self.headers.get("Host") or "").lower()
+
     def do_POST(self):
         path = self.path.split("?")[0]
+        if self._elsewhere():
+            self.close_connection = True      # the body was never read
+            self._send(b"That came from another website, so it was ignored.",
+                       "text/plain; charset=utf-8", 403)
+            return
         n = int(self.headers.get("Content-Length") or 0)
 
         if path not in ("/wall/add", "/upload") and n > MAX_SMALL_BODY:

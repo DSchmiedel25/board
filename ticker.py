@@ -71,6 +71,7 @@ SCROLL_TEST = [("white", "SCROLL TEST 1 2 3 4 5")]
 RETRY = 30                            # after the sign couldn't be reached
 FORECAST_EVERY, FORECAST_OLD = 900, 6 * 3600
 EVENING = 19                          # forecast starts from tomorrow after this
+LIVE_KEEP = 120                       # hold the last good answer if a poll fails
 LIVE_IDLE = 60                        # live feed poll when no race is on
 FEED_OLD = 600                        # live feed not updated: race is over
 STATE_OLD = 2700                      # state.json not updated: board is stuck
@@ -694,6 +695,7 @@ class Sources:
         self.forecast_try = None
         self.stocks = signstocks.Movers(STOCKS_KEY, saved.get("stocks"))
         self.live, self.live_at, self.racing = None, None, False
+        self.live_got = 0
 
     def look(self, now):
         clock, news = time.monotonic(), False
@@ -716,7 +718,11 @@ class Sources:
         race = None
         if conf["cards"]["race"]:
             if self.racing or self.live_at is None or clock - self.live_at >= LIVE_IDLE:
-                self.live, self.live_at = _web(LIVE_URL, "nascar live"), clock
+                got, self.live_at = _web(LIVE_URL, "nascar live"), clock
+                if got:
+                    self.live, self.live_got = got, clock
+                elif clock - self.live_got > LIVE_KEEP:
+                    self.live = None
             try:
                 race = race_parts(self.live, now, Ink(conf["colors"]))
             except (TypeError, ValueError, KeyError, AttributeError, IndexError) as e:

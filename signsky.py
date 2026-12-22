@@ -36,12 +36,20 @@ def _disc(g, cx, cy, r, color):
                 g[x][y] = color
 
 
-def _rays(g, cx, cy, near, far, turn):
-    slant = ((1, 1), (1, -1), (-1, 1), (-1, -1))
-    for dx, dy in (((1, 0), (-1, 0), (0, 1), (0, -1)) if turn else slant):
-        a, b = (near, far) if turn else (near - 1, far - 2)
-        for n in range(a, b + 1):
-            _dot(g, round(cx + dx * n), round(cy + dy * n), O)
+def _sun(g, middle, r, straight, slant, f):
+    """Round, with rays that take turns. middle falls between two dots, so
+    every side comes out the same. straight and slant say where rays start and
+    end, counted from there."""
+    _disc(g, middle, middle, r, Y)
+    for a in (-1, 1):
+        for b in (-1, 1):
+            if f != 3:
+                for n in range(*straight):
+                    _dot(g, int(middle + a * (n + .5)), int(middle + b * .5), O)
+                    _dot(g, int(middle + b * .5), int(middle + a * (n + .5)), O)
+            if f != 1:
+                for n in range(*slant):
+                    _dot(g, int(middle + a * (n + .5)), int(middle + b * (n + .5)), O)
 
 
 def frames(word, night=False):
@@ -54,12 +62,9 @@ def frames(word, night=False):
             for n, (x, y) in enumerate(((12, 3), (14, 9), (10, 7))):
                 _dot(g, x, y, D if n == f % 3 else W)
         elif word == "SUNNY":
-            _disc(g, 7.5, 7.5, 4.3, Y)
-            _rays(g, 7.5, 7.5, 6, 7, f % 2 == 0)
-            _rays(g, 7.5, 7.5, 6, 6, f % 2 == 1)
+            _sun(g, 7.5, 4.3, (5, 8), (4, 7), f)
         elif word == "PARTLY SUNNY":
-            _disc(g, 4.5, 4.5, 3.3, Y)
-            _rays(g, 4.5, 4.5, 4, 4 + (f % 2), True)
+            _sun(g, 4.5, 2.6, (4, 5), (3, 5), f)
             _cloud(g, 8, (0, 1, 1, 0)[f])
         elif word == "FOG":
             for n, y in enumerate((2, 5, 8, 11, 14)):

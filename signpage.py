@@ -94,6 +94,21 @@ def post(text, color, minutes, sender="", now=None, who="", wait=False):
     return ""
 
 
+def _cant_show(d):
+    """Why a card wouldn't appear if it was asked for now, or ""."""
+    import signtimer
+    import ticker
+    now = dt.datetime.now().astimezone()
+    if not ticker.level_at(ticker.settings(d), now):
+        return "Brightness is at 0% right now. Raise it first."
+    timer = next(iter(signtimer.live(d, now.timestamp())), None)
+    if timer and timer["ends"] <= now.timestamp():
+        return "A timer is up. Dismiss it first."
+    if timer and signtimer.takeover(timer, now.timestamp()):
+        return "A timer is in its last minute. Cancel it, or try again after."
+    return ""
+
+
 def _start_timer(form):
     import signtimer
     import ticker
@@ -224,6 +239,10 @@ def _handle(form, do):
         import ticker
         if form.get("card") not in [k for k, _, _ in ticker.CARDS] + ["test", "clock"]:
             return "No such card."
+        if form["card"] != "clock":
+            why = _cant_show(load())
+            if why:
+                return why
         with changing() as d:
             d["show"] = {"card": form["card"], "at": time.time()}
             if form["card"] == "clock":       # and stop a timer that's flashing

@@ -14,6 +14,7 @@ import guest
 import signlink
 import signpage
 import signrain
+import signsky
 import signstocks
 import signtimer
 import signweather
@@ -1017,6 +1018,16 @@ class GuestRules(Guests):
 
 
 class Moving(Base):
+    def test_the_sun_is_round_and_moves(self):
+        got = signsky.frames("SUNNY")
+        for f in got:
+            self.assertEqual(f, f[::-1])                                  # left and right
+            self.assertEqual(f, [c[::-1] for c in f])                     # top and bottom
+            self.assertEqual(f, [list(r) for r in zip(*f)])               # as wide as tall
+        rays = [{(x, y) for x in range(16) for y in range(16) if f[x][y] == signsky.O} for f in got]
+        for a, b in zip(rays, rays[1:] + rays[:1]):
+            self.assertGreaterEqual(len(a ^ b), 12)                       # enough to notice
+
     def test_forecast_icons_move_in_place(self):
         for word in signweather.ICONS:
             got = [signweather.moving(word, f) for f in range(4)]

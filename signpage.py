@@ -1,0 +1,776 @@
+"""
+signpage.py — the control panel's page for the LED sign.
+
+Send a message, or set a countdown. Both go in sign.json, which ticker.py
+reads every ten seconds. This file never talks to the sign itself: Bluetooth
+takes one connection at a time, and that belongs to the ticker.
+"""
+
+import datetime as dt
+import fcntl
+import hashlib
+import html
+import json
+import os
+import re
+import secrets
+import time
+from contextlib import contextmanager
+
+from config import DATA_DIR
+from signemoji import EMOJI, PICK
+from signfont import GLYPHS
+
+SIGN = os.path.join(DATA_DIR, "sign.json")
+MAX_TEXT, MAX_NAME, MAX_COUNTDOWNS = 90, 30, 10
+COLORS = ("white", "red", "orange", "yellow", "green", "cyan", "blue", "purple")
+STAY = (("5", "5 min"), ("30", "30 min"), ("120", "2 hours"), ("0", "When I clear it"))
+FOREVER = 10 * 365 * 24 * 60
+
+
+def messages(d):
+    """Everyone's messages, one each, oldest first."""
+    return d["messages"] if "messages" in d else [d["message"]] if d.get("message") else []
+
+
+def load():
+    try:
+        with open(SIGN) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    d["messages"] = messages(d)
+    d.pop("message", None)                # from when there was only one
+    return {**d, "countdowns": d.get("countdowns") or []}
+
+
+@contextmanager
+def changing():
+    """sign.json, saved on the way out. guest.py writes it too, hence the lock."""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    fd = os.open(SIGN + ".lock", os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        d = load()
+        yield d
+        with open(SIGN + ".tmp", "w") as f:
+            json.dump(d, f)
+        os.replace(SIGN + ".tmp", SIGN)
+    finally:
+        os.close(fd)
+
+
+def tidy(text, limit):
+    """What the sign can draw: phone punctuation made plain, emoji we
+    haven't drawn dropped."""
+    for a, b in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"'),
+                 ("\u2014", "-"), ("\u2013", "-"), ("\u2026", "...")):
+        text = text.replace(a, b)
+    text = "".join(c if c in GLYPHS or c in EMOJI else " " if c.isspace() else ""
+                   for c in text.upper())
+    return " ".join(text.split())[:limit].strip()
+
+
+def color_of(form):
+    """One of the names, or a "#rrggbb" from the custom picker. Never black."""
+    color, own = form.get("color"), str(form.get("custom", "")).lower()
+    if color == "custom" and re.fullmatch(r"#[0-9a-f]{6}", own) and own != "#000000":
+        return own
+    return color if color in COLORS else "white"
+
+
+def post(text, color, minutes, sender="", now=None, who="", wait=False):
+    """Put a message up, with who as the name on the sign. Returns what went wrong, or ""."""
+    now = now or time.time()
+    try:
+        with changing() as d:
+            # Theirs replaces their last. Others' stay, bar any long since over.
+            d["messages"] = [m for m in d["messages"] if m.get("from", "") != sender
+                             and m["until"] > now - 600] + [
+                {"text": text, "color": color, "sent": now, "until": now + minutes * 60,
+                 "from": sender, "who": who, "wait": wait}]
+    except OSError as e:
+        return "Could not save: %s" % e
+    return ""
+
+
+def _start_timer(form):
+    import signtimer
+    import ticker
+    from signfont import SMALL
+    try:
+        minutes = float(form.get("minutes", ""))
+    except ValueError:
+        minutes = 0
+    if not 1 <= minutes <= signtimer.MAX_MINUTES:
+        return "A timer can be 1 to %d minutes." % signtimer.MAX_MINUTES
+    name = "".join(c for c in tidy(form.get("name", ""), 40) if c in SMALL)
+    now = time.time()
+    with changing() as d:
+        if not ticker.level_at(ticker.settings(d), dt.datetime.now().astimezone()):
+            return "Brightness is at 0% right now, so a timer wouldn't show. Raise it first."
+        running = signtimer.live(d, now)
+        if len(running) >= signtimer.MOST:
+            return "That's %d timers already. Cancel one first." % signtimer.MOST
+        d["timers"] = running + [{"id": secrets.token_hex(4), "secs": round(minutes * 60),
+                                  "name": " ".join(name.split())[:signtimer.MAX_NAME].strip(),
+                                  "ends": now + minutes * 60}]
+    return ""
+
+
+def now_up():
+    """What the sign shows this moment, and the timers, as JSON for the page."""
+    import signtimer
+    import ticker
+    d, ts, up = load(), time.time(), ticker._file("signnow.json") or {}
+    label, pic = up.get("label"), up.get("pic")
+    if d.get("off"):
+        label, pic = "Off", None
+    elif up.get("lost"):
+        label = "Can't reach the sign. Trying again."
+    elif not label:
+        label = "Waiting for the sign."
+    elif label != "Dark" and ts - up["at"] > 900:
+        label, pic = "The sign isn't updating. Is ticker running?", None
+    return json.dumps({"label": label, "pic": pic, "time": ts, "timers": [
+        {k: t[k] for k in ("id", "name", "ends")} for t in signtimer.live(d, ts)]})
+
+
+def handle(form):
+    """Apply one form. Returns what went wrong, or ""."""
+    try:
+        return _handle(form, form.get("do"))
+    except OSError as e:
+        return "Could not save: %s" % e
+
+
+def _handle(form, do):
+    if do == "power":
+        with changing() as d:
+            d["off"], d["show"] = form.get("on") != "1", None
+        return ""
+    if do in ("message", "show", "timer") and load().get("off"):
+        return "The sign is off. Turn it on first."
+    if do == "message":
+        text = tidy(form.get("text", ""), MAX_TEXT)
+        if not text:
+            return "Type a message first. The sign can only show the emoji offered here."
+        stay = form.get("stay") if form.get("stay") in dict(STAY) else "5"
+        return post(text, color_of(form), int(stay) or FOREVER)
+    if do == "timer":
+        return _start_timer(form)
+    if do == "untimer":
+        with changing() as d:
+            d["timers"] = [t for t in d.get("timers") or [] if t["id"] != form.get("id")]
+        return ""
+    if do in ("guest", "unguest", "renew", "rules"):
+        import guest
+        name = form.get("name", "")
+        if do == "guest":
+            return guest.add(name)
+        if do == "renew":
+            return guest.renew(name)
+        if do == "unguest" or "on" not in form:            # theirs comes down too
+            _handle({"name": name}, "clear") if name else None
+        if do == "unguest":
+            return guest.remove(name)
+        new = {k: k in form for k in ("on", "night", "now", "sign")}
+        if form.get("most", "").isdigit():
+            new["most"] = int(form["most"])
+        return guest.set_rules(name, **new)
+    if do == "settings":
+        import ticker
+        # A page opened before a card existed says nothing about it.
+        new = {"cards": {**ticker.settings(load())["cards"], **{
+                   k: "c_" + k in form for k, _, _ in ticker.CARDS if "t_" + k in form}},
+               "animate": "animate" in form,
+               "colors": {k: form.get("k_" + k, "").lower() for k in ticker.SLOTS}}
+        for key in ("day", "night", "clock", "scrolls"):
+            if form.get(key, "").isdigit():
+                new[key] = int(form[key])
+        for key in ("msg_for", "msg_gap"):
+            if form.get(key, "").isdigit():
+                new[key], new["guests"] = int(form[key]), "guests" in form
+        for key in ("from", "to"):
+            if form.get(key):
+                new[key] = form[key][:5]
+        new["secs"] = {k: int(form["t_" + k]) for k, _, _ in ticker.CARDS
+                       if form.get("t_" + k, "").isdigit()}
+        with changing() as d:
+            d["settings"] = {**(d.get("settings") or {}), **new}      # pps stays
+            d["settings"] = ticker.settings(d)
+        return ""
+    if do == "pps":
+        import signlink
+        import ticker
+        try:
+            took = float(form.get("took", ""))
+        except ValueError:
+            took = 0
+        if not 2 <= took <= 120:
+            return "That didn't look like one full scroll. Try again."
+        with changing() as d:
+            d["settings"] = {**ticker.settings(d), "pps": round(
+                signlink.travel(ticker.SCROLL_TEST) / took, 1)}
+            d["show"] = None
+        return ""
+    if do == "show":
+        import ticker
+        if form.get("card") not in [k for k, _, _ in ticker.CARDS] + ["test", "clock"]:
+            return "No such card."
+        with changing() as d:
+            d["show"] = {"card": form["card"], "at": time.time()}
+            if form["card"] == "clock":       # and stop a timer that's flashing
+                d["timers"] = [t for t in d.get("timers") or [] if t["ends"] > time.time()]
+        return ""
+    if do == "countdown":
+        name = tidy(form.get("name", ""), MAX_NAME)
+        try:
+            date = dt.date.fromisoformat(form.get("date", ""))
+        except ValueError:
+            return "Pick a date."
+        if not name:
+            return "Give the countdown a name."
+        today = dt.date.today()
+        if date < today:
+            return "That date has already passed."
+        with changing() as d:
+            kept = [c for c in d["countdowns"]
+                    if c["date"] >= today.isoformat() and c["name"] != name]
+            d["countdowns"] = (kept + [{"name": name, "date": date.isoformat()}])[-MAX_COUNTDOWNS:]
+        return ""
+    if do in ("clear", "remove"):
+        with changing() as d:
+            if do == "clear":
+                d["messages"] = [m for m in d["messages"]
+                                 if m.get("from", "") != form.get("name", "")]
+            else:
+                d["countdowns"] = [c for c in d["countdowns"] if c["name"] != form.get("name")]
+        return ""
+    return "Nothing to do."
+
+
+# Under a preview, when the card has nothing real to show.
+QUIET = {
+    "now": "Example. Waiting for weather from the board.",
+    "weather": "Example. The forecast hasn't loaded yet.",
+    "weather 2": "Example. The forecast hasn't loaded yet.",
+    "soon": "Example. Nothing starting within the hour.",
+    "freeze": "Example. Shows from 2 PM when a mild day turns freezing.",
+    "warning": "Example. No weather alerts right now.",
+    "playing": "Example. Nothing is playing.",
+    "stocks": "Example. No stock data yet.",
+    "countdown": "Example. Add a countdown below.",
+    "outage": "Example. Everything is up.",
+    "race": "Example. Shows during a race.",
+    "nascar": "Example. No race scheduled.",
+    "dirt": "Example. No dirt races coming up.",
+    "pihole": "Example. No Pi-hole data.",
+}
+
+
+def cards_now():
+    """Every card as the sign would show it this minute, as JSON for the page."""
+    import signlink
+    import ticker
+    now = dt.datetime.now().astimezone()
+    sign, data = load(), ticker._file("signdata.json") or {}
+    state = ticker.with_jellyfin(ticker._file("state.json") or {})
+    conf = ticker.settings(sign)
+    animate, ink = conf["animate"], ticker.Ink(conf["colors"])
+    real = {}
+    for key, parts, _ in ticker.all_cards(state, data.get("forecast"),
+                                          ticker._file("alerts.json"), now, sign=sign,
+                                          stocks=data.get("stocks")):
+        real.setdefault(key[:-2] if key.startswith("countdown") else key, parts)
+    spare = ticker.samples(now, ink)
+    out = {"clock": signlink.preview(
+        ticker.dim_clock(now) if 0 < ticker.level_at(conf, now) <= ticker.DIM
+        else ticker.face(state, now, ink), True), "pps": conf["pps"]}
+    for key, _, _ in ticker.CARDS:
+        parts = real.get(key) or spare[key]
+        out[key] = {**signlink.preview(parts, False, animate), "sample": key not in real,
+                    "least": ticker.least(parts, conf)}
+    return json.dumps(out)
+
+
+def preview(form, limit=MAX_TEXT, who=""):
+    """What a form would put on the sign, as JSON for the page to draw."""
+    import signlink
+    if form.get("do") == "countdown":
+        import ticker
+        try:
+            parts = ticker.countdown_parts(tidy(form.get("name", ""), MAX_NAME),
+                                           form.get("date", ""), dt.datetime.now())
+        except ValueError:
+            parts = []
+        still = False
+    else:
+        text = tidy(form.get("text", ""), limit)
+        color = color_of(form)
+        import ticker
+        parts, still = ticker.message_parts(
+            {"text": text, "color": color, "who": who}) if text else [], True
+    return json.dumps(signlink.preview(parts, still) if parts else {"shapes": []})
+
+
+# Draws the preview. Shared with guest.py, whose page allows only this script.
+SCRIPT = r"""
+let pps = +(document.body.dataset.pps || 20);
+const S = 8, calm = matchMedia("(prefers-reduced-motion: reduce)").matches, signs = [];
+function dot(g, x, y){ g.beginPath(); g.arc(x*S + S/2, y*S + S/2, S*.4, 0, 7); g.fill(); }
+const off = document.createElement("canvas"); off.width = 768; off.height = 128;
+{ const g = off.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, 768, 128);
+  g.fillStyle = "#1d1d1d"; for (let y = 0; y < 16; y++) for (let x = 0; x < 96; x++) dot(g, x, y); }
+class Sign {
+  constructor(cv){ this.g = cv.getContext("2d"); this.pic = null; this.seen = true; this.last = "";
+    signs.push(this);
+    if (window.IntersectionObserver)
+      new IntersectionObserver(e => { this.seen = e[0].isIntersecting; }).observe(cv); }
+  set(pic){ const same = JSON.stringify(pic); if (same === this.last) return;
+    this.last = same; this.pic = pic; this.began = 0; this.at = null; this.paint(0, pic ? pic.shapes : []); }
+  paint(offset, shapes){ this.g.drawImage(off, 0, 0);
+    for (const s of shapes){ this.g.fillStyle = s.color;
+      s.rows.forEach((row, y) => { for (let i = 0; i < row.length; i++){
+        const x = s.x + i + offset;
+        if (row[i] === "1" && x >= 0 && x < 96) dot(this.g, x, y); } }); } }
+  tick(t){ const p = this.pic; if (!p || !this.seen || (p.still && !p.frames.length)) return;
+    if (!this.began) this.began = t;
+    const gone = t - this.began,
+      at = p.still ? Math.floor(gone / p.ms) % p.frames.length
+                   : 96 - Math.floor(gone * pps / 1000) % (p.width + 96);
+    if (at === this.at) return; this.at = at;
+    if (p.still) this.paint(0, p.frames[at]); else this.paint(at, p.shapes); }
+}
+if (!calm) requestAnimationFrame(function all(t){ signs.forEach(s => s.tick(t)); requestAnimationFrame(all); });
+
+document.querySelectorAll("form[data-preview]").forEach(form => {
+  const box = form.querySelector(".pv"), sign = new Sign(box.querySelector("canvas")),
+        say = box.querySelector("p");
+  let timer = 0, asked = 0;
+  async function ask(){
+    const n = ++asked;
+    try {
+      const r = await fetch(form.dataset.preview + "?" + new URLSearchParams(new FormData(form)));
+      const p = await r.json();
+      if (n !== asked) return;               // a newer keystroke won
+      box.hidden = !p.shapes.length;
+      if (box.hidden) return;
+      sign.set(p);
+      say.textContent = p.still ? "Fits, so it will stand still."
+        : "Too long to stand still, so it will scroll.";
+    } catch (e) { box.hidden = true; }
+  }
+  form.querySelectorAll(".emo button").forEach(b => b.addEventListener("click", () => {
+    const t = form.querySelector("input[name=text]"), a = t.selectionStart, z = t.selectionEnd;
+    if (t.value.length - (z - a) + b.textContent.length > t.maxLength) return;
+    t.setRangeText(b.textContent, a, z, "end");
+    form.dispatchEvent(new Event("input"));
+  }));
+  const own = form.querySelector("input[name=custom]");
+  if (own) ["input", "click"].forEach(e => own.addEventListener(e, () => {
+    form.querySelector("input[value=custom]").checked = true; }));
+  form.querySelectorAll("input[type=range]").forEach(r => r.addEventListener("input", () => {
+    const o = document.getElementById("v_" + r.name); o.textContent = r.value + o.dataset.unit; }));
+  form.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(ask, 150); });
+  ask();
+});
+"""
+# The settings form, on the owner's page only.
+OWNER_SCRIPT = r"""
+{ const form = document.getElementById("settings"), say = document.getElementById("saved"), shown = {};
+  let hide = 0;
+  function tell(text){ say.textContent = text; clearTimeout(hide); hide = setTimeout(() => say.textContent = "", 4000); }
+  async function send(data, done){
+    if (data.do === "show" && !document.getElementById("power").checked){ tell("The sign is off. Turn it on first."); return false; }
+    try { const r = await fetch("/sign", {method: "POST", body: new URLSearchParams(data)});
+          if (r.ok){ tell(done); return true; }
+          const why = new DOMParser().parseFromString(await r.text(), "text/html").querySelector(".err");
+          tell(why ? why.textContent : "That didn't save. Try again."); return false; }
+    catch (e) { tell("Can't reach the Pi."); } }
+  document.querySelectorAll("canvas[data-card]").forEach(c => shown[c.dataset.card] = new Sign(c));
+  const clockish = v => { const m = Math.floor(v / 60), s = v % 60;
+    return [m && m + " min", s && s + " sec"].filter(Boolean).join(" "); };
+  function floors(){ for (const k in least){ const n = document.getElementById("l_" + k), c = form.elements["t_" + k];
+      if (!n || !c) continue; n.hidden = least[k] <= +c.value;
+      n.textContent = "Its scrolls take about " + clockish(least[k]) + ", so it gets that long."; } }
+  const least = {};
+  async function look(){ try { const all = await (await fetch("/sign/cards")).json(); pps = all.pps;
+      for (const k in shown){ const p = all[k]; if (!p) continue; const note = document.getElementById("n_" + k);
+        if (note) note.hidden = !p.sample; least[k] = p.least || 0; delete p.sample; delete p.least; shown[k].set(p); } floors(); } catch (e) {} }
+  form.querySelector(".save").hidden = true;
+  form.addEventListener("input", e => { const o = document.getElementById("v_" + e.target.name.replaceAll(" ", "_"));
+    if (!o) return; const v = +e.target.value;
+    o.textContent = o.dataset.unit ? v + o.dataset.unit : clockish(v); floors(); });
+  form.addEventListener("change", async () => { if (await send(new FormData(form), "Saved")) look(); });
+  let soon = 0;
+  form.querySelectorAll("input[data-slot]").forEach(c => {
+    const real = document.getElementById("k_" + c.dataset.slot), back = c.closest(".ink").querySelector("button");
+    c.addEventListener("change", e => e.stopPropagation());      // saved below, as you drag
+    c.addEventListener("input", () => { real.value = c.value; back.hidden = false; clearTimeout(soon);
+      soon = setTimeout(async () => { if (await send(new FormData(form), "Saved")) look(); }, 350); });
+    back.addEventListener("click", async () => { real.value = ""; c.value = c.dataset.usual; back.hidden = true;
+      if (await send(new FormData(form), "Back to the usual color")) look(); });
+  });
+  form.addEventListener("submit", e => e.preventDefault());
+  document.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () =>
+    send({do: "show", card: b.dataset.show}, "On the sign in about 15 seconds")));
+  const live = new Sign(document.getElementById("live")), what = document.getElementById("what"),
+        list = document.getElementById("timers"), rows = {};
+  let ahead = 0;                                     // this phone's clock against the Pi's
+  async function nowUp(){ if (document.hidden) return;
+    try { const n = await (await fetch("/sign/now")).json(); what.textContent = n.label;
+      ahead = Date.now() / 1000 - n.time; live.set(n.pic || {still: true, shapes: [], frames: []});
+      const ids = n.timers.map(t => t.id);
+      for (const id in rows) if (!ids.includes(id)){ rows[id].row.remove(); delete rows[id]; }
+      for (const t of n.timers) if (!rows[t.id]){
+        const row = document.createElement("div"), text = document.createElement("div"),
+              left = document.createElement("small"), stop = document.createElement("button");
+        row.className = "item"; text.textContent = t.name || "Timer"; text.append(left);
+        stop.type = "button"; stop.className = "quiet"; stop.textContent = "Cancel";
+        stop.setAttribute("aria-label", "Cancel " + (t.name || "timer"));
+        stop.addEventListener("click", async () => { if (await send({do: "untimer", id: t.id}, "Timer canceled")) nowUp(); });
+        row.append(text, stop); list.append(row); rows[t.id] = {row, left, stop, ends: t.ends}; }
+      count(); } catch (e) { what.textContent = "Can't reach the Pi."; } }
+  function count(){ for (const id in rows){ const r = rows[id], s = Math.ceil(r.ends + ahead - Date.now() / 1000);
+      r.stop.textContent = s > 0 ? "Cancel" : "Dismiss";
+      const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, two = v => String(v).padStart(2, "0");
+      r.left.textContent = s > 0 ? (h ? h + ":" + two(m) : m) + ":" + two(s % 60) + " left" : "Time's up"; } }
+  nowUp(); setInterval(nowUp, 5000); setInterval(count, 1000);
+  document.addEventListener("visibilitychange", nowUp);
+  const tname = document.getElementById("tname"), tmin = document.getElementById("tmin");
+  async function start(minutes){ if (!await send({do: "timer", minutes, name: tname.value}, "Timer started")) return;
+    tname.value = ""; tmin.value = ""; nowUp(); }
+  document.querySelectorAll("[data-min]").forEach(b => b.addEventListener("click", () => start(b.dataset.min)));
+  document.getElementById("tgo").addEventListener("click", () => start(tmin.value));
+  document.querySelectorAll("form.rules").forEach(f => {
+    f.addEventListener("submit", e => e.preventDefault());
+    f.addEventListener("input", e => { if (e.target.type === "range")
+      e.target.closest(".sl").querySelector("output").textContent = e.target.value + " min"; });
+    f.addEventListener("change", async e => { const b = e.target;
+      if (await send(new FormData(f), "Saved"))
+        f.closest(".guest").querySelector(".state").textContent = f.elements.on.checked ? "" : "Paused";
+      else if (b.type === "checkbox") b.checked = !b.checked; }); });
+  document.querySelectorAll("form[data-sure]").forEach(f =>
+    f.addEventListener("submit", e => { if (!confirm(f.dataset.sure)) e.preventDefault(); }));
+  // Sections stay as they were left.
+  let open = {}; try { open = JSON.parse(localStorage.getItem("sign-open")) || {}; } catch (e) {}
+  document.querySelectorAll("details[id]").forEach(d => { if (d.id in open) d.open = open[d.id];
+    d.addEventListener("toggle", () => { open[d.id] = d.open;
+      try { localStorage.setItem("sign-open", JSON.stringify(open)); } catch (e) {} }); });
+  const power = document.getElementById("power"), onoff = document.getElementById("onoff");
+  power.addEventListener("change", async () => { const on = power.checked;
+    if (await send({do: "power", on: on ? "1" : "0"}, "Sign turning " + (on ? "on" : "off") + ". Give it about 15 seconds.")){
+      onoff.textContent = on ? "On" : "Off"; nowUp(); }
+    else power.checked = !on; });
+  const go = document.getElementById("timer"), how = document.getElementById("how");
+  let step = 0, began = 0;
+  go.addEventListener("click", async () => {
+    if (step === 0){ if (!await send({do: "show", card: "test"}, "On the sign in about 15 seconds")) return;
+      step = 1; go.textContent = "It's coming in"; how.textContent = "Watch for SCROLL TEST. Tap the moment its first letter appears on the right."; }
+    else if (step === 1){ began = performance.now(); step = 2; go.textContent = "It's gone";
+      how.textContent = "Now tap the moment its last number leaves on the left."; }
+    else { const took = (performance.now() - began) / 1000; step = 0; go.textContent = "Time it";
+      if (await send({do: "pps", took: took.toFixed(2)}, "Got it: " + took.toFixed(1) + " seconds")){
+        how.textContent = "Done. The previews now move at your sign's speed."; look(); }
+      else how.textContent = "That didn't look like one full scroll. Try again."; }
+  });
+  look(); setInterval(look, 30000); }
+"""
+CUSTOM = ('<label class="own"><input type="radio" name="color" value="custom"><span>'
+          '<input type="color" name="custom" value="#ff69b4" aria-label="Custom color">Custom</span></label>')
+PICKER = '<div class="emo" role="group" aria-label="Add an emoji">%s</div>' % "".join(
+    '<button type="button">%s</button>' % (c + ("\ufe0f" if c in "\u2764\u2b50\u2615" else ""))
+    for c in PICK)
+PREVIEW = ('<div class="pv" hidden><canvas width="768" height="128" role="img" '
+           'aria-label="Preview of the sign"></canvas><p class="hint" role="status"></p></div>')
+
+PAGE = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-title" content="Sign">
+<title>LED sign</title>
+<style>
+:root{--bg:#100f0d;--panel:#1b1917;--sunk:#232120;--rail:#37342f;
+      --dust:#f0ebe0;--slate:#a39b8e;--sodium:#e8b93f;--red:#e8756c}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--dust);font:17px/1.45 system-ui,-apple-system,sans-serif;
+     max-width:560px;margin:0 auto;padding:18px 16px 60px}
+a{color:var(--sodium)}
+h1{font-size:26px;margin:10px 0 18px}
+h2{font-size:18px;margin-bottom:12px}
+section{background:var(--panel);border-radius:14px;padding:16px;margin-bottom:16px}
+label.f,legend{display:block;font-size:15px;color:var(--slate);margin:14px 0 6px}
+legend{margin-top:0}
+fieldset{border:0;margin-top:16px}
+input[type=text],input[type=date],input[type=time],input[type=number]{width:100%;min-height:48px;padding:11px 12px;font:inherit;
+  color:var(--dust);background:var(--sunk);border:1px solid var(--rail);border-radius:10px;
+  color-scheme:dark}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips label{position:relative}
+.chips input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.chips span{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;
+  background:var(--sunk);border:2px solid transparent;border-radius:10px}
+.chips i{width:14px;height:14px;border-radius:50%}
+.chips input:checked+span{border-color:var(--sodium)}
+input:focus-visible,button:focus-visible,.chips input:focus-visible+span{
+  outline:3px solid var(--dust);outline-offset:2px}
+button{width:100%;min-height:50px;margin-top:18px;font:inherit;font-weight:700;
+  color:#12100c;background:var(--sodium);border:0;border-radius:11px;cursor:pointer}
+button.quiet{width:auto;white-space:nowrap;min-height:44px;margin:0;padding:0 14px;font-weight:600;
+  color:var(--dust);background:var(--sunk)}
+.item{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--rail)}
+.item div{flex:1;min-width:0;overflow-wrap:anywhere}
+.item small{display:block;color:var(--slate);font-size:15px}
+summary{display:flex;align-items:center;justify-content:space-between;min-height:44px;cursor:pointer;font-weight:600;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";flex:none;width:9px;height:9px;margin:0 8px 4px;border:solid var(--slate);border-width:0 2px 2px 0;transform:rotate(45deg)}
+details[open]>summary::after{transform:rotate(225deg);margin-bottom:-4px}
+summary:focus-visible{outline:3px solid var(--dust);outline-offset:2px;border-radius:8px}
+summary h2{margin:0}section>details[open]>summary{margin-bottom:10px}
+.card summary{font-weight:400;font-size:15px;color:var(--slate)}
+#live{display:block;width:100%;margin:12px 0 8px;border-radius:8px;border:1px solid var(--rail)}
+.quick{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}.quick.five{grid-template-columns:repeat(5,1fr)}
+.quick button{width:auto;padding:0 4px;font-size:15px}
+.own-time{display:flex;gap:8px;margin-top:12px}.own-time button{margin:0;width:auto;padding:0 22px}
+.card{padding:14px 0;border-bottom:1px solid var(--rail)}
+.card canvas{display:block;width:100%;margin-top:10px;border-radius:8px;border:1px solid var(--rail)}
+.tog{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:44px;font-weight:600}
+.tog small{display:block;font-weight:400;font-size:15px;color:var(--slate)}
+.tog input{appearance:none;-webkit-appearance:none;flex:none;width:54px;height:32px;border-radius:16px;background:var(--rail);position:relative;cursor:pointer}
+.tog input::after{content:"";position:absolute;left:4px;top:4px;width:24px;height:24px;border-radius:50%;background:var(--dust)}
+.tog input:checked{background:#3f9a3b}.tog input:checked::after{left:26px}
+.card .under{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}
+.card .under .hint{margin:0}.card .under button{margin-left:auto}
+.inks{margin-top:10px}
+.ink{display:flex;align-items:center;gap:10px;min-height:48px}
+.ink label{flex:1;display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
+.ink small{display:block;color:var(--slate);font-size:14px}
+input[type=color]{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:36px;padding:0;border:2px solid var(--rail);border-radius:9px;background:none;cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
+.chips .own span input{position:static;opacity:1;width:32px;height:28px}
+.hours{display:flex;gap:12px;margin:8px 0 12px}.hours label{flex:1;min-width:0;color:var(--slate);font-size:15px}.hours input{margin-top:6px;-webkit-appearance:none;appearance:none}
+.sl{margin-bottom:14px}.card .sl{margin:12px 0 0}.sl div{display:flex;justify-content:space-between;gap:12px}
+.sl input{width:100%;height:44px;accent-color:var(--sodium)}
+#saved{position:sticky;bottom:12px;z-index:5;text-align:center;font-weight:600;color:#12100c;background:#7ddc78;border-radius:11px;margin-bottom:16px}
+#saved:not(:empty){padding:12px}
+.emo{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin-top:10px}
+.emo button{width:auto;min-height:44px;margin:0;padding:0;font-size:22px;background:var(--sunk)}
+.pv{margin-top:18px}
+.pv canvas{display:block;width:100%;border-radius:8px;border:1px solid var(--rail)}
+.pv .hint{margin:8px 0 0}
+.hint{color:var(--slate);font-size:15px;margin-bottom:8px}
+.guest{padding:12px 0;border-bottom:1px solid var(--rail)}
+.guest .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.rules .tog{padding:8px 0}.rules .sl{margin-top:12px}
+.state{color:var(--slate);font-size:15px;margin-left:10px}.guest summary{font-weight:400;font-size:15px;color:var(--slate)}
+.guest input[readonly]{margin-top:8px;font-size:15px}
+.ok{color:#7ddc78;background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
+.err{color:var(--red);background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
+</style></head><body data-pps="{{PPS}}">
+<a href="/">&larr; Board</a>
+<h1>LED sign</h1>
+{{ERR}}
+<section><label class="tog"><span>Sign<small id="onoff" role="status">{{ONOFF}}</small></span><input type="checkbox" id="power"{{POWER}}></label>
+<canvas id="live" width="768" height="128" role="img" aria-label="What the sign shows now"></canvas>
+<p class="hint">Showing: <span id="what" role="status"></span></p>
+<div class="quick">{{QUICK}}</div></section>
+<section><details id="d_timer" open><summary><h2>Timer</h2></summary><div id="timers"></div>
+<label class="f" for="tname">Name (optional)</label>
+<input type="text" id="tname" maxlength="9" autocomplete="off" placeholder="PIZZA">
+<div class="quick five">{{PRESETS}}</div>
+<div class="own-time"><input type="number" id="tmin" min="1" max="600" inputmode="numeric" placeholder="Other minutes" aria-label="Other minutes"><button type="button" id="tgo">Start</button></div>
+</details></section>
+<section><details id="d_message" open><summary><h2>Message</h2></summary>{{NOW}}
+<form method="post" action="/sign" data-preview="/sign/preview">
+<input type="hidden" name="do" value="message">
+<label class="f" for="text">Text</label>
+<input type="text" id="text" name="text" maxlength="{{MAX}}" autocomplete="off" required>{{PICKER}}
+<fieldset><legend>Color</legend><div class="chips">{{COLORS}}{{CUSTOM}}</div></fieldset>
+<fieldset><legend>Erase it after</legend><div class="chips">{{STAY}}</div></fieldset>
+{{PREVIEW}}<button>Send to sign</button></form></details></section>
+<form id="settings" method="post" action="/sign">
+<input type="hidden" name="do" value="settings">
+<section><details id="d_bright"><summary><h2>Brightness and night</h2></summary>{{SLIDERS}}<p class="hint">At 5% and under, everything turns small and red, the dimmest it can go. 0% is completely dark.</p><div class="hours">{{NIGHT}}</div>
+<p class="hint">At night it's just the clock, plus what's playing, messages, timers and alerts. Rain can wait for morning.</p></details></section>
+<section><details id="d_cards"><summary><h2>What's on the sign</h2></summary>
+<p class="hint">The clock is always there. These take turns with it.</p>
+<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div>
+{{CARDS}}
+<div class="card"><strong>Messages</strong><p class="hint">A new one shows right away, then keeps coming back until it's erased. If several people send one, they take turns.</p>{{MSGTIMES}}
+<label class="tog"><span>Messages from guests<small>The switch for everyone. Each person has their own under Guest links.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label></div>
+<label class="tog"><span>Animate the weather icons<small>If the sign shows a play icon instead, turn this off.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
+</details></section>
+<section><details id="d_scroll"><summary><h2>Scrolling</h2></summary>
+{{SCROLLS}}
+<p class="hint" id="how">Time your sign once so the scrolls come out right.</p>
+<button type="button" id="timer">Time it</button></details></section>
+<button class="save">Save settings</button></form>
+<p id="saved" role="status"></p>
+<section><details id="d_count"><summary><h2>Countdowns</h2></summary>{{LIST}}
+<form method="post" action="/sign" data-preview="/sign/preview">
+<input type="hidden" name="do" value="countdown">
+<label class="f" for="name">Name</label>
+<input type="text" id="name" name="name" maxlength="{{MAXNAME}}" autocomplete="off" placeholder="Christmas" required>
+<label class="f" for="date">Date</label>
+<input type="date" id="date" name="date" min="{{TODAY}}" required>
+{{PREVIEW}}<button>Add countdown</button></form></details></section>
+<section><details id="d_guests"><summary><h2>Guest links</h2></summary>
+<p class="hint">Lets someone send messages from anywhere, and nothing else. Anyone who has the link can use it.</p>{{GUESTS}}
+<form method="post" action="/sign">
+<input type="hidden" name="do" value="guest">
+<label class="f" for="guest">Their name</label>
+<input type="text" id="guest" name="name" maxlength="30" autocomplete="off" required>
+<button>Make a link</button></form></details></section>
+<script>{{SCRIPT}}{{OWNER}}</script></body></html>"""
+
+SWATCH = {"white": "#fff", "red": "#f00", "orange": "#ff7a1a", "yellow": "#ffd21f",
+          "green": "#0f0", "cyan": "#0ff", "blue": "#4a6bff", "purple": "#a64dff"}
+
+
+def _chips(name, options, chosen):
+    return "".join(
+        '<label><input type="radio" name="%s" value="%s"%s><span>%s%s</span></label>' % (
+            name, value, " checked" if value == chosen else "",
+            '<i style="background:%s"></i>' % SWATCH[value] if value in SWATCH else "",
+            label) for value, label in options)
+
+
+def _item(title, small, do, button, name=""):
+    e = html.escape
+    return ('<div class="item"><div>%s<small>%s</small></div><form method="post" action="/sign">'
+            '<input type="hidden" name="do" value="%s"><input type="hidden" name="name" value="%s">'
+            '<button class="quiet" aria-label="%s %s">%s</button></form></div>' % (
+                e(title), e(small), do, e(name), button, e(title), button))
+
+
+def _time(secs):
+    m, s = divmod(secs, 60)
+    return " ".join(x for x in ("%d min" % m if m else "", "%d sec" % s if s else "") if x)
+
+
+def _slider(name, label, value, low, high, unit="", step=1):
+    """unit "" means seconds, shown as minutes and seconds."""
+    key = name.replace(" ", "_")
+    return ('<div class="sl"><div><label for="s_%s">%s</label><output id="v_%s" data-unit="%s">%s'
+            '</output></div><input type="range" id="s_%s" name="%s" min="%d" max="%d" step="%d" value="%d"></div>'
+            % (key, label, key, unit, "%d%s" % (value, unit) if unit else _time(value),
+               key, name, low, high, step, value))
+
+
+def _settings(d):
+    import signlink
+    import ticker
+    conf = ticker.settings(d)
+
+    def inks(card):
+        out = ""
+        for slot, (label, usual) in ticker.SLOTS.items():
+            if slot.split(".")[0] != card:
+                continue
+            picked = conf["colors"].get(slot, "")
+            plain = "#%02x%02x%02x" % tuple(signlink.rgb_of(
+                usual or ("red" if card == "warning" else "cyan")))
+            out += ('<div class="ink"><label><input type="color" data-slot="%s" data-usual="%s" value="%s">'
+                    '<span>%s%s</span></label><button type="button" class="quiet"%s>Reset</button>'
+                    '<input type="hidden" id="k_%s" name="k_%s" value="%s"></div>' % (
+                        slot, plain, picked or plain, label,
+                        "" if usual else "<small>Automatic until you pick one</small>",
+                        "" if picked else " hidden", slot, slot, picked))
+        return '<div class="inks">%s</div>' % out if out else ""
+    rows = "".join(
+        '<div class="card"><label class="tog"><span>%s</span><input type="checkbox" name="c_%s"%s></label>'
+        '<canvas width="768" height="128" data-card="%s" role="img" aria-label="%s preview"></canvas>'
+        '<div class="under"><span class="hint" id="n_%s" hidden>%s</span>'
+        '<button type="button" class="quiet" data-show="%s">Show it now</button></div>'
+        '<details id="d_c_%s"><summary>Timing and colors</summary>%s%s</details></div>' % (
+            label, key, " checked" if conf["cards"][key] else "", key, label, key,
+            QUIET[key], key, key.replace(" ", "_"),
+            _slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10)
+            + '<p class="hint" id="l_%s" hidden></p>' % key, inks(key))
+        for key, label, _ in ticker.CARDS)
+    return (("SLIDERS", _slider("day", "Daytime", conf["day"], 0, 100, "%")
+             + _slider("night", "Night", conf["night"], 0, 100, "%")),
+            ("NIGHT", "".join('<label>%s<input type="time" name="%s" value="%s" required></label>' % (
+                label, key, conf[key]) for key, label in (("from", "Night starts"), ("to", "Night ends")))),
+            ("CARDS", rows), ("CLOCKINKS", inks("clock")), ("CLOCKTIME", _slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)),
+            ("GUESTSON", " checked" if conf["guests"] else ""),
+            ("MSGTIMES", _slider("msg_for", "Shows for", conf["msg_for"], 10, 300, step=10)
+             + _slider("msg_gap", "Time between showings", conf["msg_gap"], 10, 1800, step=10)),
+            ("PPS", "%g" % conf["pps"]),
+            ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("ANIMATE", " checked" if conf["animate"] else ""))
+
+
+GUEST_RULES = (("on", "Can send messages", "Turning this off takes theirs down. The link still opens."),
+               ("night", "Can send at night", ""),
+               ("now", "New ones show right away", "Off, they wait for a turn."),
+               ("sign", "Show their name", "At the start of new messages."))
+
+
+def _guests():
+    import guest
+    lst, e = guest.guests(), html.escape
+    if not lst:
+        return ""
+    base, out = guest.address(), ""
+    if not base:
+        out = '<p class="hint">Links work once Tailscale is set up on the Pi. See the README.</p>'
+    for n, g in enumerate(lst):
+        can = guest.rules(g, len(lst) > 1)
+        link = ('<input type="text" readonly aria-label="Link for %s" value="%s/%s">' % (
+            e(g["name"]), e(base), e(g["token"]))) if base else ""
+        togs = "".join(
+            '<label class="tog"><span>%s%s</span><input type="checkbox" name="%s"%s></label>' % (
+                label, "<small>%s</small>" % more if more else "", key,
+                " checked" if can[key] else "") for key, label, more in GUEST_RULES)
+        most = _slider("most", "Messages last at most", can["most"], 5, guest.LONGEST, " min", step=5)
+        most = most.replace("s_most", "s_most_%d" % n).replace("v_most", "v_most_%d" % n)
+        acts = "".join(
+            '<form method="post" action="/sign" data-sure="%s"><input type="hidden" name="do" value="%s">'
+            '<input type="hidden" name="name" value="%s"><button class="quiet">%s</button></form>'
+            % (e(sure % g["name"]), do, e(g["name"]), label) for do, label, sure in (
+                ("renew", "New link", "Make a new link for %s? The old one will stop working."),
+                ("unguest", "Remove", "Remove %s? Their link will stop working.")))
+        out += ('<div class="guest"><strong>%s</strong><small class="state">%s</small>%s'
+                '<details id="d_g_%s"><summary>Settings</summary>'
+                '<form class="rules"><input type="hidden" name="do" value="rules">'
+                '<input type="hidden" name="name" value="%s">%s%s</form>'
+                '<div class="acts">%s</div></details></div>' % (
+                    e(g["name"]), "" if can["on"] else "Paused", link,
+                    hashlib.sha256(g["name"].encode()).hexdigest()[:8], e(g["name"]), togs, most, acts))
+    return out
+
+
+def page(err=""):
+    d, now, today = load(), time.time(), dt.date.today()
+    up = ""
+    for msg in d["messages"]:
+        if msg["until"] <= now:
+            continue
+        left = (msg["until"] - now) / 60
+        who = "From %s. " % msg["from"] if msg.get("from") else ""
+        up += _item(msg["text"], who + "Until you clear it" if left > 60 * 24 * 365
+                    else who + "Erased at " + dt.datetime.fromtimestamp(
+                        msg["until"]).strftime("%-I:%M %p"), "clear", "Clear", msg.get("from", ""))
+    rows = ""
+    for c in sorted(d["countdowns"], key=lambda c: c["date"]):
+        date = dt.date.fromisoformat(c["date"])
+        days = (date - today).days
+        if days >= 0:
+            rows += _item(c["name"], "%s, %s" % (date.strftime("%b %-d, %Y"), {
+                0: "today", 1: "tomorrow"}.get(days, "%d days" % days)),
+                "remove", "Remove", c["name"])
+    out = PAGE
+    for key, value in (
+            ("ERR", '<p class="err" role="alert">%s</p>' % html.escape(err) if err else ""),
+            ("POWER", "" if d.get("off") else " checked"), ("ONOFF", "Off" if d.get("off") else "On"),
+            ("QUICK", "".join('<button type="button" class="quiet" data-show="%s">%s</button>' % b for b in (
+                ("clock", "Clock"), ("now", "Weather"), ("weather", "Forecast"), ("stocks", "Stocks")))),
+            ("PRESETS", "".join('<button type="button" class="quiet" data-min="%d" aria-label="%d minutes">%d</button>' % (
+                m, m, m) for m in (5, 10, 15, 30, 60))),
+            ("NOW", up), ("LIST", rows), ("GUESTS", _guests()),
+            ("PREVIEW", PREVIEW), ("PICKER", PICKER), ("CUSTOM", CUSTOM), ("SCRIPT", SCRIPT), ("OWNER", OWNER_SCRIPT), *_settings(d), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
+            ("COLORS", _chips("color", [(c, c.capitalize()) for c in COLORS], "white")),
+            ("STAY", _chips("stay", STAY, "30")), ("TODAY", today.isoformat())):
+        out = out.replace("{{%s}}" % key, value)
+    return out

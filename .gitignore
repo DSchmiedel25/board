@@ -6,3 +6,6 @@ __pycache__/
 *.log
 www/
 *.zip
+guests.json
+guests.json.*
+guests.lock

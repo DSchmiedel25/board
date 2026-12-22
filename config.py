@@ -138,6 +138,16 @@ SYS_WAN_HOST = "1.1.1.1"
 SYS_TAILSCALE = True                  # read `tailscale status` if installed
 SYS_NET_EVERY = 60                    # seconds between pings
 
+# Bluetooth LED sign driven by ticker.py. Blank SIGN_ADDR leaves it off.
+SIGN_ADDR = ""
+SIGN_SPEED = 50                       # scroll speed, 0-100
+SIGN_DOTS_A_SECOND = 20               # a cautious guess at the scroll speed
+SIGN_CARD_EVERY = 3                   # minutes; clock the rest of the time
+SIGN_BRIGHTNESS = 100                 # 0-100
+SIGN_NIGHT_BRIGHTNESS = 10            # between NIGHT_START and NIGHT_END
+# The ones above are only starting points; the panel's /sign page overrides them.
+STOCKS_KEY = ""                       # financialmodelingprep.com; blank for none
+
 try:
     from local_config import *          # noqa: F401,F403  (overrides above)
 except ImportError:

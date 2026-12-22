@@ -49,6 +49,13 @@ NWS_CONTACT = "you@example.com"
 # LIFX bulb, if you run lifx_jf.py. Blank LIFX_IP leaves it off.
 LIFX_IP = ""
 
+# Bluetooth LED sign, if you run ticker.py. Find the address with:
+#   bluetoothctl --timeout 30 scan on >/dev/null; bluetoothctl devices | grep SpotLED
+SIGN_ADDR = ""
+
+# Stock movers on that sign. A free key from financialmodelingprep.com.
+STOCKS_KEY = ""
+
 # HomeKit. Generate HOMEKIT_TOKEN once with:
 #   python3 -c "import secrets; print(secrets.token_hex(16))"
 # and paste the same value into the Shortcut's request body. Anyone who

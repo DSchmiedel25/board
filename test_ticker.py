@@ -572,7 +572,7 @@ class Guests(unittest.TestCase):
     def test_night(self):
         late = self.noon + 11 * 3600
         self.assertIn("asleep", self.send(at=late))
-        guest.set_night("Sam", True)
+        guest.set_rules("Sam", night=True)
         self.assertEqual(self.send(at=late), "")
 
     def test_turned_off_and_duplicates(self):
@@ -609,7 +609,7 @@ class Guests(unittest.TestCase):
         self.assertEqual(ask("POST", "/" + "A" * 32, "text=hi")[0], 404)
         self.assertEqual(ask("POST", ok, "x" * 5000)[0], 413)
         self.assertEqual(ask("POST", ok, "text=")[0], 400)
-        guest.set_night("Sam", True)
+        guest.set_rules("Sam", night=True)
         self.assertEqual(ask("POST", ok, "text=love+you"), (303, "", ok + "?sent"))
         self.assertEqual(signpage.load()["messages"][-1]["text"], "LOVE YOU")
         self.assertIn("Sent!", ask("GET", ok + "?sent")[1])
@@ -917,6 +917,52 @@ class Rain(Base):
             d.pick(now, [("white", "x")], [], None, conf=conf)
             got = d.pick(now, [("white", "x")], [("soon", *parts["soon"])], None, conf=conf)
             self.assertEqual(got[0][0], want)
+
+
+class GuestRules(Guests):
+    def save(self, name="Sam", **kw):
+        return signpage.handle({"do": "rules", "name": name, **kw})
+
+    def test_each_has_their_own(self):
+        guest.add("Jo")
+        jo = guest.guests()[1]["token"]
+        night = self.noon + 11 * 3600
+        self.save(on="on", night="on", now="on", most="15")          # Sam; name off
+        self.assertEqual(self.send(at=night, stay="90"), "")
+        m = signpage.load()["messages"][-1]
+        self.assertEqual((m["until"] - m["sent"], m["who"], m["wait"]), (900, "", False))
+        self.assertIn('max="15"', guest.page(self.token, "n"))
+        self.assertIn("asleep", guest.send(jo, {"text": "hi"}, night))
+        self.assertEqual(guest.send(jo, {"text": "hi", "stay": "90"}, self.noon), "")
+        self.assertEqual([m["who"] for m in signpage.load()["messages"]], ["", "JO"])
+        self.save(night="on")                                        # paused
+        self.assertEqual([m["from"] for m in signpage.load()["messages"]], ["Jo"])
+        self.assertIn("paused", self.send())
+        self.assertIn("paused", guest.page(self.token, "n"))
+        self.assertNotIn("paused", guest.page(jo, "n"))
+        self.save(on="on", most="5")
+        self.assertNotIn('name="stay"', guest.page(self.token, "n"))
+        self.assertEqual(self.send(), "")
+
+    def test_new_link(self):
+        self.assertEqual(signpage.handle({"do": "renew", "name": "Sam"}), "")
+        self.assertIsNone(guest.find(self.token))
+        self.assertEqual(len(guest.guests()), 1)
+        self.save("Nobody", on="on")
+        self.assertEqual(len(guest.guests()), 1)
+        signpage.post("MINE", "red", 5)
+        self.save("")                                                # mine isn't a guest's
+        self.assertEqual(len(signpage.load()["messages"]), 1)
+
+    def test_waiting_a_turn(self):
+        noon = dt.datetime(2026, 12, 21, 12).astimezone()
+        conf, d = ticker.settings({"settings": {"clock": 10, "msg_gap": 20}}), ticker.Director()
+        deck = [("now", signlink.Picture([("white", "a")], signlink.blank(96)), None)]
+        m = {"text": "HI", "color": "red", "from": "Sam", "wait": True,
+             "sent": noon.timestamp() + 35, "until": 9e9}
+        got = [d.pick(noon + dt.timedelta(seconds=t), [("white", "x")], deck, None, [m],
+                      conf)[0][0] for t in range(0, 130, 10)]
+        self.assertEqual(got, ["clock"] + ["card"] * 6 + ["message"] * 6)
 
 
 class Moving(Base):

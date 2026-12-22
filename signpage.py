@@ -8,6 +8,7 @@ takes one connection at a time, and that belongs to the ticker.
 
 import datetime as dt
 import fcntl
+import hashlib
 import html
 import json
 import os
@@ -78,7 +79,7 @@ def color_of(form):
     return color if color in COLORS else "white"
 
 
-def post(text, color, minutes, sender="", now=None, who=""):
+def post(text, color, minutes, sender="", now=None, who="", wait=False):
     """Put a message up, with who as the name on the sign. Returns what went wrong, or ""."""
     now = now or time.time()
     try:
@@ -87,7 +88,7 @@ def post(text, color, minutes, sender="", now=None, who=""):
             d["messages"] = [m for m in d["messages"] if m.get("from", "") != sender
                              and m["until"] > now - 600] + [
                 {"text": text, "color": color, "sent": now, "until": now + minutes * 60,
-                 "from": sender, "who": who}]
+                 "from": sender, "who": who, "wait": wait}]
     except OSError as e:
         return "Could not save: %s" % e
     return ""
@@ -162,13 +163,21 @@ def _handle(form, do):
         with changing() as d:
             d["timers"] = [t for t in d.get("timers") or [] if t["id"] != form.get("id")]
         return ""
-    if do in ("guest", "unguest", "night"):
+    if do in ("guest", "unguest", "renew", "rules"):
         import guest
+        name = form.get("name", "")
+        if do == "guest":
+            return guest.add(name)
+        if do == "renew":
+            return guest.renew(name)
+        if do == "unguest" or "on" not in form:            # theirs comes down too
+            _handle({"name": name}, "clear") if name else None
         if do == "unguest":
-            _handle({"name": form.get("name", "")}, "clear")
-        return (guest.add(form.get("name", "")) if do == "guest" else
-                guest.remove(form.get("name")) if do == "unguest" else
-                guest.set_night(form.get("name"), form.get("on") == "1"))
+            return guest.remove(name)
+        new = {k: k in form for k in ("on", "night", "now", "sign")}
+        if form.get("most", "").isdigit():
+            new["most"] = int(form["most"])
+        return guest.set_rules(name, **new)
     if do == "settings":
         import ticker
         # A page opened before a card existed says nothing about it.
@@ -434,6 +443,16 @@ OWNER_SCRIPT = r"""
     tname.value = ""; tmin.value = ""; nowUp(); }
   document.querySelectorAll("[data-min]").forEach(b => b.addEventListener("click", () => start(b.dataset.min)));
   document.getElementById("tgo").addEventListener("click", () => start(tmin.value));
+  document.querySelectorAll("form.rules").forEach(f => {
+    f.addEventListener("submit", e => e.preventDefault());
+    f.addEventListener("input", e => { if (e.target.type === "range")
+      e.target.closest(".sl").querySelector("output").textContent = e.target.value + " min"; });
+    f.addEventListener("change", async e => { const b = e.target;
+      if (await send(new FormData(f), "Saved"))
+        f.closest(".guest").querySelector(".state").textContent = f.elements.on.checked ? "" : "Paused";
+      else if (b.type === "checkbox") b.checked = !b.checked; }); });
+  document.querySelectorAll("form[data-sure]").forEach(f =>
+    f.addEventListener("submit", e => { if (!confirm(f.dataset.sure)) e.preventDefault(); }));
   // Sections stay as they were left.
   let open = {}; try { open = JSON.parse(localStorage.getItem("sign-open")) || {}; } catch (e) {}
   document.querySelectorAll("details[id]").forEach(d => { if (d.id in open) d.open = open[d.id];
@@ -543,6 +562,8 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 .hint{color:var(--slate);font-size:15px;margin-bottom:8px}
 .guest{padding:12px 0;border-bottom:1px solid var(--rail)}
 .guest .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.rules .tog{padding:8px 0}.rules .sl{margin-top:12px}
+.state{color:var(--slate);font-size:15px;margin-left:10px}.guest summary{font-weight:400;font-size:15px;color:var(--slate)}
 .guest input[readonly]{margin-top:8px;font-size:15px}
 .ok{color:#7ddc78;background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
 .err{color:var(--red);background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
@@ -577,7 +598,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div>
 {{CARDS}}
 <div class="card"><strong>Messages</strong><p class="hint">A new one shows right away, then keeps coming back until it's erased. If several people send one, they take turns.</p>{{MSGTIMES}}
-<label class="tog"><span>Messages from guests<small>Sent from the links at the bottom of this page.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label></div>
+<label class="tog"><span>Messages from guests<small>The switch for everyone. Each person has their own under Guest links.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label></div>
 <label class="tog"><span>Animate the weather icons<small>If the sign shows a play icon instead, turn this off.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
 </details></section>
 <section><details id="d_scroll"><summary><h2>Scrolling</h2></summary>
@@ -680,6 +701,12 @@ def _settings(d):
             ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("ANIMATE", " checked" if conf["animate"] else ""))
 
 
+GUEST_RULES = (("on", "Can send messages", "Turning this off takes theirs down. The link still opens."),
+               ("night", "Can send at night", ""),
+               ("now", "New ones show right away", "Off, they wait for a turn."),
+               ("sign", "Show their name", "At the start of new messages."))
+
+
 def _guests():
     import guest
     lst, e = guest.guests(), html.escape
@@ -688,19 +715,29 @@ def _guests():
     base, out = guest.address(), ""
     if not base:
         out = '<p class="hint">Links work once Tailscale is set up on the Pi. See the README.</p>'
-    for g in lst:
-        night = bool(g.get("night"))
+    for n, g in enumerate(lst):
+        can = guest.rules(g, len(lst) > 1)
         link = ('<input type="text" readonly aria-label="Link for %s" value="%s/%s">' % (
             e(g["name"]), e(base), e(g["token"]))) if base else ""
+        togs = "".join(
+            '<label class="tog"><span>%s%s</span><input type="checkbox" name="%s"%s></label>' % (
+                label, "<small>%s</small>" % more if more else "", key,
+                " checked" if can[key] else "") for key, label, more in GUEST_RULES)
+        most = _slider("most", "Messages last at most", can["most"], 5, guest.LONGEST, " min", step=5)
+        most = most.replace("s_most", "s_most_%d" % n).replace("v_most", "v_most_%d" % n)
         acts = "".join(
-            '<form method="post" action="/sign"><input type="hidden" name="do" value="%s">'
-            '<input type="hidden" name="name" value="%s">%s<button class="quiet">%s</button></form>'
-            % (do, e(g["name"]), extra, label) for do, extra, label in (
-                ("night", '<input type="hidden" name="on" value="%d">' % (not night),
-                 "Stop night messages" if night else "Allow at night"),
-                ("unguest", "", "Turn off link")))
-        out += '<div class="guest"><strong>%s</strong>%s<div class="acts">%s</div></div>' % (
-            e(g["name"]), link, acts)
+            '<form method="post" action="/sign" data-sure="%s"><input type="hidden" name="do" value="%s">'
+            '<input type="hidden" name="name" value="%s"><button class="quiet">%s</button></form>'
+            % (e(sure % g["name"]), do, e(g["name"]), label) for do, label, sure in (
+                ("renew", "New link", "Make a new link for %s? The old one will stop working."),
+                ("unguest", "Remove", "Remove %s? Their link will stop working.")))
+        out += ('<div class="guest"><strong>%s</strong><small class="state">%s</small>%s'
+                '<details id="d_g_%s"><summary>Settings</summary>'
+                '<form class="rules"><input type="hidden" name="do" value="rules">'
+                '<input type="hidden" name="name" value="%s">%s%s</form>'
+                '<div class="acts">%s</div></details></div>' % (
+                    e(g["name"]), "" if can["on"] else "Paused", link,
+                    hashlib.sha256(g["name"].encode()).hexdigest()[:8], e(g["name"]), togs, most, acts))
     return out
 
 

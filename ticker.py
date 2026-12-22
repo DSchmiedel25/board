@@ -539,7 +539,8 @@ class Director:
         once whatever is on has had its time, until they're erased."""
         live = {(m.get("from", ""), m["sent"]): m for m in messages if m["sent"] <= ts}
         self.said = {k: began for k, began in self.said.items() if k in live}
-        new = [k for k in live if k not in self.said and ts < live[k]["until"]]
+        new = [k for k in live if k not in self.said and ts < live[k]["until"]
+               and not live[k].get("wait")]
         if self.saying in live:
             message = live[self.saying]
             need = least(message_parts(message), conf, True)
@@ -555,7 +556,8 @@ class Director:
             new = [k for k in live if ts < live[k]["until"]]
             if not new:
                 return None
-        # Oldest new one, or whoever has waited longest.
+        # Oldest new one, or whoever has waited longest. Some guests' new ones
+        # aren't in a hurry, and only join in here.
         self.saying = min(new, key=lambda k: self.said.get(k, k[1]))
         self.said[self.saying] = ts
         return live[self.saying]
@@ -601,7 +603,7 @@ class Director:
 
         ts = now.timestamp()
         if back and ts - back["at"] < conf["secs"]["clock"] and not any(
-                m["sent"] > back["at"] for m in messages):
+                m["sent"] > back["at"] and not m.get("wait") for m in messages):
             self.clock_at = ts
             return clock
         slot = race and (race[0], int(ts // max(60, least(race[1], conf))))

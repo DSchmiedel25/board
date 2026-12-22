@@ -32,6 +32,7 @@ PORT = 8082
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUESTS = os.path.join(HERE, "guests.json")
 MAX_BODY, MAX_TEXT, MAX_GUESTS = 4096, 60, 10
+LONGEST = 120                         # minutes a message can last
 TOKEN = re.compile(r"/([A-Za-z0-9_-]{22,64})(/preview)?")
 
 
@@ -82,11 +83,31 @@ def remove(name):
     return ""
 
 
-def set_night(name, on):
+def rules(g, several=None):
+    """What this guest may do, with anything never set at its usual."""
+    if several is None:
+        several = len(guests()) > 1
+    most = g.get("most", LONGEST)
+    return {"on": bool(g.get("on", True)), "night": bool(g.get("night", False)),
+            "now": bool(g.get("now", True)),              # shows at once, or waits a turn
+            "sign": bool(g.get("sign", several)),         # their name on the sign
+            "most": max(5, min(LONGEST, int(most))) if isinstance(most, (int, float)) else LONGEST}
+
+
+def set_rules(name, **new):
     with changing() as lst:
         for g in lst:
             if g["name"] == name:
-                g["night"] = bool(on)
+                g.update({k: v for k, v in new.items() if k in rules(g, False)})
+    return ""
+
+
+def renew(name):
+    """A new link. The old one stops working."""
+    with changing() as lst:
+        for g in lst:
+            if g["name"] == name:
+                g["token"] = secrets.token_urlsafe(24)
     return ""
 
 
@@ -111,9 +132,12 @@ def address():
 
 # ---------------------------------------------------------------- sending
 
+PAUSED = "Your link is paused right now. Try again later."
+
+
 def name_on_sign(g):
-    """Their name, once there's more than one guest to tell apart."""
-    return signpage.tidy(g["name"], 12) if len(guests()) > 1 else ""
+    """Their name, usually once there's more than one guest to tell apart."""
+    return signpage.tidy(g["name"], 12) if rules(g)["sign"] else ""
 
 
 def send(token, form, now=None):
@@ -128,16 +152,20 @@ def send(token, form, now=None):
     g = find(token)
     if not g:
         return "This link has been turned off."
-    if not g.get("night") and night:
+    can = rules(g)
+    if not can["on"]:
+        return PAUSED
+    if not can["night"] and night:
         return "The sign is asleep for the night. Try again in the morning."
     if signpage.load().get("off"):
         return "The sign is turned off right now. Try again later."
     stay = form.get("stay", "")
-    minutes = max(5, min(120, int(stay))) if stay.isascii() and stay.isdigit() else 30
+    minutes = int(stay) if stay.isascii() and stay.isdigit() else 30
+    minutes = max(5, min(can["most"], minutes))
     if not conf["guests"]:
         return "Messages are turned off right now. Try again later."
     return signpage.post(text, signpage.color_of(form), minutes,
-                         g["name"], now, name_on_sign(g))
+                         g["name"], now, name_on_sign(g), wait=not can["now"])
 
 
 # ---------------------------------------------------------------- the page
@@ -150,6 +178,9 @@ def pace():
 
 
 def page(token, nonce, err="", sent=False):
+    can = rules(find(token) or {"name": ""})
+    if not can["on"] and not err:
+        err = PAUSED
     style = signpage.PAGE[signpage.PAGE.index("<style>"):signpage.PAGE.index("</style>") + 8]
     note = ('<p class="err" role="alert">%s</p>' % html.escape(err) if err else
             '<p class="ok" role="status">Sent! It will be up shortly.</p>'
@@ -169,7 +200,8 @@ def page(token, nonce, err="", sent=False):
             '<script nonce="%s">%s</script></body></html>' % (
                 token, token, MAX_TEXT, signpage.PICKER, signpage._chips("color", [(c, c.capitalize())
                                                     for c in signpage.COLORS], "white"), signpage.CUSTOM,
-                signpage._slider("stay", "Erase it after", 30, 5, 120, " min", step=5), signpage.PREVIEW, nonce,
+                signpage._slider("stay", "Erase it after", min(30, can["most"]), 5, can["most"], " min", step=5)
+                if can["most"] > 5 else '<p class="hint">It stays up for 5 min.</p>', signpage.PREVIEW, nonce,
                 signpage.SCRIPT))
 
 

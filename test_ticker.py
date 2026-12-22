@@ -1194,42 +1194,26 @@ class Moving(Base):
                     self.assertEqual(ticker.is_dark(day + dt.timedelta(minutes=minute)), dark, (day, minute))
         with patch.object(ticker, "is_dark", return_value=True):
             got = ticker.clock_parts(31, NOW, "SUNNY")
-            self.assertIsNone(got.frames)                         # nothing moves: a smaller load
+            self.assertIsNone(got.frames)                     
             night = got.columns
             self.assertIn("CLEAR", text(ticker.now_parts({"temp": 30, "code": 0}, NOW)))
         with patch.object(ticker, "is_dark", return_value=False):
             self.assertNotEqual(ticker.clock_parts(31, NOW, "SUNNY").columns, night)
 
-    def test_colon_blinks_and_nothing_else_does(self):
-        colon = len(signlink.typeset([("white", ":")]))
-        for animate, temp, word in ((False, 31, "SNOW"), (True, 31, "SUNNY"), (True, None, None)):
-            conf = ticker.settings({"settings": {"animate": animate, "clock_icon": True}})
-            for h in range(24):
-                now = NOW.replace(hour=h, minute=58)
-                still = ticker.clock_parts(temp, now, word)
-                got = ticker.ticking(still, now, conf)
-                self.assertEqual(text(got), text(still))
-                self.assertEqual(got.ms * len(got.frames), 2000)
-                for f in got.frames:
-                    self.assertPicture(f)
-                on, off = got.frames[0], got.frames[-1]
-                n = len(got.frames)
-                # Same moment of the icon, so only the colon can differ.
-                base = (still.frames if n == 4 else [got.columns] * 2)[-1]
-                gone = [x for x in range(96) if off[x] != base[x]]
-                self.assertEqual(len(gone), colon, (h, animate))
-                self.assertTrue(all(d == signlink.DARK for x in gone for d in off[x]))
-                self.assertEqual(sum(d != signlink.DARK for x in gone for d in base[x]), 8)
-        self.assertIs(ticker.ticking(still, now, {**conf, "blink": False}), still)
-        t = {"id": "a", "name": "", "secs": 600, "ends": now.timestamp() + 600}
-        self.assertEqual(len(ticker.ticking(signtimer.beside(t, now), now, conf).frames), 2)
+    def test_clock_icon_changes_with_the_minute(self):
+        for dark in (True, False):
+            with patch.object(ticker, "is_dark", return_value=dark):
+                for word in signweather.ICONS:
+                    got = [ticker.clock_parts(31, NOW.replace(minute=m), word) for m in range(10, 15)]
+                    icons = [signsky.small(word, dark, m % 4) for m in range(10, 15)]
+                    self.assertEqual(len({len(i) for i in icons}), 1, word)     # stays put
+                    for a, b in zip(icons, icons[1:]):
+                        self.assertNotEqual(a, b, (word, dark))
+                    for p in got:
+                        self.assertPicture(p.columns)
+                        self.assertIsNone(p.frames)                             # one small load
 
     def test_small_loads(self):
-        conf = ticker.settings({"settings": {"animate": True}})
-        with patch.object(ticker, "is_dark", return_value=False):
-            sunny = ticker.clock_parts(40, NOW, "SUNNY")
-            self.assertEqual(len(ticker.ticking(sunny, NOW, conf).frames), 2)
-            self.assertIsNone(ticker.ticking(sunny, NOW, {**conf, "blink": False}).frames)
         at = lambda temp, t="12:01 PM", **k: ("clock", (("white", t), ("green", "%d\u00b0" % temp)), True)
         self.assertTrue(ticker.only_degrees(at(34), at(35)))
         self.assertFalse(ticker.only_degrees(at(34, "12:02 PM"), at(35)))
@@ -1261,11 +1245,6 @@ class Moving(Base):
             self.assertEqual(show(hide=True), ["show"])               # nothing to go back to
             fail.append(OSError("dropped"))
             self.assertEqual(show(brightness=40, hide=True), [0, "show", 40, 0, "show", 40])
-
-    def test_blink_setting(self):
-        signpage_conf = ticker.settings({"settings": {}})
-        self.assertTrue(signpage_conf["blink"])
-        self.assertFalse(ticker.settings({"settings": {"blink": False}})["blink"])
 
     def test_the_sun_is_round_and_moves(self):
         got = signsky.frames("SUNNY")

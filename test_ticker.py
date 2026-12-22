@@ -997,6 +997,21 @@ class GuestRules(Guests):
         self.save(on="on", gap="7", daily="x")                   # junk changes nothing
         self.assertEqual((guest.guests()[0]["gap"], guest.guests()[0]["daily"]), (300, 3))
 
+    def test_limit_by_the_hour(self):
+        self.save(on="on", daily="3", per="hour")
+        for at in (0, 60, 120):
+            self.assertEqual(self.send(at=self.noon + at), "")
+        self.assertIn("this hour. Try again in 20 min", self.send(at=self.noon + 2400))
+        g = guest.guests()[0]
+        self.assertEqual(guest.allowance(g, self.noon + 2400), "0 left this hour.")
+        self.assertEqual(guest.allowance(g, self.noon + 3600), "3 left this hour.")
+        self.assertEqual(self.send(at=self.noon + 3600), "")
+        self.assertIn("Sent this hour", signpage.page())
+        self.save(on="on", per="day")
+        self.assertEqual(guest.rules(guest.guests()[0])["per"], "day")
+        self.save(on="on", per="year")
+        self.assertEqual(guest.rules(guest.guests()[0])["per"], "day")
+
     def test_a_refusal_isnt_counted_and_a_crowd_cant_slip_by(self):
         self.save(on="on", daily="3")
         self.send(text="")

@@ -90,6 +90,12 @@ def handle(form):
 
 
 def _handle(form, do):
+    if do == "power":
+        with changing() as d:
+            d["off"], d["show"] = form.get("on") != "1", None
+        return ""
+    if do in ("message", "show") and load().get("off"):
+        return "The sign is off. Turn it on first."
     if do == "message":
         text = tidy(form.get("text", ""), MAX_TEXT)
         if not text:
@@ -286,6 +292,7 @@ OWNER_SCRIPT = r"""
   let hide = 0;
   function tell(text){ say.textContent = text; clearTimeout(hide); hide = setTimeout(() => say.textContent = "", 4000); }
   async function send(data, done){
+    if (data.do === "show" && !document.getElementById("power").checked){ tell("The sign is off. Turn it on first."); return false; }
     try { const r = await fetch("/sign", {method: "POST", body: new URLSearchParams(data)});
           tell(r.ok ? done : "That didn't save. Try again."); return r.ok; }
     catch (e) { tell("Can't reach the Pi."); } }
@@ -316,6 +323,11 @@ OWNER_SCRIPT = r"""
   form.addEventListener("submit", e => e.preventDefault());
   form.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () =>
     send({do: "show", card: b.dataset.show}, "On the sign in about 15 seconds")));
+  const power = document.getElementById("power"), onoff = document.getElementById("onoff");
+  power.addEventListener("change", async () => { const on = power.checked;
+    if (await send({do: "power", on: on ? "1" : "0"}, "Sign turning " + (on ? "on" : "off") + ". Give it about 15 seconds."))
+      onoff.textContent = on ? "On" : "Off";
+    else power.checked = !on; });
   const go = document.getElementById("timer"), how = document.getElementById("how");
   let step = 0, began = 0;
   go.addEventListener("click", async () => {
@@ -410,6 +422,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <a href="/">&larr; Board</a>
 <h1>LED sign</h1>
 {{ERR}}
+<section><label class="tog"><span>Sign<small id="onoff" role="status">{{ONOFF}}</small></span><input type="checkbox" id="power"{{POWER}}></label></section>
 <section><h2>Message</h2>{{NOW}}
 <form method="post" action="/sign" data-preview="/sign/preview">
 <input type="hidden" name="do" value="message">
@@ -420,7 +433,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 {{PREVIEW}}<button>Send to sign</button></form></section>
 <form id="settings" method="post" action="/sign">
 <input type="hidden" name="do" value="settings">
-<section><h2>Brightness</h2>{{SLIDERS}}</section>
+<section><h2>Brightness</h2>{{SLIDERS}}<p class="hint">0% is completely dark.</p></section>
 <section><h2>What's on the sign</h2>
 <p class="hint">The clock is always there. These take turns with it.</p>
 <div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas>{{CLOCKTIME}}{{CLOCKINKS}}</div>
@@ -569,6 +582,7 @@ def page(err=""):
     out = PAGE
     for key, value in (
             ("ERR", '<p class="err" role="alert">%s</p>' % html.escape(err) if err else ""),
+            ("POWER", "" if d.get("off") else " checked"), ("ONOFF", "Off" if d.get("off") else "On"),
             ("NOW", up), ("LIST", rows), ("GUESTS", _guests()),
             ("PREVIEW", PREVIEW), ("PICKER", PICKER), ("CUSTOM", CUSTOM), ("SCRIPT", SCRIPT), ("OWNER", OWNER_SCRIPT), *_settings(d), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
             ("COLORS", _chips("color", [(c, c.capitalize()) for c in COLORS], "white")),

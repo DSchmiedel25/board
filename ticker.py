@@ -60,6 +60,7 @@ SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
+FADE_BELOW = 20                       # % brightness where colors start to darken
 SEND_TIME = 3                         # seconds before the sign starts showing it
 SCROLL_TEST = [("white", "SCROLL TEST 1 2 3 4 5")]
 RETRY = 30                            # after the sign couldn't be reached
@@ -676,6 +677,23 @@ def face(state, now, ink=INK):
                        ink)
 
 
+def level_at(conf, now):
+    return conf["night" if is_night(now) else "day"]
+
+
+def fade_of(level):
+    """The sign's own 1% still lights up a bedroom, so low levels darken the
+    colors as well."""
+    return min(1, level / FADE_BELOW)
+
+
+def choose(n, now, director):
+    """(key, parts, still) for this moment: nothing lit if it's switched off or at 0%."""
+    if n.sign.get("off") or not level_at(n.conf, now):
+        return ("off",), signlink.Picture([("white", "")], signlink.blank(signlink.WIDTH)), True
+    return director.pick(now, n.clock, n.deck, n.race, n.sign.get("message"), n.conf, n.show)
+
+
 def loop():
     sources, director, sent, lit = Sources(), Director(), None, None
     while True:
@@ -683,14 +701,15 @@ def loop():
         try:
             now = dt.datetime.now().astimezone()
             n = sources.look(now)
-            key, parts, still = director.pick(now, n.clock, n.deck, n.race,
-                                              n.sign.get("message"), n.conf, n.show)
+            key, parts, still = choose(n, now, director)
             key = key + (n.conf["animate"],) if getattr(parts, "frames", None) else key
-            level = n.conf["night" if is_night(now) else "day"]
+            level = max(1, level_at(n.conf, now))
+            fade = fade_of(level)
+            key = key + (fade,)
             if key != sent:
                 signlink.show(SIGN_ADDR, parts, still=still, speed=SIGN_SPEED,
                               brightness=level if level != lit else None,
-                              animate=n.conf["animate"])
+                              animate=n.conf["animate"], fade=fade)
                 sent, lit = key, level
                 if not still:
                     print("".join(t for _, t in parts), flush=True)

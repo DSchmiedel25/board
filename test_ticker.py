@@ -378,6 +378,50 @@ class Settings(Base):
         self.assertGreaterEqual((d.until - self.NOON).total_seconds(),
                                 2 * signlink.travel(long) / 10)
 
+    def test_on_and_off(self):
+        d, clock = ticker.Director(), [("white", "12:00")]
+
+        def now_up():
+            sign = signpage.load()
+            return ticker.choose(ticker.Now(clock, [], None, sign, ticker.settings(sign), None),
+                                 self.NOON, d)
+        self.assertEqual(now_up()[0][0], "clock")
+        self.assertEqual(signpage.handle({"do": "power", "on": "0"}), "")
+        key, parts, still = now_up()
+        self.assertEqual((key, still), (("off",), True))
+        columns, _ = signlink.arrange(parts, still)
+        self.assertEqual(len(columns), 96)
+        self.assertEqual({dot for c in columns for dot in c}, {(0, 0, 0)})
+        self.assertIn("off", signpage.handle({"do": "message", "text": "hi"}))
+        self.assertIn("off", signpage.handle({"do": "show", "card": "now"}))
+        signpage.handle({"do": "settings", "day": "50"})          # doesn't wake it
+        self.assertEqual(now_up()[0], ("off",))
+        self.assertNotIn('id="power" checked', signpage.page())
+        self.assertEqual(signpage.handle({"do": "power", "on": "1"}), "")
+        self.assertEqual(now_up()[0][0], "clock")
+        self.assertIn('id="power" checked', signpage.page())
+        self.assertEqual(signpage.handle({"do": "message", "text": "hi"}), "")
+
+    def test_dimmer_than_the_sign_goes(self):
+        self.assertEqual([ticker.fade_of(v) for v in (100, 20, 10, 1)], [1, 1, .5, .05])
+        self.assertEqual(signlink.faded((255, 255, 255), .05), (13, 13, 13))
+        self.assertEqual(signlink.faded((255, 4, 0), .05), (13, 1, 0))
+        sent, real = [], signlink._send
+        signlink._send = lambda a, contents, *r: sent.append(b"".join(contents))
+        self.addCleanup(setattr, signlink, "_send", real)
+        for still in (True, False):
+            for fade in (1, .5):
+                signlink.show("AA:BB:CC:DD:EE:FF", [("white", "HI")], still=still, fade=fade)
+        for full, half in (sent[:2], sent[2:]):
+            self.assertEqual(len(full), len(half))
+            self.assertIn(b"\xff\xff\xff", full)
+            self.assertIn(b"\x80\x80\x80", half)
+            self.assertNotIn(b"\xff\xff\xff", half)
+        conf = ticker.settings({"settings": {"day": 0, "night": 5}})
+        n = ticker.Now([("white", "x")], [], None, {}, conf, None)
+        self.assertEqual(ticker.choose(n, self.NOON, ticker.Director())[0], ("off",))
+        self.assertEqual(ticker.choose(n, self.NOON.replace(hour=23), ticker.Director())[0][0], "clock")
+
     def test_timing_the_scroll(self):
         dots = signlink.travel(ticker.SCROLL_TEST)
         self.assertGreater(dots, 200)

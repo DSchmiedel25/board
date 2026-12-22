@@ -414,8 +414,14 @@ def preview(parts, still=False, animate=False):
     return {"still": False, "width": max(0, x - 1), "shapes": out, "frames": []}
 
 
-def show(address, parts, still=False, speed=50, brightness=None, tries=4, animate=False):
-    """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
+def faded(rgb, fade):
+    """A color with its light turned down. What was lit stays at least a glimmer."""
+    return tuple(max(1, round(v * fade)) if v else 0 for v in rgb)
+
+
+def show(address, parts, still=False, speed=50, brightness=None, tries=4, animate=False, fade=1):
+    """parts = [(color name, text), ...]. Raises OSError if it didn't land.
+    fade below 1 darkens the colors, for going lower than the sign's own dimmer."""
     columns, shapes = arrange(parts, still)
     if not columns and not shapes:
         raise ValueError("nothing to show")
@@ -423,8 +429,13 @@ def show(address, parts, still=False, speed=50, brightness=None, tries=4, animat
         raise SignError("SIGN_ADDR is not a Bluetooth address: %r" % address)
     if columns:
         frames = getattr(parts, "frames", None) if animate else None
-        contents = [program(frames or [columns], ms=FRAME_MS if frames else 1000)]
+        pictures = frames or [columns]
+        if fade < 1:
+            pictures = [[[faded(dot, fade) for dot in col] for col in p] for p in pictures]
+        contents = [program(pictures, ms=FRAME_MS if frames else 1000)]
     else:
+        if fade < 1:
+            shapes = [(faded(rgb, fade), rows) for rgb, rows in shapes]
         contents = encode(_items(shapes), speed=speed)
     _send(address, contents, brightness, tries)
 

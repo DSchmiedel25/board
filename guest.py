@@ -124,6 +124,8 @@ def send(token, form, now=None):
         return "This link has been turned off."
     if not g.get("night") and (hour >= NIGHT_START or hour < NIGHT_END):
         return "The sign is asleep for the night. Try again in the morning."
+    if signpage.load().get("off"):
+        return "The sign is turned off right now. Try again later."
     return signpage.post(text, signpage.color_of(form), 30 if form.get("stay") == "30" else 5,
                          g["name"], now)
 

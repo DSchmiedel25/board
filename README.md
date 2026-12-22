@@ -282,7 +282,7 @@ Install board.py, nascar.py and control.py together for all-series support.
 `ticker.py` drives a VEVOR S1696 (SpotLED, 96x16) over Bluetooth. It's a clock
 with the weather outside, taking turns with whichever cards are switched on.
 
-Everything is set from a phone at `:8081/sign`: messages, day and night
+Everything is set from a phone at `:8081/sign`: on and off, messages, day and night
 brightness, which cards show and how often, countdowns and guest links. Each
 card has a live preview and a "Show it now" button.
 

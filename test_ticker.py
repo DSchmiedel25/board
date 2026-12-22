@@ -15,6 +15,7 @@ import signlink
 import signpage
 import signrain
 import signsky
+import signsplit
 import signstocks
 import signtimer
 import signweather
@@ -138,7 +139,8 @@ class Cards(Base):
         def cards(*events, hours=5):
             end = (NOW + dt.timedelta(hours=hours)).isoformat()
             doc = {"ts": NOW.timestamp(), "alerts": [{"event": e, "ends": end} for e in events]}
-            return {n: (p, news) for n, p, news in ticker.cards(state(), FORECAST, doc, NOW, conf=ALL)}
+            return {n: (p, news) for n, p, news in ticker.cards(state(), FORECAST, doc, NOW,
+                                                                conf={**ALL, "split": {}})}
         got = cards("Winter Storm Watch", "Flood Watch", "High Wind Watch", "Wind Advisory")
         self.assertEqual(text(got["warning"][0]), "WIND ADVISORY    ")
         self.assertEqual([k for k in got if k.startswith("watch")], ["watch 1", "watch 2"])
@@ -316,7 +318,7 @@ class Settings(Base):
     def test_every_card_previews(self):
         got = json.loads(signpage.cards_now())
         self.assertEqual(got.pop("pps"), 20)
-        self.assertEqual(set(got), {"clock"} | {k for k, _, _ in ticker.CARDS})
+        self.assertEqual(set(got), {"clock", "split"} | {k for k, _, _ in ticker.CARDS})
         for key, p in got.items():
             self.assertTrue(p["shapes"], key)
 
@@ -1035,6 +1037,63 @@ class GuestRules(Guests):
         got = [d.pick(noon + dt.timedelta(seconds=t), [("white", "x")], deck, None, [m],
                       conf)[0][0] for t in range(0, 130, 10)]
         self.assertEqual(got, ["clock"] + ["card"] * 6 + ["message"] * 6)
+
+
+class Split(Base):
+    ON = {k: True for k in signsplit.CAN}
+
+    def deck(self, *watches, split=None, sign=None, **kw):
+        end = (NOW + dt.timedelta(hours=30)).isoformat()
+        doc = {"ts": NOW.timestamp(), "alerts": [{"event": w + " Watch", "ends": end} for w in watches]}
+        conf = {**ALL, "split": {**ALL["split"], **(split or {})}}
+        return ticker.cards(state(**kw), FORECAST, doc, NOW, sign=sign, conf=conf)
+
+    def test_forecast_and_watch_share(self):
+        for name in ("Winter Storm", "Severe Thunderstorm", "Flood", "Freeze", "Something New"):
+            deck = {n: p for n, p, _ in self.deck(name)}
+            self.assertNotIn("weather", deck)
+            self.assertNotIn("watch 1", deck)
+            both = deck["weather+watch 1"]
+            for f in [both.columns] + both.frames:
+                self.assertPicture(f)
+        self.assertEqual(ticker.label(("card", "weather+watch 1", 0)), "3-day forecast and Weather watches")
+        self.assertEqual(ticker.base("weather+watch 1"), "weather")
+        self.assertIn("watch 2", {n for n, _, _ in self.deck("Flood", "High Wind")})
+
+    def test_alone_or_off_gets_the_whole_sign(self):
+        self.assertIn("weather", [n for n, _, _ in self.deck()])
+        names = [n for n, _, _ in self.deck("Flood", split={"weather": False})]
+        self.assertIn("weather", names)
+        self.assertIn("watch 1", names)
+
+    def test_everything_sharing(self):
+        soon = (NOW + dt.timedelta(days=3)).strftime("%Y-%m-%d")
+        sign = {"countdowns": [{"name": "XMAS", "date": soon},
+                               {"name": "A NAME TOO LONG FOR HALF", "date": soon}]}
+        stocks = {"at": NOW.timestamp(), "up": [["GOOGL", 109.4]], "down": [["BRK-B", -8.2]]}
+        deck = ticker.cards(state(), FORECAST, None, NOW, sign=sign, stocks=stocks,
+                            conf={**ALL, "split": self.ON})
+        names = [n for n, _, _ in deck]
+        self.assertEqual(sum("+" in n for n in names), 2, names)
+        self.assertIn("countdown 2", names)                       # keeps the full sign
+        self.assertEqual(len(names), len(set(names)))
+        for n, p, _ in deck:
+            if "+" in n:
+                self.assertPicture(p.columns)
+        whole = ticker.cards(state(), FORECAST, None, NOW, sign=sign, stocks=stocks,
+                             conf={**ALL, "split": {k: False for k in self.ON}})
+        self.assertEqual(sorted(x for n in names for x in n.split("+")), sorted(n for n, _, _ in whole))
+
+    def test_saved_from_the_page(self):
+        self.assertEqual(ticker.settings(None)["split"], signsplit.CAN)
+        got = ticker.settings({"settings": {"split": {"stocks": True, "weather": False, "junk": 1}}})
+        self.assertEqual((got["split"]["stocks"], got["split"]["weather"], got["split"]["watch"]),
+                         (True, False, True))
+        self.assertNotIn("junk", got["split"])
+
+    def test_old_data_never_sneaks_in(self):
+        deck = self.deck(split=self.ON, generated="2020-01-01T00:00:00-05:00")
+        self.assertFalse([n for n, _, _ in deck if "pihole" in n or "nascar" in n])
 
 
 class Moving(Base):

@@ -410,8 +410,11 @@ def main():
         print("%-10s %s" % (name, (" " if name == "clock" else "").join(
             t for _, t in parts)), flush=True)
         if a.tour_:
-            signlink.show(SIGN_ADDR, parts, still=name == "clock", speed=SIGN_SPEED)
-            time.sleep(30)
+            try:
+                signlink.show(SIGN_ADDR, parts, still=name == "clock", speed=SIGN_SPEED)
+                time.sleep(30)
+            except OSError as e:
+                print("  skipped: %s" % e, file=sys.stderr)
 
 
 if __name__ == "__main__":

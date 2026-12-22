@@ -35,6 +35,7 @@ CTL, DAT = 77, 80                     # characteristic handles on this sign
 MTU = 185
 MAX_CHARS = 150                       # what fits the sign's 7280-byte buffer
 STATIC, SCROLL_LEFT = 0, 3
+ADDRESS = re.compile(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
 
 COLORS = {
     "red": (255, 0, 0), "green": (0, 255, 0), "blue": (0, 0, 255),
@@ -164,8 +165,6 @@ def letters(parts):
 # ---------------------------------------------------------------- bluetooth
 
 def _dial(address, timeout=20):
-    if not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", address or ""):
-        raise SignError("SIGN_ADDR is not a Bluetooth address: %r" % address)
     s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET,
                       socket.BTPROTO_L2CAP)
     try:
@@ -254,11 +253,25 @@ class Link:
             self.upload(packet(self.serial, content))
 
 
-def show(address, parts, still=False, speed=50, brightness=None):
+def show(address, parts, still=False, speed=50, brightness=None, tries=4):
     """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
     items = (layout(parts) if still else None) or letters(parts)
     if not items:
         raise ValueError("nothing to show")
+    if not ADDRESS.fullmatch(address or ""):
+        raise SignError("SIGN_ADDR is not a Bluetooth address: %r" % address)
+    for left in reversed(range(tries)):
+        try:
+            return _send(address, items, still, speed, brightness)
+        except OSError:
+            # A connection often fails to take the first time. Linux reports
+            # that as "Function not implemented", which it isn't.
+            if not left:
+                raise
+            time.sleep(2)
+
+
+def _send(address, items, still, speed, brightness):
     sock = _dial(address)
     try:
         link = Link(sock)

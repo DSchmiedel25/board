@@ -18,6 +18,9 @@ APP_HELLO = bytes.fromhex(
     "0002ff0000f5000000090003004f5b0000000a00070000c8d90000000800080010")
 
 
+ADDR = "17:C9:93:5D:5A:A0"
+
+
 def text(parts):
     return "".join(t for _, t in parts)
 
@@ -207,7 +210,7 @@ class Protocol(unittest.TestCase):
     def test_whole_conversation(self):
         ours, got, t = self.fake()
         with patch.object(signlink, "_dial", return_value=ours):
-            signlink.show("x", [("red", "HELLO")])
+            signlink.show(ADDR, [("red", "HELLO")])
         t.join(5)
         self.assertEqual(got[0], signlink.GREETING)
         self.assertEqual(got[-1], signlink.packet(5, signlink.encode(
@@ -217,7 +220,7 @@ class Protocol(unittest.TestCase):
     def test_brightness_comes_before_the_text(self):
         ours, got, t = self.fake()
         with patch.object(signlink, "_dial", return_value=ours):
-            signlink.show("x", [("red", "HI")], brightness=10)
+            signlink.show(ADDR, [("red", "HI")], brightness=10)
         t.join(5)
         self.assertEqual(got[3][15:], bytes.fromhex("00000008000e0a20"))
         self.assertEqual(len(got), 6)
@@ -226,12 +229,25 @@ class Protocol(unittest.TestCase):
         ours, _, t = self.fake(refuse=True)
         with patch.object(signlink, "_dial", return_value=ours):
             with self.assertRaises(OSError):
-                signlink.show("x", [("red", "HI")])
+                signlink.show(ADDR, [("red", "HI")], tries=1)
         t.join(5)
 
     def test_bad_address(self):
         with self.assertRaises(OSError):
-            signlink._dial("")
+            signlink.show("", [("red", "HI")])
+
+    def test_tries_again_when_the_connection_fails(self):
+        ours, got, t = self.fake()
+        flaky = [signlink.SignError(38, "nope"), signlink.SignError(38, "nope"), ours]
+        with patch.object(signlink, "_dial", side_effect=flaky), \
+                patch.object(signlink.time, "sleep"):
+            signlink.show(ADDR, [("red", "HI")])
+        t.join(5)
+        self.assertEqual(len(got), 5)
+        with patch.object(signlink, "_dial", side_effect=signlink.SignError(38, "nope")) as dial, \
+                patch.object(signlink.time, "sleep"), self.assertRaises(OSError):
+            signlink.show(ADDR, [("red", "HI")])
+        self.assertEqual(dial.call_count, 4)
 
 
 if __name__ == "__main__":

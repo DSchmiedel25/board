@@ -13,6 +13,7 @@ from unittest.mock import patch
 import guest
 import signlink
 import signpage
+import signstocks
 import signweather
 import ticker
 
@@ -55,6 +56,7 @@ FORECAST = {"daily": {
     "temperature_2m_max": [31.4, 28.6, 25, 30, 41, 33, 36],
     "temperature_2m_min": [20, 15, -4.2, 18, 33, 27, 29],
     "precipitation_probability_max": [10, 80, 0, 5, 65, 40, 20]}}
+ALL = {**ticker.settings(None), "cards": {k: True for k, _, _ in ticker.CARDS}}
 SHOW = {"playing": True, "paused": False, "title": "Severance", "sub": "S2E4",
         "streams": 2}
 
@@ -79,7 +81,7 @@ class Base(unittest.TestCase):
 class Cards(Base):
     def deck(self, now=NOW, forecast=FORECAST, alerts=None, **kw):
         return {n: text(p) for n, p, _ in
-                ticker.cards(state(**kw), forecast, alerts, now)}
+                ticker.cards(state(**kw), forecast, alerts, now, conf=ALL)}
 
     def test_clock_always_fits(self):
         for h in range(24):
@@ -130,7 +132,7 @@ class Cards(Base):
         self.assertNotIn("warning", self.deck(alerts={**doc, "ts": 0}))
 
     def test_missing_everything(self):
-        self.assertEqual([c[0] for c in ticker.cards(None, None, None, NOW)], ["stale"])
+        self.assertEqual([c[0] for c in ticker.cards(None, None, None, NOW, conf=ALL)], ["stale"])
 
     def test_race(self):
         key, parts = ticker.race_parts(live(), NOW)
@@ -152,8 +154,8 @@ class Directing(unittest.TestCase):
         sent, last = [], None
         for s in range(0, minutes * 60, 10):
             now = start + dt.timedelta(seconds=s)
-            deck = ticker.cards(state(generated=now.isoformat(), **kw), FORECAST, None, now)
-            key, parts, still = d.pick(now, 31, deck, race)
+            deck = ticker.cards(state(generated=now.isoformat(), **kw), FORECAST, None, now, conf=ALL)
+            key, parts, still = d.pick(now, ticker.clock_parts(31, now), deck, race, conf=ALL)
             if key != last:
                 sent.append(text(parts))
                 last = key
@@ -185,8 +187,8 @@ class Directing(unittest.TestCase):
         got = self.run_for(d, self.NOON, 3, race=race)
         self.assertEqual([g[:5] for g in got], ["12:00", "GREEN", "GREEN"])
         t = self.NOON + dt.timedelta(minutes=1)
-        k1 = d.pick(t, 31, [], race)[0]
-        k2 = d.pick(t, 31, [], ticker.race_parts(live(flag_state=2), NOW))[0]
+        k1 = d.pick(t, ticker.clock_parts(31, t), [], race)[0]
+        k2 = d.pick(t, ticker.clock_parts(31, t), [], ticker.race_parts(live(flag_state=2), NOW))[0]
         self.assertNotEqual(k1, k2)
 
 
@@ -219,7 +221,7 @@ class Extras(Base):
             msg = {"text": "DINNER", "color": "red", "sent": start.timestamp(),
                    "until": start.timestamp() + 300}
             for s in range(0, 420, 10):
-                key, parts, still = d.pick(start + dt.timedelta(seconds=s), 31, [], None, msg)
+                key, parts, still = d.pick(start + dt.timedelta(seconds=s), ticker.clock_parts(31, start + dt.timedelta(seconds=s)), [], None, msg)
                 if key != last:
                     got.append(text(parts).strip()[:6])
                     last = key
@@ -249,6 +251,109 @@ class Extras(Base):
             signpage.handle({"do": "remove", "name": "TRIP"})
             self.assertEqual(signpage.load()["countdowns"], [])
             self.assertNotIn("{{", signpage.page())
+
+
+class Settings(Base):
+    NOON = NOW.replace(hour=12, minute=0)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for mod, name, value in ((signpage, "DATA_DIR", tmp.name), (ticker, "DATA_DIR", tmp.name),
+                                 (signpage, "SIGN", os.path.join(tmp.name, "sign.json"))):
+            p = patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_defaults_and_nonsense(self):
+        s = ticker.settings(None)
+        self.assertEqual([k for k, on in s["cards"].items() if on],
+                         ["now", "weather", "warning", "playing", "stocks", "countdown", "outage"])
+        bad = ticker.settings({"settings": {"day": 900, "night": "x", "every": 0, "cards": None}})
+        self.assertEqual((bad["day"], bad["night"], bad["every"]), (100, 10, 2))
+
+    def test_saving_keeps_everything_else(self):
+        signpage.handle({"do": "message", "text": "hi"})
+        self.assertEqual(signpage.handle({"do": "settings", "day": "0", "night": "55", "every": "5",
+                                          "c_now": "on", "animate": "on"}), "")
+        d = signpage.load()
+        self.assertEqual(d["message"]["text"], "HI")
+        s = ticker.settings(d)
+        self.assertEqual((s["day"], s["night"], s["every"], s["animate"]), (0, 55, 5, True))
+        self.assertEqual([k for k, on in s["cards"].items() if on], ["now"])
+        self.assertIn("55%", signpage.page())
+        self.assertNotIn("{{", signpage.page())
+
+    def test_every_card_previews(self):
+        got = json.loads(signpage.cards_now())
+        self.assertEqual(set(got), {"clock"} | {k for k, _, _ in ticker.CARDS})
+        for key, p in got.items():
+            self.assertTrue(p["shapes"], key)
+
+    def test_switched_off_cards_stay_off(self):
+        on = {"cards": {**{k: False for k, _, _ in ticker.CARDS}, "countdown": True}}
+        sign = {"countdowns": [{"name": "A", "date": "2027-01-01"}, {"name": "B", "date": "2027-02-01"}]}
+        names = [c[0] for c in ticker.cards(state(jellyfin=SHOW), FORECAST, None, NOW,
+                                            conf=on, sign=sign)]
+        self.assertEqual(names, ["countdown 1", "countdown 2"])
+
+    def test_now_playing_gets_every_other_turn(self):
+        d, seen = ticker.Director(), []
+        d.seen = {"playing": "Severance", "": True}
+        for m in range(0, 18, 3):
+            t = self.NOON + dt.timedelta(minutes=m)
+            deck = ticker.cards(state(jellyfin=SHOW), FORECAST, None, t, conf=ALL)
+            seen.append(text(d.pick(t, ticker.clock_parts(31, t), deck, None, conf=ALL)[1])[:11])
+        self.assertEqual(seen[::2], ["NOW PLAYING"] * 3)
+        self.assertNotIn("NOW PLAYING", seen[1::2])
+
+    def test_show_it_now(self):
+        self.assertTrue(signpage.handle({"do": "show", "card": "nope"}))
+        self.assertEqual(signpage.handle({"do": "show", "card": "stocks"}), "")
+        with patch.object(ticker, "_web", return_value=None):
+            now = dt.datetime.now().astimezone()
+            n = ticker.Sources().look(now)
+            key, parts, _ = ticker.Director().pick(now, n.clock, n.deck, None, None, n.conf, n.show)
+        self.assertEqual((key[0], text(parts)[:6]), ("show", "MOVERS"))
+
+    def test_weather_now(self):
+        for code in (0, 2, 3, 45, 61, 66, 73, 95):
+            for hour in (12, 23):
+                for temp, feels, wind in ((31, 25, 12), (-12, -25, 30), (101, 108, 5)):
+                    p = ticker.now_parts({"temp": temp, "feels": feels, "wind": wind, "code": code},
+                                         NOW.replace(hour=hour))
+                    self.assertEqual(len(p.frames), 4)
+                    for f in p.frames:
+                        self.assertPicture(f)
+                    self.assertPicture(signlink.arrange(ticker.clock_parts(
+                        temp, NOW.replace(hour=hour), ticker.sky(code)[1]), True)[0])
+        self.assertEqual(len(signlink.preview(p, animate=True)["frames"]), 4)
+        self.assertEqual(signlink.preview(p)["frames"], [])
+
+    def test_stocks(self):
+        sizes = {"TINY": 5e6, "BIG": 9e10, "HUGE": 2e12, "DOWN": 5e10}
+
+        def get(path, key, **q):
+            self.assertEqual(key, "k")
+            if path == "profile":
+                return [{"marketCap": sizes[q["symbol"]]}]
+            if path == "biggest-gainers":
+                return [{"symbol": "TINY", "price": 9, "changesPercentage": 80},
+                        {"symbol": "CENT", "price": .4, "changesPercentage": 70},
+                        {"symbol": "BIG", "price": 50, "changesPercentage": 12.34},
+                        {"symbol": "HUGE", "price": 99, "changesPercentage": "5.1%"}]
+            return [{"symbol": "DOWN", "price": 20, "changesPercentage": -9.96}]
+        open_ = dt.datetime(2026, 12, 21, 11, 0).astimezone()
+        with patch.object(signstocks, "_get", side_effect=get):
+            m = signstocks.Movers("k")
+            self.assertTrue(m.refresh(open_))
+            self.assertFalse(m.refresh(open_))
+        self.assertEqual(text(signstocks.parts(m.data, open_)).split(),
+                         ["MOVERS", "BIG", "+12.3%", "HUGE", "+5.1%", "DOWN", "-10.0%"])
+        self.assertEqual(signstocks.parts(m.data, open_ + dt.timedelta(days=5)), [])
+        self.assertFalse(signstocks.Movers("").refresh(open_))
+        with patch.object(signstocks, "_get", side_effect=OSError("402")):
+            self.assertFalse(signstocks.Movers("k").refresh(open_))
 
 
 class Guests(unittest.TestCase):
@@ -364,34 +469,30 @@ class Protocol(Base):
         self.assertEqual(len(shapes), 9 + 5 * 47)   # the second L is sent too
 
     def test_gaps_come_out_as_asked(self):
-        """Lay shapes out the way the sign was seen to, and measure."""
-        for slim in (True, False):
-            for text_, gap in (("HH", signlink.LETTER), ("H H", signlink.WORD),
-                               ("H    H", signlink.SECTION)):
-                dots, first = "", True
-                for rgb, rows in signlink.compose([("red", text_)], slim):
-                    dots += ("" if first else "0") + (
-                        rows[0] if any(rgb) else "0" * len(rows[0]))
-                    first = False
-                inner = dots.strip("0").replace("11001100", "")
-                self.assertIn("1" + "0" * gap + "1", dots, (text_, slim, inner))
+        """In scrolling text, laid out the way the sign was seen to, and in
+        still text, where it's exact."""
+        for words, gap in (("HH", 1), ("H H", signlink.WORD), ("H    H", signlink.SECTION)):
+            dots = "0".join(rows[0] if any(rgb) else "0" * len(rows[0])
+                            for rgb, rows in signlink.compose([("red", words)]))
+            still = "".join("1" if any(c[0]) else "0"
+                            for c in signlink.typeset([("red", words)]))
+            for row in (dots, still):
+                self.assertEqual(row, "1100011" + "0" * gap + "1100011", words)
         for gap in range(3, 97):
             self.assertEqual(signlink.width(signlink._spacer(gap)) + 2, gap)
 
     def test_no_shape_has_blank_edges_or_is_too_wide(self):
-        everything = "".join(signlink.GLYPHS)
-        for slim in (True, False):
-            for _, rows in signlink.compose([("red", everything)], slim):
-                self.assertLessEqual(len(rows[0]), 16)
-                self.assertTrue(any(r[0] == "1" for r in rows))
-                self.assertTrue(any(r[-1] == "1" for r in rows))
+        for _, rows in signlink.compose([("red", "".join(signlink.GLYPHS))]):
+            self.assertLessEqual(len(rows[0]), 16)
+            self.assertTrue(any(r[0] == "1" for r in rows))
+            self.assertTrue(any(r[-1] == "1" for r in rows))
 
     def test_cards_fit_the_sign(self):
         worst = {"daily": {**FORECAST["daily"], "weather_code": [95] * 7,
                            "temperature_2m_max": [101] * 7,
                            "temperature_2m_min": [-10] * 7,
                            "precipitation_probability_max": [100] * 7}}
-        decks = [p for _, p, _ in ticker.cards(state(jellyfin=SHOW), worst, None, NOW)]
+        decks = [p for _, p, _ in ticker.cards(state(jellyfin=SHOW), worst, None, NOW, conf=ALL)]
         for parts in decks + [ticker.race_parts(live(), NOW)[1]]:
             items = signlink._items(signlink.compose(parts))
             self.assertLess(len(items), 150, text(parts))
@@ -409,7 +510,7 @@ class Protocol(Base):
         heart = signlink.EMOJI["\u2764"]
         self.assertEqual(signlink.compose([("white", "\u2764")]), heart)
         both = signlink.compose([("white", "A\u2764B")])
-        self.assertEqual([len(r[0]) for _, r in both], [6, 1, 15, 1, 6])
+        self.assertEqual([len(r[0]) for _, r in both], [7, 1, 15, 1, 7])
         self.assertEqual(both[2], heart[0])
         still = signlink.arrange([("white", "HI \u2764    ")], True)[0]
         self.assertPicture(still)

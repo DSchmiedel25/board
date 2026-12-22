@@ -144,6 +144,8 @@ SIGN_SPEED = 50                       # scroll speed, 0-100
 SIGN_CARD_EVERY = 3                   # minutes; clock the rest of the time
 SIGN_BRIGHTNESS = 100                 # 0-100
 SIGN_NIGHT_BRIGHTNESS = 10            # between NIGHT_START and NIGHT_END
+# The four above are only starting points; the panel's /sign page overrides them.
+STOCKS_KEY = ""                       # financialmodelingprep.com; blank for none
 
 try:
     from local_config import *          # noqa: F401,F403  (overrides above)

@@ -141,6 +141,8 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signemoji.py` | Pixel emoji for messages |
 | `pictest.py` | Checks whether the sign can scroll in full color |
 | `signweather.py` | Draws three days of weather for the sign |
+| `signsky.py` | Weather right now, with an icon that can move |
+| `signstocks.py` | The day's biggest stock movers |
 | `nextevent.py` | Expands recurring events from a published .ics (Pi) |
 | `nextevent-mac.py` | Reads Calendar.app directly via EventKit (Mac) |
 | `fetch.py` | Pulls RSS feeds and NWS alerts past CORS |
@@ -278,13 +280,14 @@ Install board.py, nascar.py and control.py together for all-series support.
 ### LED sign clock and ticker
 
 `ticker.py` drives a VEVOR S1696 (SpotLED, 96x16) over Bluetooth. It's a clock
-with the outside temperature, and every `SIGN_CARD_EVERY` minutes one card
-scrolls for a minute: outages, weather warnings, now playing, the
-forecast (three days at once, held still), dirt tracks, the next NASCAR race, Pi-hole. New outages, warnings and
-streams show right away. A live NASCAR race replaces the cards with flag, lap
-and top five. At night it's a dimmed clock.
+with the weather outside, taking turns with whichever cards are switched on.
 
-Send a message or set a countdown from your phone at `:8081/sign`.
+Everything is set from a phone at `:8081/sign`: messages, day and night
+brightness, which cards show and how often, countdowns and guest links. Each
+card has a live preview and a "Show it now" button.
+
+Stock movers need a free key from financialmodelingprep.com, in
+`local_config.py` as `STOCKS_KEY`.
 
 Set `SIGN_ADDR` in `local_config.py`, then:
 

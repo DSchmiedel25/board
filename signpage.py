@@ -7,10 +7,12 @@ takes one connection at a time, and that belongs to the ticker.
 """
 
 import datetime as dt
+import fcntl
 import html
 import json
 import os
 import time
+from contextlib import contextmanager
 
 from config import DATA_DIR
 from signemoji import EMOJI, PICK
@@ -29,15 +31,23 @@ def load():
             d = json.load(f)
     except (OSError, ValueError):
         d = {}
-    return {"message": d.get("message"), "countdowns": d.get("countdowns") or []}
+    return {**d, "message": d.get("message"), "countdowns": d.get("countdowns") or []}
 
 
-def save(d):
+@contextmanager
+def changing():
+    """sign.json, saved on the way out. guest.py writes it too, hence the lock."""
     os.makedirs(DATA_DIR, exist_ok=True)
-    tmp = SIGN + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f)
-    os.replace(tmp, SIGN)
+    fd = os.open(SIGN + ".lock", os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        d = load()
+        yield d
+        with open(SIGN + ".tmp", "w") as f:
+            json.dump(d, f)
+        os.replace(SIGN + ".tmp", SIGN)
+    finally:
+        os.close(fd)
 
 
 def tidy(text, limit):
@@ -54,11 +64,10 @@ def tidy(text, limit):
 def post(text, color, minutes, sender="", now=None):
     """Put a message up. Returns what went wrong, or ""."""
     now = now or time.time()
-    d = load()
-    d["message"] = {"text": text, "color": color if color in COLORS else "white",
-                    "sent": now, "until": now + minutes * 60, "from": sender}
     try:
-        save(d)
+        with changing() as d:
+            d["message"] = {"text": text, "color": color if color in COLORS else "white",
+                            "sent": now, "until": now + minutes * 60, "from": sender}
     except OSError as e:
         return "Could not save: %s" % e
     return ""
@@ -66,16 +75,43 @@ def post(text, color, minutes, sender="", now=None):
 
 def handle(form):
     """Apply one form. Returns what went wrong, or ""."""
-    d, do = load(), form.get("do")
+    try:
+        return _handle(form, form.get("do"))
+    except OSError as e:
+        return "Could not save: %s" % e
+
+
+def _handle(form, do):
     if do == "message":
         text = tidy(form.get("text", ""), MAX_TEXT)
         if not text:
             return "Type a message first. The sign can only show the emoji offered here."
         stay = form.get("stay") if form.get("stay") in dict(STAY) else "5"
         return post(text, form.get("color"), int(stay) or FOREVER)
-    elif do == "clear":
-        d["message"] = None
-    elif do == "countdown":
+    if do in ("guest", "unguest", "night"):
+        import guest
+        return (guest.add(form.get("name", "")) if do == "guest" else
+                guest.remove(form.get("name")) if do == "unguest" else
+                guest.set_night(form.get("name"), form.get("on") == "1"))
+    if do == "settings":
+        import ticker
+        new = {"cards": {k: "c_" + k in form for k, _, _ in ticker.CARDS},
+               "animate": "animate" in form}
+        for key in ("day", "night", "every"):
+            if form.get(key, "").isdigit():
+                new[key] = int(form[key])
+        with changing() as d:
+            d["settings"] = {**(d.get("settings") or {}), **new}
+            d["settings"] = ticker.settings(d)
+        return ""
+    if do == "show":
+        import ticker
+        if form.get("card") not in [k for k, _, _ in ticker.CARDS]:
+            return "No such card."
+        with changing() as d:
+            d["show"] = {"card": form["card"], "at": time.time()}
+        return ""
+    if do == "countdown":
         name = tidy(form.get("name", ""), MAX_NAME)
         try:
             date = dt.date.fromisoformat(form.get("date", ""))
@@ -86,28 +122,40 @@ def handle(form):
         today = dt.date.today()
         if date < today:
             return "That date has already passed."
-        kept = [c for c in d["countdowns"]
-                if c["date"] >= today.isoformat() and c["name"] != name]
-        if len(kept) >= MAX_COUNTDOWNS:
-            return "That's %d countdowns already. Remove one first." % MAX_COUNTDOWNS
-        d["countdowns"] = kept + [{"name": name, "date": date.isoformat()}]
-    elif do == "remove":
-        d["countdowns"] = [c for c in d["countdowns"] if c["name"] != form.get("name")]
-    elif do in ("guest", "unguest", "night"):
-        import guest
-        try:
-            return (guest.add(form.get("name", "")) if do == "guest" else
-                    guest.remove(form.get("name")) if do == "unguest" else
-                    guest.set_night(form.get("name"), form.get("on") == "1"))
-        except OSError as e:
-            return "Could not save: %s" % e
-    else:
-        return "Nothing to do."
-    try:
-        save(d)
-    except OSError as e:
-        return "Could not save: %s" % e
-    return ""
+        with changing() as d:
+            kept = [c for c in d["countdowns"]
+                    if c["date"] >= today.isoformat() and c["name"] != name]
+            d["countdowns"] = (kept + [{"name": name, "date": date.isoformat()}])[-MAX_COUNTDOWNS:]
+        return ""
+    if do in ("clear", "remove"):
+        with changing() as d:
+            if do == "clear":
+                d["message"] = None
+            else:
+                d["countdowns"] = [c for c in d["countdowns"] if c["name"] != form.get("name")]
+        return ""
+    return "Nothing to do."
+
+
+def cards_now():
+    """Every card as the sign would show it this minute, as JSON for the page."""
+    import signlink
+    import ticker
+    now = dt.datetime.now().astimezone()
+    sign, data = load(), ticker._file("signdata.json") or {}
+    state = ticker._file("state.json") or {}
+    animate = ticker.settings(sign)["animate"]
+    real = {}
+    for key, parts, _ in ticker.all_cards(state, data.get("forecast"),
+                                          ticker._file("alerts.json"), now, sign=sign,
+                                          stocks=data.get("stocks")):
+        real.setdefault(key[:-2] if key.startswith("countdown") else key, parts)
+    spare = ticker.samples(now)
+    out = {"clock": signlink.preview(ticker.face(state, now), True)}
+    for key, _, _ in ticker.CARDS:
+        out[key] = {**signlink.preview(real.get(key) or spare[key], False, animate),
+                    "sample": key not in real}
+    return json.dumps(out)
 
 
 def preview(form, limit=MAX_TEXT):
@@ -130,45 +178,48 @@ def preview(form, limit=MAX_TEXT):
 
 # Draws the preview. Shared with guest.py, whose page allows only this script.
 SCRIPT = r"""
-document.querySelectorAll("form[data-preview]").forEach(form => {
-  const box = form.querySelector(".pv"), cv = box.querySelector("canvas"),
-        say = box.querySelector("p"), g = cv.getContext("2d"), S = 8;
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let pic = null, began = 0, timer = 0, asked = 0;
-  function draw(offset){
-    g.fillStyle = "#000"; g.fillRect(0, 0, cv.width, cv.height);
-    g.fillStyle = "#1d1d1d";
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 96; x++) dot(x, y);
-    if (!pic) return;
-    for (const s of pic.shapes){
-      g.fillStyle = s.color;
+const S = 8, calm = matchMedia("(prefers-reduced-motion: reduce)").matches, signs = [];
+function dot(g, x, y){ g.beginPath(); g.arc(x*S + S/2, y*S + S/2, S*.4, 0, 7); g.fill(); }
+const off = document.createElement("canvas"); off.width = 768; off.height = 128;
+{ const g = off.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, 768, 128);
+  g.fillStyle = "#1d1d1d"; for (let y = 0; y < 16; y++) for (let x = 0; x < 96; x++) dot(g, x, y); }
+class Sign {
+  constructor(cv){ this.g = cv.getContext("2d"); this.pic = null; this.seen = true; this.last = "";
+    signs.push(this);
+    if (window.IntersectionObserver)
+      new IntersectionObserver(e => { this.seen = e[0].isIntersecting; }).observe(cv); }
+  set(pic){ const same = JSON.stringify(pic); if (same === this.last) return;
+    this.last = same; this.pic = pic; this.began = 0; this.at = null; this.paint(0, pic ? pic.shapes : []); }
+  paint(offset, shapes){ this.g.drawImage(off, 0, 0);
+    for (const s of shapes){ this.g.fillStyle = s.color;
       s.rows.forEach((row, y) => { for (let i = 0; i < row.length; i++){
         const x = s.x + i + offset;
-        if (row[i] === "1" && x >= 0 && x < 96) dot(x, y);
-      }});
-    }
-  }
-  function dot(x, y){ g.beginPath(); g.arc(x*S + S/2, y*S + S/2, S*.4, 0, 7); g.fill(); }
-  function frame(t){
-    if (pic && !pic.still && !calm){
-      if (!began) began = t;
-      draw(96 - Math.floor((t - began) / 30) % (pic.width + 96));
-    }
-    requestAnimationFrame(frame);
-  }
+        if (row[i] === "1" && x >= 0 && x < 96) dot(this.g, x, y); } }); } }
+  tick(t){ const p = this.pic; if (!p || !this.seen || (p.still && !p.frames.length)) return;
+    if (!this.began) this.began = t;
+    const gone = t - this.began,
+      at = p.still ? Math.floor(gone / p.ms) % p.frames.length
+                   : 96 - Math.floor(gone / 30) % (p.width + 96);
+    if (at === this.at) return; this.at = at;
+    if (p.still) this.paint(0, p.frames[at]); else this.paint(at, p.shapes); }
+}
+if (!calm) requestAnimationFrame(function all(t){ signs.forEach(s => s.tick(t)); requestAnimationFrame(all); });
+
+document.querySelectorAll("form[data-preview]").forEach(form => {
+  const box = form.querySelector(".pv"), sign = new Sign(box.querySelector("canvas")),
+        say = box.querySelector("p");
+  let timer = 0, asked = 0;
   async function ask(){
     const n = ++asked;
     try {
       const r = await fetch(form.dataset.preview + "?" + new URLSearchParams(new FormData(form)));
       const p = await r.json();
       if (n !== asked) return;               // a newer keystroke won
-      pic = p.shapes.length ? p : null; began = 0;
-      box.hidden = !pic;
-      if (pic){
-        draw(0);
-        say.textContent = pic.still ? "Fits, so it will stand still."
-          : "Too long to stand still, so it will scroll. The real speed may differ.";
-      }
+      box.hidden = !p.shapes.length;
+      if (box.hidden) return;
+      sign.set(p);
+      say.textContent = p.still ? "Fits, so it will stand still."
+        : "Too long to stand still, so it will scroll. The real speed may differ.";
     } catch (e) { box.hidden = true; }
   }
   form.querySelectorAll(".emo button").forEach(b => b.addEventListener("click", () => {
@@ -178,9 +229,30 @@ document.querySelectorAll("form[data-preview]").forEach(form => {
     form.dispatchEvent(new Event("input"));
   }));
   form.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(ask, 150); });
-  if (!calm) requestAnimationFrame(frame);
   ask();
 });
+"""
+# The settings form, on the owner's page only.
+OWNER_SCRIPT = r"""
+{ const form = document.getElementById("settings"), say = document.getElementById("saved"), shown = {};
+  let hide = 0;
+  function tell(text){ say.textContent = text; clearTimeout(hide); hide = setTimeout(() => say.textContent = "", 4000); }
+  async function send(data, done){
+    try { const r = await fetch("/sign", {method: "POST", body: new URLSearchParams(data)});
+          tell(r.ok ? done : "That didn't save. Try again."); return r.ok; }
+    catch (e) { tell("Can't reach the Pi."); } }
+  document.querySelectorAll("canvas[data-card]").forEach(c => shown[c.dataset.card] = new Sign(c));
+  async function look(){ try { const all = await (await fetch("/sign/cards")).json();
+      for (const k in shown){ const p = all[k]; if (!p) continue; const note = document.getElementById("n_" + k);
+        if (note) note.hidden = !p.sample; delete p.sample; shown[k].set(p); } } catch (e) {} }
+  form.querySelector(".save").hidden = true;
+  form.addEventListener("input", e => { const o = document.getElementById("v_" + e.target.name);
+    if (o) o.textContent = e.target.value + o.dataset.unit; });
+  form.addEventListener("change", async () => { if (await send(new FormData(form), "Saved")) look(); });
+  form.addEventListener("submit", e => e.preventDefault());
+  form.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () =>
+    send({do: "show", card: b.dataset.show}, "On the sign in about 15 seconds")));
+  look(); setInterval(look, 30000); }
 """
 PICKER = '<div class="emo" role="group" aria-label="Add an emoji">%s</div>' % "".join(
     '<button type="button">%s</button>' % (c + ("\ufe0f" if c in "\u2764\u2b50\u2615" else ""))
@@ -220,11 +292,24 @@ input:focus-visible,button:focus-visible,.chips input:focus-visible+span{
   outline:3px solid var(--dust);outline-offset:2px}
 button{width:100%;min-height:50px;margin-top:18px;font:inherit;font-weight:700;
   color:#12100c;background:var(--sodium);border:0;border-radius:11px;cursor:pointer}
-button.quiet{width:auto;min-height:44px;margin:0;padding:0 14px;font-weight:600;
+button.quiet{width:auto;white-space:nowrap;min-height:44px;margin:0;padding:0 14px;font-weight:600;
   color:var(--dust);background:var(--sunk)}
 .item{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--rail)}
 .item div{flex:1;min-width:0;overflow-wrap:anywhere}
 .item small{display:block;color:var(--slate);font-size:15px}
+.card{padding:14px 0;border-bottom:1px solid var(--rail)}
+.card canvas{display:block;width:100%;margin-top:10px;border-radius:8px;border:1px solid var(--rail)}
+.tog{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:44px;font-weight:600}
+.tog small{display:block;font-weight:400;font-size:15px;color:var(--slate)}
+.tog input{appearance:none;-webkit-appearance:none;flex:none;width:54px;height:32px;border-radius:16px;background:var(--rail);position:relative;cursor:pointer}
+.tog input::after{content:"";position:absolute;left:4px;top:4px;width:24px;height:24px;border-radius:50%;background:var(--dust)}
+.tog input:checked{background:#3f9a3b}.tog input:checked::after{left:26px}
+.card .under{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}
+.card .under .hint{margin:0}.card .under button{margin-left:auto}
+.sl{margin-bottom:14px}.sl div{display:flex;justify-content:space-between;gap:12px}
+.sl input{width:100%;height:44px;accent-color:var(--sodium)}
+#saved{position:sticky;bottom:12px;z-index:5;text-align:center;font-weight:600;color:#12100c;background:#7ddc78;border-radius:11px;margin-bottom:16px}
+#saved:not(:empty){padding:12px}
 .emo{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin-top:10px}
 .emo button{width:auto;min-height:44px;margin:0;padding:0;font-size:22px;background:var(--sunk)}
 .pv{margin-top:18px}
@@ -248,6 +333,16 @@ button.quiet{width:auto;min-height:44px;margin:0;padding:0 14px;font-weight:600;
 <fieldset><legend>Color</legend><div class="chips">{{COLORS}}</div></fieldset>
 <fieldset><legend>Keep it up for</legend><div class="chips">{{STAY}}</div></fieldset>
 {{PREVIEW}}<button>Send to sign</button></form></section>
+<form id="settings" method="post" action="/sign">
+<input type="hidden" name="do" value="settings">
+<section><h2>Brightness</h2>{{SLIDERS}}</section>
+<section><h2>What's on the sign</h2>
+<p class="hint">The clock is always there. These take turns with it.</p>
+<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas></div>
+{{CARDS}}{{EVERY}}
+<label class="tog"><span>Animate the weather icon<small>If the sign shows a play icon instead, turn this off.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
+</section><button class="save">Save settings</button></form>
+<p id="saved" role="status"></p>
 <section><h2>Countdowns</h2>{{LIST}}
 <form method="post" action="/sign" data-preview="/sign/preview">
 <input type="hidden" name="do" value="countdown">
@@ -263,7 +358,7 @@ button.quiet{width:auto;min-height:44px;margin:0;padding:0 14px;font-weight:600;
 <label class="f" for="guest">Their name</label>
 <input type="text" id="guest" name="name" maxlength="30" autocomplete="off" required>
 <button>Make a link</button></form></section>
-<script>{{SCRIPT}}</script></body></html>"""
+<script>{{SCRIPT}}{{OWNER}}</script></body></html>"""
 
 SWATCH = {"white": "#fff", "red": "#f00", "orange": "#ff7a1a", "yellow": "#ffd21f",
           "green": "#0f0", "cyan": "#0ff", "blue": "#4a6bff", "purple": "#a64dff"}
@@ -283,6 +378,33 @@ def _item(title, small, do, button, name=""):
             '<input type="hidden" name="do" value="%s"><input type="hidden" name="name" value="%s">'
             '<button class="quiet" aria-label="%s %s">%s</button></form></div>' % (
                 e(title), e(small), do, e(name), button, e(title), button))
+
+
+def _slider(name, label, value, low, high, unit):
+    return ('<div class="sl"><div><label for="s_%s">%s</label><output id="v_%s" data-unit="%s">%d%s'
+            '</output></div><input type="range" id="s_%s" name="%s" min="%d" max="%d" value="%d"></div>'
+            % (name, label, name, unit, value, unit, name, name, low, high, value))
+
+
+def _settings(d):
+    import ticker
+    from config import NIGHT_END, NIGHT_START
+    conf = ticker.settings(d)
+
+    def hour(h):
+        return "%d %s" % (h % 12 or 12, "AM" if h % 24 < 12 else "PM")
+    rows = "".join(
+        '<div class="card"><label class="tog"><span>%s</span><input type="checkbox" name="c_%s"%s></label>'
+        '<canvas width="768" height="128" data-card="%s" role="img" aria-label="%s preview"></canvas>'
+        '<div class="under"><span class="hint" id="n_%s" hidden>Example. Nothing to show right now.</span>'
+        '<button type="button" class="quiet" data-show="%s">Show it now</button></div></div>' % (
+            label, key, " checked" if conf["cards"][key] else "", key, label, key, key)
+        for key, label, _ in ticker.CARDS)
+    return (("SLIDERS", _slider("day", "Daytime", conf["day"], 0, 100, "%")
+             + _slider("night", "Night, %s to %s" % (hour(NIGHT_START), hour(NIGHT_END)),
+                       conf["night"], 0, 100, "%")),
+            ("CARDS", rows), ("EVERY", _slider("every", "Minutes between cards", conf["every"], 2, 15, "")),
+            ("ANIMATE", " checked" if conf["animate"] else ""))
 
 
 def _guests():
@@ -330,7 +452,7 @@ def page(err=""):
     for key, value in (
             ("ERR", '<p class="err" role="alert">%s</p>' % html.escape(err) if err else ""),
             ("NOW", up), ("LIST", rows), ("GUESTS", _guests()),
-            ("PREVIEW", PREVIEW), ("PICKER", PICKER), ("SCRIPT", SCRIPT), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
+            ("PREVIEW", PREVIEW), ("PICKER", PICKER), ("SCRIPT", SCRIPT), ("OWNER", OWNER_SCRIPT), *_settings(d), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
             ("COLORS", _chips("color", [(c, c.capitalize()) for c in COLORS], "white")),
             ("STAY", _chips("stay", STAY, "30")), ("TODAY", today.isoformat())):
         out = out.replace("{{%s}}" % key, value)

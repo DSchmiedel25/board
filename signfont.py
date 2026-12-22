@@ -79,13 +79,6 @@ GLYPHS = {
     '°': "60909060000000000000000000000000",
 }
 
-# Six-dot versions, for the few that don't survive losing a middle column.
-NARROW = {
-    "N": "ccccececececfcfcdcdcdccccccccccc",
-    "V": "cccccccccccccccccccc787878783030",
-    "7": "fcfc0c0c0c0c18181830303030303030",
-}
-
 # 5x7, for two lines of text at once. Seven rows, five dots in the low bits.
 # Straight from the 6x12 font.
 SMALL = {

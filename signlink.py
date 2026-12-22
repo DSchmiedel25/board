@@ -35,15 +35,16 @@ import sys
 import time
 
 from signemoji import COLOR, EMOJI
-from signfont import GLYPHS, NARROW, SMALL
+from signfont import GLYPHS, SMALL
 
 CTL, DAT = 77, 80                     # characteristic handles on this sign
 MTU = 185
 MAX_SHAPES = 150                      # what fits the sign's 7280-byte buffer
 STATIC, SCROLL_LEFT = 0, 3
 WIDTH, HEIGHT, BUFFER = 96, 16, 7280
-LETTER, WORD, SECTION = 3, 6, 14      # gaps in scrolling text. 2 can't be made.
-TIGHT = ((2, 5), (1, 4))              # letter and word gaps in still text
+FRAME_MS = 300                        # each picture of an animation
+LETTER, WORD, SECTION = 1, 5, 14      # gaps, in dots
+EMOJI_GAP = 3                         # text mode can't make a gap of 2
 ADDRESS = re.compile(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
 
 COLORS = {
@@ -78,9 +79,9 @@ def packet(serial, content):
     return raw + _checksum(raw) + content
 
 
-def _rows(ch, table=GLYPHS):
+def _rows(ch):
     """Sixteen strings of seven, '1' for lit."""
-    return [format(b, "08b")[:7] for b in bytes.fromhex(table[ch])]
+    return [format(b, "08b")[:7] for b in bytes.fromhex(GLYPHS[ch])]
 
 
 def _trim(rows):
@@ -92,14 +93,6 @@ def _trim(rows):
 def _cell(rows):
     """Rows of up to 16 dots -> 32 bytes."""
     return b"".join(int(r.ljust(16, "0"), 2).to_bytes(2, "big") for r in rows)
-
-
-def _slim(ch):
-    """A letter at most six dots wide, so two share a shape. M and W can't."""
-    rows = _trim(_rows(ch, NARROW if ch in NARROW else GLYPHS))
-    if len(rows[0]) == 7 and ch not in "MW":
-        rows = [r[:3] + r[4:] for r in rows]
-    return rows
 
 
 def _block_text(items):
@@ -137,7 +130,7 @@ def _spacer(gap):
     return [((0, 0, 0), ["1" * w] * 16) for w in widths]
 
 
-def compose(parts, slim=True, letter=LETTER, word=WORD):
+def compose(parts):
     """[(color name, text)] -> [(rgb, rows)], ready for the sign to butt
     together. One space is a word gap, two or more a section gap."""
     out, shape, spaces = [], None, 0
@@ -147,17 +140,19 @@ def compose(parts, slim=True, letter=LETTER, word=WORD):
             if ch == " ":
                 spaces += 1
                 continue
-            gap = (letter, word)[spaces] if spaces < 2 else SECTION
+            gap = (LETTER, WORD)[spaces] if spaces < 2 else SECTION
             spaces = 0
             if ch in EMOJI:                   # its own shapes, its own colors
                 if shape:
-                    out += [shape] + _spacer(max(gap, LETTER))
+                    out += [shape] + _spacer(max(gap, EMOJI_GAP))
                     shape = None
                 elif out:
-                    out += _spacer(max(gap, LETTER))
+                    out += _spacer(max(gap, EMOJI_GAP))
                 out += EMOJI[ch]
                 continue
-            rows = _slim(ch) if slim else _trim(_rows(ch))
+            rows = _trim(_rows(ch))
+            if not shape and out:             # just after an emoji
+                gap = max(gap, EMOJI_GAP)
             if shape and shape[0] == rgb and \
                     len(shape[1][0]) + gap + len(rows[0]) <= 16:
                 shape = (rgb, [a + "0" * gap + b for a, b in zip(shape[1], rows)])
@@ -189,11 +184,12 @@ def two_lines(top, bottom):
 
 
 class Picture(list):
-    """Parts, for anything that wants words, that already know how to look."""
+    """Parts, for anything that wants words, that already know how to look.
+    frames, if given, are pictures to cycle through; columns is the still one."""
 
-    def __init__(self, parts, columns):
+    def __init__(self, parts, columns, frames=None):
         super().__init__(parts)
-        self.columns = columns
+        self.columns, self.frames = columns, frames
 
 
 def width(shapes):
@@ -205,7 +201,6 @@ def width(shapes):
 # A picture is a list of columns, each of sixteen (r, g, b) dots.
 
 DARK = (0, 0, 0)
-MARKS = ":.,'!\u00b0"
 
 
 def blank(n):
@@ -224,7 +219,7 @@ def centered(columns, total=WIDTH):
     return blank(left) + columns + blank(total - len(columns) - left)
 
 
-def typeset(parts, letter=2, word=5):
+def typeset(parts, letter=LETTER, word=WORD):
     """[(color name, text)] -> columns, spaced exactly as asked."""
     out, spaces, last = [], 0, ""
     for name, text in parts:
@@ -234,8 +229,7 @@ def typeset(parts, letter=2, word=5):
                 continue
             if out:
                 out += blank(word if spaces == 1 else SECTION if spaces else
-                             3 if ch in COLOR or last in COLOR else
-                             1 if ch in MARKS or last in MARKS else letter)
+                             EMOJI_GAP if ch in COLOR or last in COLOR else letter)
             if ch in COLOR:
                 palette, rows = COLOR[ch]
                 out += ink(rows, palette)
@@ -249,26 +243,26 @@ def layout(parts):
     """Still text as a full picture: a lone part in the middle, or the first at
     the left edge and the last at the right. None if it can't fit."""
     parts = [(n, t.strip()) for n, t in parts if clean(t).strip()]
-    for letter, word in TIGHT if parts else ():
-        left = typeset(parts[:-1] or parts, letter, word)
+    for word in (WORD, 3) if parts else ():
+        left = typeset(parts[:-1] or parts, word=word)
         if len(parts) == 1:
             if len(left) <= WIDTH:
                 return centered(left)
             continue
-        right = typeset(parts[-1:], letter, word)
+        right = typeset(parts[-1:], word=word)
         room = WIDTH - len(left) - len(right)
         if room > 3:
             return left + blank(room) + right
     return None
 
 
-def program(frames, scroll=False, speed=50):
+def program(frames, scroll=False, speed=50, ms=1000):
     """Pictures as one upload."""
     out = _block(11, struct.pack(">H", len(frames)))
     for columns in frames:
         dots = b"".join(bytes(c[y]) for y in range(HEIGHT) for c in columns)
         out += _block(96, struct.pack(">HHB", WIDTH, HEIGHT, 24) + dots)
-    out += _block(7, struct.pack(">BH", 0, 1000))
+    out += _block(7, struct.pack(">BH", 0, ms))
     if scroll:
         out += _block(9, bytes([speed]))
     return out + _block(8, bytes([SCROLL_LEFT if scroll else STATIC]))
@@ -385,37 +379,53 @@ def arrange(parts, still=False):
     return (columns, None) if columns else (None, compose(parts)[:MAX_SHAPES])
 
 
-def preview(parts, still=False):
+def _by_color(columns):
+    return [{"x": 0, "color": "#%02x%02x%02x" % color,
+             "rows": ["".join("1" if c[y] == color else "0" for c in columns)
+                      for y in range(HEIGHT)]}
+            for color in sorted({dot for c in columns for dot in c} - {DARK})]
+
+
+def preview(parts, still=False, animate=False):
     """The same arrangement as plain data for a web page to draw."""
     columns, shapes = arrange(parts, still)
-    out = []
     if columns:
-        for color in sorted({dot for c in columns for dot in c} - {DARK}):
-            out.append((0, color, ["".join("1" if c[y] == color else "0" for c in columns)
-                                   for y in range(HEIGHT)]))
-        wide = WIDTH
-    else:
-        x = 0
-        for rgb, rows in shapes:
-            if any(rgb):                      # black ones are only gaps
-                out.append((x, rgb, rows))
-            x += len(rows[0]) + 1
-        wide = max(0, x - 1)
-    return {"still": bool(columns), "width": wide, "shapes": [
-        {"x": x, "color": "#%02x%02x%02x" % tuple(rgb), "rows": rows} for x, rgb, rows in out]}
+        frames = (getattr(parts, "frames", None) if animate else None) or [columns]
+        return {"still": True, "width": WIDTH, "shapes": _by_color(frames[0]),
+                "frames": [_by_color(f) for f in frames] if len(frames) > 1 else [],
+                "ms": FRAME_MS}
+    out, x = [], 0
+    for rgb, rows in shapes:
+        if any(rgb):                          # black ones are only gaps
+            out.append({"x": x, "color": "#%02x%02x%02x" % tuple(rgb), "rows": rows})
+        x += len(rows[0]) + 1
+    return {"still": False, "width": max(0, x - 1), "shapes": out, "frames": []}
 
 
-def show(address, parts, still=False, speed=50, brightness=None, tries=4):
+def show(address, parts, still=False, speed=50, brightness=None, tries=4, animate=False):
     """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
     columns, shapes = arrange(parts, still)
     if not columns and not shapes:
         raise ValueError("nothing to show")
     if not ADDRESS.fullmatch(address or ""):
         raise SignError("SIGN_ADDR is not a Bluetooth address: %r" % address)
-    contents = [program([columns])] if columns else encode(_items(shapes), speed=speed)
+    if columns:
+        frames = getattr(parts, "frames", None) if animate else None
+        contents = [program(frames or [columns], ms=FRAME_MS if frames else 1000)]
+    else:
+        contents = encode(_items(shapes), speed=speed)
+    _send(address, contents, brightness, tries)
+
+
+def dim(address, level):
+    """Change the brightness and leave the message alone."""
+    _send(address, [], level)
+
+
+def _send(address, contents, brightness=None, tries=4):
     for left in reversed(range(tries)):
         try:
-            return _send(address, contents, brightness)
+            return _send_once(address, contents, brightness)
         except OSError:
             # A connection often fails to take the first time. Linux reports
             # that as "Function not implemented", which it isn't.
@@ -424,7 +434,7 @@ def show(address, parts, still=False, speed=50, brightness=None, tries=4):
             time.sleep(2)
 
 
-def _send(address, contents, brightness=None):
+def _send_once(address, contents, brightness):
     sock = _dial(address)
     try:
         link = Link(sock)

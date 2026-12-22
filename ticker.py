@@ -6,11 +6,16 @@ ticker.py — clock and info ticker on the Bluetooth LED sign.
     python3 ticker.py --tour      # clock, then every card for 30 seconds
     python3 ticker.py --loop      # what ticker.service runs
 
-The clock (with the outside temperature) is on most of the time. Every
-SIGN_CARD_EVERY minutes one card scrolls for a minute in its place: outages,
-weather warnings, now playing, the week's forecast, local dirt tracks, the
-next NASCAR race, Pi-hole. A new outage, warning or stream shows right away.
-At night it's the clock alone, dimmed, unless something breaks.
+The clock, with the weather outside, is on most of the time. Every few minutes
+one card scrolls for a minute in its place. Which cards, how often and how
+bright are set on the control panel's /sign page. A new outage, weather alert or
+stream shows right away. At night it's the clock alone, unless something breaks.
+
+If live NASCAR is switched on, a race in progress replaces the cards.
+
+Most of it comes from the state.json board.py already writes, so the sign
+can't disagree with the Pixoo or the wall. The seven-day forecast, NASCAR's live
+feed (undocumented) and the stocks are fetched here.
 
 Messages and countdowns come from the control panel's /sign page, by way of
 sign.json. A message goes up within ten seconds and stays as long as asked.
@@ -31,10 +36,12 @@ import sys
 import time
 
 import signlink
+import signsky
+import signstocks
 import signweather
 from config import (DATA_DIR, LAT, LON, NIGHT_END, NIGHT_START, SIGN_ADDR,
                     SIGN_BRIGHTNESS, SIGN_CARD_EVERY, SIGN_NIGHT_BRIGHTNESS,
-                    SIGN_SPEED)
+                    SIGN_SPEED, STOCKS_KEY)
 
 LIVE_URL = "https://cf.nascar.com/live/feeds/live-feed.json"
 FORECAST_URL = (
@@ -139,12 +146,21 @@ def is_night(now):
 #
 # Each returns parts, [(color, text), ...], or [] when it has nothing to say.
 
-def clock_parts(temp, now):
-    """Laid out by signlink: time on the left, temperature on the right."""
+def clock_parts(temp, now, word=None):
+    """Time on the left, temperature on the right, and the sky between them if
+    there's room."""
     t = "%d:%02d %s" % (now.hour % 12 or 12, now.minute, now.strftime("%p"))
     if temp is None:
         return [("white", t)]
-    return [("white", t), (warmth(temp), "%d\u00b0" % temp)]
+    parts = [("white", t), (warmth(temp), "%d\u00b0" % temp)]
+    if word:
+        left, right = (signlink.typeset([p]) for p in parts)
+        icon = signsky.small(word, is_night(now))
+        room = signlink.WIDTH - len(left) - len(right) - len(icon) - 3
+        if room >= 3:
+            return signlink.Picture(parts, left + signlink.blank(room) + icon
+                                    + signlink.blank(3) + right)
+    return parts
 
 
 def sky(code):
@@ -165,6 +181,18 @@ def sky(code):
 
 def warmth(temp):
     return "cyan" if temp <= 32 else "orange" if temp >= 80 else "green"
+
+
+def now_parts(wx, now):
+    """Conditions right now, from the board's own weather."""
+    if not wx or None in (wx.get("temp"), wx.get("code")):
+        return []
+    temp, feels, wind = wx["temp"], wx.get("feels", wx["temp"]), wx.get("wind", 0)
+    color, word, _ = sky(wx["code"])
+    night = now.hour >= 19 or now.hour < 6
+    label = "CLEAR" if night and word == "SUNNY" else word
+    parts = [(color, "NOW %d %s FEELS %d WIND %d%s" % (temp, label, feels, wind, GAP))]
+    return signsky.now_picture(parts, word, night, temp, warmth(temp), feels, wind)
 
 
 def forecast_parts(doc, now):
@@ -276,9 +304,41 @@ def pihole_parts(ph):
     return [("white", "PI-HOLE "), ("green", "%d%% BLOCKED TODAY    " % round(ph.get("pct") or 0))]
 
 
-def cards(state, forecast, alerts, now, sign=None):
-    """[(name, parts, news)] in the order they take turns. news identifies
-    something worth interrupting for, or is None."""
+# key, name on the settings page, on unless told otherwise
+CARDS = [
+    ("now", "Weather now", True),
+    ("weather", "3-day forecast", True),
+    ("weather 2", "The 3 days after that", False),
+    ("warning", "Weather alerts", True),
+    ("playing", "Now playing on Jellyfin", True),
+    ("stocks", "Biggest stock movers", True),
+    ("countdown", "Countdowns", True),
+    ("outage", "Outages at home", True),
+    ("race", "Live NASCAR race", False),
+    ("nascar", "Next NASCAR race", False),
+    ("dirt", "Dirt tracks", False),
+    ("pihole", "Pi-hole", False),
+]
+
+
+def settings(sign):
+    """What the settings page saved, with anything missing or odd made sane."""
+    s = (sign or {}).get("settings") or {}
+
+    def number(key, default, low, high):
+        v = s.get(key, default)
+        return max(low, min(high, int(v))) if isinstance(v, (int, float)) else default
+    chosen = s.get("cards") or {}
+    return {"day": number("day", SIGN_BRIGHTNESS, 0, 100),
+            "night": number("night", SIGN_NIGHT_BRIGHTNESS, 0, 100),
+            "every": number("every", SIGN_CARD_EVERY, 2, 15),
+            "animate": bool(s.get("animate", False)),
+            "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS}}
+
+
+def all_cards(state, forecast, alerts, now, sign=None, stocks=None):
+    """[(key, parts, news)] for everything with something to say, wanted or not.
+    news identifies something worth interrupting for, or is None."""
     state = state or {}
     stamp = _when(state.get("generated"))
     fresh = bool(stamp and (now - stamp).total_seconds() < STATE_OLD)
@@ -286,15 +346,17 @@ def cards(state, forecast, alerts, now, sign=None):
         state = {}
     down = sorted((state.get("services") or {}).get("down") or [])
     warn = warning_parts(alerts, now)
-    playing = playing_parts(state.get("jellyfin"))
     week = forecast_parts(forecast, now)
     out = [
         ("outage", [("red", "DOWN: %s    " % ", ".join(down[:4]))] if down else [],
          tuple(down)),
         ("warning", warn, tuple(warn)),
-        ("playing", playing, (state.get("jellyfin") or {}).get("title")),
+        ("now", now_parts(state.get("weather"), now), None),
+        ("playing", playing_parts(state.get("jellyfin")),
+         (state.get("jellyfin") or {}).get("title")),
         ("weather", week[0], None),
         ("weather 2", week[1], None),
+        ("stocks", signstocks.parts(stocks, now, GAP), None),
         *countdown_cards(sign, now),
         ("dirt", dirt_parts(state.get("dirt")), None),
         ("nascar", nascar_parts(state.get("nascar"), now), None),
@@ -302,6 +364,39 @@ def cards(state, forecast, alerts, now, sign=None):
         ("stale", [] if fresh else [("orange", "BOARD NOT UPDATING    ")], None),
     ]
     return [c for c in out if c[1]]
+
+
+def cards(*args, conf=None, **kw):
+    """The ones that are switched on."""
+    on = (conf or settings(kw.get("sign")))["cards"]
+    return [c for c in all_cards(*args, **kw) if on.get(c[0].split(" 1")[0].replace(
+        "countdown 2", "countdown"), True)]
+
+
+def samples(now):
+    """Stand-ins for cards with nothing to say, so they can still be previewed."""
+    days = [(now + dt.timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+    week = forecast_parts({"daily": {
+        "time": days, "weather_code": [2, 61, 73, 0, 95, 3, 2],
+        "temperature_2m_max": [41, 48, 30, 35, 52, 44, 40],
+        "temperature_2m_min": [28, 35, 19, 21, 38, 33, 29],
+        "precipitation_probability_max": [0, 80, 70, 0, 60, 10, 0]}}, now)
+    return {
+        "now": now_parts({"temp": 34, "feels": 27, "wind": 12, "code": 73}, now),
+        "weather": week[0], "weather 2": week[1] or week[0],
+        "warning": [("red", "WINTER STORM WARNING    ")],
+        "playing": playing_parts({"playing": True, "title": "Movie title", "sub": "2024"}),
+        "stocks": signstocks.parts({"at": now.timestamp(), "up": [["ABC", 9.4], ["XYZ", 7.1]],
+                                    "down": [["DEF", -8.2], ["QRS", -6.5]]}, now, GAP),
+        "countdown": countdown_parts("Christmas", "%d-12-25" % (
+            now.year + (now.month == 12 and now.day > 25)), now),
+        "outage": [("red", "DOWN: SERVICE NAME    ")],
+        "race": [("green", "GREEN    "), ("white", "CUP LAP 42/267    "),
+                 ("orange", "1 "), ("white", "LEADER    ")],
+        "nascar": [("yellow", "CUP AT TRACK    "), ("green", "9 DAYS    ")],
+        "dirt": [("orange", "TRACK    "), ("white", "2D 4H TO GATES    ")],
+        "pihole": pihole_parts({"total": 1, "pct": 21}),
+    }
 
 
 # ---------------------------------------------------------------- deciding
@@ -315,9 +410,9 @@ class Director:
         self.slot = self.card = None
         self.news, self.until = None, None
 
-    def pick(self, now, temp, deck, race, message=None):
+    def pick(self, now, clock, deck, race, message=None, conf=None, show=None):
         """(key, parts, still). The sign is only touched when key changes."""
-        clock = clock_parts(temp, now)
+        conf = conf or settings(None)
         clock = (("clock", tuple(clock)), clock, True)
         night = is_night(now)
 
@@ -332,6 +427,9 @@ class Director:
         # Forget what ended, so it counts as news if it comes back.
         self.seen = {k: v for k, v in self.seen.items() if k in present or k == ""}
         self.seen[""] = True
+
+        if show and 0 <= now.timestamp() - show["at"] < NEWS_FOR:    # asked for
+            return ("show", show["card"], show["at"]), show["parts"], False
 
         if self.until and now < self.until and self.news[0] in present:
             return ("news", self.news[0], self.until), self.news[1], False
@@ -350,11 +448,17 @@ class Director:
             if minute % 3 == 0:
                 return clock
             return ("race", race[0], minute), race[1], False
-        if night or not deck or minute % max(2, SIGN_CARD_EVERY):
+        if night or not deck or minute % conf["every"]:
             return clock
         if self.slot != minute:       # one card for the whole minute
-            self.slot, self.card = minute, deck[self.turn % len(deck)]
-            self.turn += 1
+            # While something is playing, it gets every other turn.
+            playing = [c for c in deck if c[0] == "playing"]
+            others = [c for c in deck if c[0] != "playing"]
+            if playing and (self.turn % 2 == 0 or not others):
+                self.card = playing[0]
+            else:
+                self.card = others[(self.turn // 2 if playing else self.turn) % len(others)]
+            self.slot, self.turn = minute, self.turn + 1
         return ("card", minute), self.card[1], False
 
 
@@ -382,39 +486,84 @@ def _web(url, what):
         return None
 
 
+def _save(name, doc):
+    try:
+        path = os.path.join(DATA_DIR, name)
+        with open(path + ".tmp", "w") as f:
+            json.dump(doc, f)
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        print("%s: %s" % (name, e), file=sys.stderr)
+
+
+class Now:
+    """Everything the loop needs for one decision."""
+
+    def __init__(self, clock, deck, race, sign, conf, show):
+        self.clock, self.deck, self.race = clock, deck, race
+        self.sign, self.conf, self.show = sign, conf, show
+
+
 class Sources:
+    """signdata.json keeps the forecast and stocks, for the settings page and
+    for the next restart."""
+
     def __init__(self):
-        self.forecast, self.forecast_at, self.forecast_try = None, 0, None
+        saved = _file("signdata.json") or {}
+        self.forecast, self.forecast_at = saved.get("forecast"), saved.get("forecast_at", 0)
+        self.forecast_try = None
+        self.stocks = signstocks.Movers(STOCKS_KEY, saved.get("stocks"))
         self.live, self.live_at, self.racing = None, None, False
 
     def look(self, now):
-        """(temp, deck, race, message) as of now."""
-        clock = time.monotonic()
+        clock, news = time.monotonic(), False
         if self.forecast_try is None or clock - self.forecast_try >= (
                 FORECAST_EVERY if self.forecast else 120):
             self.forecast_try = clock
             doc = _web(FORECAST_URL, "forecast")
             if doc:
-                self.forecast, self.forecast_at = doc, clock
-        if self.forecast and clock - self.forecast_at > FORECAST_OLD:
+                self.forecast, self.forecast_at, news = doc, now.timestamp(), True
+        if self.forecast and now.timestamp() - self.forecast_at > FORECAST_OLD:
             self.forecast = None
-        if self.racing or self.live_at is None or clock - self.live_at >= LIVE_IDLE:
-            self.live, self.live_at = _web(LIVE_URL, "nascar live"), clock
+        sign = _file("sign.json") or {}
+        conf = settings(sign)
+        if conf["cards"]["stocks"]:
+            news = self.stocks.refresh(now) or news
+        if news:
+            _save("signdata.json", {"forecast": self.forecast, "forecast_at": self.forecast_at,
+                                    "stocks": self.stocks.data})
 
-        try:
-            race = race_parts(self.live, now)
-        except (TypeError, ValueError, KeyError, AttributeError, IndexError) as e:
-            print("nascar live changed shape? %r" % e, file=sys.stderr)
-            race = None
+        race = None
+        if conf["cards"]["race"]:
+            if self.racing or self.live_at is None or clock - self.live_at >= LIVE_IDLE:
+                self.live, self.live_at = _web(LIVE_URL, "nascar live"), clock
+            try:
+                race = race_parts(self.live, now)
+            except (TypeError, ValueError, KeyError, AttributeError, IndexError) as e:
+                print("nascar live changed shape? %r" % e, file=sys.stderr)
         self.racing = bool(race)
 
         state = _file("state.json") or {}
-        stamp = _when(state.get("generated"))
-        fresh = stamp and (now - stamp).total_seconds() < STATE_OLD
-        temp = (state.get("weather") or {}).get("temp") if fresh else None
-        sign = _file("sign.json") or {}
-        return (temp, cards(state, self.forecast, _file("alerts.json"), now, sign),
-                race, sign.get("message"))
+        args = (state, self.forecast, _file("alerts.json"), now)
+        kw = {"sign": sign, "stocks": self.stocks.data}
+        show = sign.get("show")
+        if show and 0 <= now.timestamp() - show["at"] < NEWS_FOR:
+            real = {c[0]: c[1] for c in reversed(all_cards(*args, **kw))}
+            key = show["card"]
+            parts = real.get(key) or real.get(key + " 1") or samples(now).get(key)
+            show = {**show, "parts": parts} if parts else None
+        else:
+            show = None
+        return Now(face(state, now), cards(*args, conf=conf, **kw), race, sign, conf, show)
+
+
+def face(state, now):
+    """The clock, with the weather if the board's is recent."""
+    stamp = _when((state or {}).get("generated"))
+    fresh = stamp and (now - stamp).total_seconds() < STATE_OLD
+    wx = ((state or {}).get("weather") or {}) if fresh else {}
+    code = wx.get("code")
+    return clock_parts(wx.get("temp"), now, sky(code)[1] if code is not None else None)
 
 
 def loop():
@@ -423,14 +572,21 @@ def loop():
         pause = None
         try:
             now = dt.datetime.now().astimezone()
-            key, parts, still = director.pick(now, *sources.look(now))
-            level = SIGN_NIGHT_BRIGHTNESS if is_night(now) else SIGN_BRIGHTNESS
+            n = sources.look(now)
+            key, parts, still = director.pick(now, n.clock, n.deck, n.race,
+                                              n.sign.get("message"), n.conf, n.show)
+            key = key + (n.conf["animate"],) if getattr(parts, "frames", None) else key
+            level = n.conf["night" if is_night(now) else "day"]
             if key != sent:
                 signlink.show(SIGN_ADDR, parts, still=still, speed=SIGN_SPEED,
-                              brightness=level if level != lit else None)
+                              brightness=level if level != lit else None,
+                              animate=n.conf["animate"])
                 sent, lit = key, level
                 if not still:
                     print("".join(t for _, t in parts), flush=True)
+            elif level != lit:
+                signlink.dim(SIGN_ADDR, level)
+                lit = level
         except OSError as e:
             print("sign: %s" % e, file=sys.stderr)
             pause = RETRY
@@ -452,18 +608,19 @@ def main():
     if a.loop_:
         return loop()
     now = dt.datetime.now().astimezone()
-    temp, deck, race, _ = Sources().look(now)
+    n = Sources().look(now)
     if a.once_:
-        return signlink.show(SIGN_ADDR, clock_parts(temp, now), still=True)
-    shown = [("clock", clock_parts(temp, now), None)] + deck
-    if race:
-        shown.append(("race", race[1], None))
+        return signlink.show(SIGN_ADDR, n.clock, still=True)
+    shown = [("clock", n.clock, None)] + n.deck
+    if n.race:
+        shown.append(("race", n.race[1], None))
     for name, parts, _ in shown:
         print("%-10s %s" % (name, (" " if name == "clock" else "").join(
             t for _, t in parts)), flush=True)
         if a.tour_:
             try:
-                signlink.show(SIGN_ADDR, parts, still=name == "clock", speed=SIGN_SPEED)
+                signlink.show(SIGN_ADDR, parts, still=name == "clock", speed=SIGN_SPEED,
+                              animate=n.conf["animate"])
                 time.sleep(30)
             except OSError as e:
                 print("  skipped: %s" % e, file=sys.stderr)

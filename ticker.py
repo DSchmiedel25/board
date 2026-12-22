@@ -31,6 +31,7 @@ undocumented; if it breaks, the sign simply never shows a race.
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import re
 import sys
@@ -41,7 +42,7 @@ import signsky
 import signstocks
 import signweather
 from config import (DATA_DIR, JELLYFIN_KEY, JELLYFIN_URL, JELLYFIN_USER, LAT, LON, NIGHT_END, NIGHT_START, SIGN_ADDR,
-                    SIGN_BRIGHTNESS, SIGN_CARD_EVERY, SIGN_NIGHT_BRIGHTNESS,
+                    SIGN_BRIGHTNESS, SIGN_CARD_EVERY, SIGN_DOTS_A_SECOND, SIGN_NIGHT_BRIGHTNESS,
                     SIGN_SPEED, STOCKS_KEY)
 
 LIVE_URL = "https://cf.nascar.com/live/feeds/live-feed.json"
@@ -59,6 +60,8 @@ SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
+SEND_TIME = 3                         # seconds before the sign starts showing it
+SCROLL_TEST = [("white", "SCROLL TEST 1 2 3 4 5")]
 RETRY = 30                            # after the sign couldn't be reached
 FORECAST_EVERY, FORECAST_OLD = 1800, 6 * 3600
 EVENING = 19                          # forecast starts from tomorrow after this
@@ -361,6 +364,14 @@ CARDS = [
 ]
 
 
+def least(parts, conf, still=False):
+    """Seconds the wanted number of full scrolls takes, plus a little for the sign
+    to receive it.
+    Rounded up to the tens the loop wakes on. 0 for what stands still."""
+    dots = signlink.travel(parts, still)
+    return math.ceil((dots * conf["scrolls"] / conf["pps"] + SEND_TIME) / TICK) * TICK if dots else 0
+
+
 def base(name):
     """"countdown 2" -> "countdown", but "weather 2" is a card of its own."""
     return "countdown" if name.startswith("countdown") else name
@@ -379,12 +390,15 @@ def settings(sign):
     def seconds(key):
         v = secs.get(key, 60)
         return max(10, min(300, int(v))) if isinstance(v, (int, float)) else 60
+    pps = s.get("pps")
+    pps = max(4, min(200, float(pps))) if isinstance(pps, (int, float)) else SIGN_DOTS_A_SECOND
     # Older settings had "a card every N minutes", each lasting one of them.
     wait = (number("every", SIGN_CARD_EVERY, 2, 15) - 1) * 60
     return {"day": number("day", SIGN_BRIGHTNESS, 0, 100),
             "night": number("night", SIGN_NIGHT_BRIGHTNESS, 0, 100),
             "clock": number("clock", wait, 10, 900),
-            "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60},
+            "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60, "test": 180},
+            "pps": pps, "scrolls": number("scrolls", 2, 1, 4),
             "animate": bool(s.get("animate", False)),
             "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
@@ -482,13 +496,15 @@ class Director:
             if name == "outage" or not first_look:
                 self.news = (name, parts)
                 self.until = now + dt.timedelta(
-                    seconds=max(NEWS_LEAST, conf["secs"].get(base(name), 60)))
+                    seconds=max(NEWS_LEAST, conf["secs"].get(base(name), 60),
+                                least(parts, conf)))
         present = {name for name, _, _ in deck}
         # Forget what ended, so it counts as news if it comes back.
         self.seen = {k: v for k, v in self.seen.items() if k in present or k == ""}
         self.seen[""] = True
 
-        if show and 0 <= now.timestamp() - show["at"] < conf["secs"][show["card"]]:
+        if show and 0 <= now.timestamp() - show["at"] < max(
+                conf["secs"][show["card"]], least(show["parts"], conf)):
             self.card, self.clock_at = None, now.timestamp()          # asked for
             return ("show", show["card"], show["at"]), show["parts"], False
 
@@ -497,27 +513,28 @@ class Director:
             return ("news", self.news[0], self.until), self.news[1], False
 
         # Someone typed this and is waiting to see it, so it shows at any hour.
-        # Every third minute is still the clock.
+        # The clock still gets a minute between turns.
         if message and message["sent"] <= now.timestamp() < message["until"]:
             self.card, self.clock_at = None, now.timestamp()
-            third, part = divmod(int((now.timestamp() - message["sent"]) // 60), 3)
-            if part == 2:
+            parts = [(message["color"], message["text"] + GAP)]
+            up = max(120, least(parts, conf, True))
+            turn, part = divmod(now.timestamp() - message["sent"], up + 60)
+            if part >= up:
                 return clock
-            return (("message", message["sent"], third),
-                    [(message["color"], message["text"] + GAP)], True)
+            return ("message", message["sent"], int(turn)), parts, True
 
-        minute = int(now.timestamp() // 60)
-        if race:
-            if minute % 3 == 0:
+        if race:                          # refreshed each turn; a new flag at once
+            slot = int(now.timestamp() // max(60, least(race[1], conf)))
+            if slot % 3 == 0:
                 return clock
-            return ("race", race[0], minute), race[1], False
+            return ("race", race[0], slot), race[1], False
 
         if night:                         # only what somebody is watching
             deck = [c for c in deck if c[0] == "playing"]
         ts = now.timestamp()
         if self.card:
             name, parts, began = self.card
-            if ts - began < conf["secs"][base(name)] - 1 and name in {c[0] for c in deck}:
+            if ts - began < max(conf["secs"][base(name)], least(parts, conf)) - 1 and name in {c[0] for c in deck}:
                 return ("card", name, began), parts, False
             self.card, self.clock_at = None, ts
         if self.clock_at is None:
@@ -623,10 +640,11 @@ class Sources:
         args = (state, self.forecast, _file("alerts.json"), now)
         kw = {"sign": sign, "stocks": self.stocks.data}
         show = sign.get("show")
-        if show and 0 <= now.timestamp() - show["at"] < conf["secs"].get(show["card"], 0):
+        if show and 0 <= now.timestamp() - show["at"] < 600:
             real = {c[0]: c[1] for c in reversed(all_cards(*args, **kw))}
             key = show["card"]
-            parts = real.get(key) or real.get(key + " 1") or samples(now, Ink(conf["colors"])).get(key)
+            parts = real.get(key) or real.get(key + " 1") or samples(now, Ink(conf["colors"])).get(key) or (
+                SCROLL_TEST if key == "test" else None)
             show = {**show, "parts": parts} if parts else None
         else:
             show = None

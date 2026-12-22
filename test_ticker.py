@@ -291,6 +291,7 @@ class Settings(Base):
 
     def test_every_card_previews(self):
         got = json.loads(signpage.cards_now())
+        self.assertEqual(got.pop("pps"), 20)
         self.assertEqual(set(got), {"clock"} | {k for k, _, _ in ticker.CARDS})
         for key, p in got.items():
             self.assertTrue(p["shapes"], key)
@@ -347,12 +348,46 @@ class Settings(Base):
         return [tuple(x) for x in out]
 
     def test_each_card_has_its_own_time(self):
-        on = {k: k in ("weather", "pihole") for k, _, _ in ticker.CARDS}
-        conf = {**ticker.settings({"settings": {"clock": 30, "secs": {"weather": 90, "pihole": 10}}}),
+        on = {k: k in ("weather", "weather 2") for k, _, _ in ticker.CARDS}
+        conf = {**ticker.settings({"settings": {"clock": 30, "secs": {"weather": 90, "weather 2": 10}}}),
                 "cards": on}
         self.assertEqual(self.watch(ticker.Director(), self.NOON, 200, conf),
-                         [("clock", 30), ("weather", 90), ("clock", 30), ("pihole", 10),
+                         [("clock", 30), ("weather", 90), ("clock", 30), ("weather 2", 10),
                           ("clock", 30), ("weather", 10)])
+
+    def test_everything_scrolls_enough(self):
+        conf = {**ticker.settings({"settings": {"clock": 10, "pps": 10, "secs": {
+            k: 10 for k, _, _ in ticker.CARDS}}}), "cards": ALL["cards"]}
+        deck = {n: p for n, p, _ in ticker.cards(state(), FORECAST, None, self.NOON, conf=conf)}
+        for name, stayed in self.watch(ticker.Director(), self.NOON, 1200, conf)[:-1]:
+            if name != "clock":
+                dots = signlink.travel(deck[name])
+                self.assertGreaterEqual(stayed, max(10, 2 * dots / 10), name)
+                self.assertEqual(stayed == 10, not dots, name)
+        long = [("red", "A VERY LONG OUTAGE NAME THAT GOES ON AND ON    ")]
+        words = {"text": "PICK UP MILK AND BREAD ON THE WAY HOME AND CALL ME", "color": "red",
+                 "sent": self.NOON.timestamp(), "until": self.NOON.timestamp() + 9000}
+        d, up = ticker.Director(), 0
+        while d.pick(self.NOON + dt.timedelta(seconds=up), [("white", "x")], [], None,
+                     words, conf)[0][0] == "message":
+            up += 10
+        self.assertGreaterEqual(up, 2 * signlink.travel([("red", words["text"])]) / 10)
+        self.assertEqual(ticker.settings(None)["scrolls"], 2)
+        d = ticker.Director()
+        d.pick(self.NOON, [("white", "x")], [("outage", long, ("a",))], None, conf=conf)
+        self.assertGreaterEqual((d.until - self.NOON).total_seconds(),
+                                2 * signlink.travel(long) / 10)
+
+    def test_timing_the_scroll(self):
+        dots = signlink.travel(ticker.SCROLL_TEST)
+        self.assertGreater(dots, 200)
+        self.assertEqual(signpage.handle({"do": "show", "card": "test"}), "")
+        self.assertEqual(signpage.handle({"do": "pps", "took": "10"}), "")
+        self.assertAlmostEqual(ticker.settings(signpage.load())["pps"], dots / 10, places=1)
+        self.assertTrue(signpage.handle({"do": "pps", "took": "0.3"}))
+        self.assertTrue(signpage.handle({"do": "pps", "took": "x"}))
+        signpage.handle({"do": "settings", "day": "50"})
+        self.assertAlmostEqual(ticker.settings(signpage.load())["pps"], dots / 10, places=1)
 
     def test_now_playing_gets_every_other_turn(self):
         d = ticker.Director()

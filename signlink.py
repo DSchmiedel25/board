@@ -384,6 +384,13 @@ def arrange(parts, still=False):
     return (columns, None) if columns else (None, compose(parts)[:MAX_SHAPES])
 
 
+def travel(parts, still=False):
+    """Dots a scrolling message covers, from its first letter coming in on the
+    right to its last going out on the left. 0 if it stands still."""
+    columns, shapes = arrange(parts, still)
+    return 0 if columns else width(shapes) + WIDTH
+
+
 def _by_color(columns):
     return [{"x": 0, "color": "#%02x%02x%02x" % color,
              "rows": ["".join("1" if c[y] == color else "0" for c in columns)

@@ -106,18 +106,32 @@ def _handle(form, do):
         new = {"cards": {k: "c_" + k in form for k, _, _ in ticker.CARDS},
                "animate": "animate" in form,
                "colors": {k: form.get("k_" + k, "").lower() for k in ticker.SLOTS}}
-        for key in ("day", "night", "clock"):
+        for key in ("day", "night", "clock", "scrolls"):
             if form.get(key, "").isdigit():
                 new[key] = int(form[key])
         new["secs"] = {k: int(form["t_" + k]) for k, _, _ in ticker.CARDS
                        if form.get("t_" + k, "").isdigit()}
         with changing() as d:
-            d["settings"] = {**(d.get("settings") or {}), **new}
+            d["settings"] = {**(d.get("settings") or {}), **new}      # pps stays
             d["settings"] = ticker.settings(d)
+        return ""
+    if do == "pps":
+        import signlink
+        import ticker
+        try:
+            took = float(form.get("took", ""))
+        except ValueError:
+            took = 0
+        if not 2 <= took <= 120:
+            return "That didn't look like one full scroll. Try again."
+        with changing() as d:
+            d["settings"] = {**ticker.settings(d), "pps": round(
+                signlink.travel(ticker.SCROLL_TEST) / took, 1)}
+            d["show"] = None
         return ""
     if do == "show":
         import ticker
-        if form.get("card") not in [k for k, _, _ in ticker.CARDS]:
+        if form.get("card") not in [k for k, _, _ in ticker.CARDS] + ["test"]:
             return "No such card."
         with changing() as d:
             d["show"] = {"card": form["card"], "at": time.time()}
@@ -180,10 +194,11 @@ def cards_now():
                                           stocks=data.get("stocks")):
         real.setdefault(key[:-2] if key.startswith("countdown") else key, parts)
     spare = ticker.samples(now, ink)
-    out = {"clock": signlink.preview(ticker.face(state, now, ink), True)}
+    out = {"clock": signlink.preview(ticker.face(state, now, ink), True), "pps": conf["pps"]}
     for key, _, _ in ticker.CARDS:
-        out[key] = {**signlink.preview(real.get(key) or spare[key], False, animate),
-                    "sample": key not in real}
+        parts = real.get(key) or spare[key]
+        out[key] = {**signlink.preview(parts, False, animate), "sample": key not in real,
+                    "least": ticker.least(parts, conf)}
     return json.dumps(out)
 
 
@@ -207,6 +222,7 @@ def preview(form, limit=MAX_TEXT):
 
 # Draws the preview. Shared with guest.py, whose page allows only this script.
 SCRIPT = r"""
+let pps = +(document.body.dataset.pps || 20);
 const S = 8, calm = matchMedia("(prefers-reduced-motion: reduce)").matches, signs = [];
 function dot(g, x, y){ g.beginPath(); g.arc(x*S + S/2, y*S + S/2, S*.4, 0, 7); g.fill(); }
 const off = document.createElement("canvas"); off.width = 768; off.height = 128;
@@ -228,7 +244,7 @@ class Sign {
     if (!this.began) this.began = t;
     const gone = t - this.began,
       at = p.still ? Math.floor(gone / p.ms) % p.frames.length
-                   : 96 - Math.floor(gone / 30) % (p.width + 96);
+                   : 96 - Math.floor(gone * pps / 1000) % (p.width + 96);
     if (at === this.at) return; this.at = at;
     if (p.still) this.paint(0, p.frames[at]); else this.paint(at, p.shapes); }
 }
@@ -248,7 +264,7 @@ document.querySelectorAll("form[data-preview]").forEach(form => {
       if (box.hidden) return;
       sign.set(p);
       say.textContent = p.still ? "Fits, so it will stand still."
-        : "Too long to stand still, so it will scroll. The real speed may differ.";
+        : "Too long to stand still, so it will scroll.";
     } catch (e) { box.hidden = true; }
   }
   form.querySelectorAll(".emo button").forEach(b => b.addEventListener("click", () => {
@@ -274,14 +290,19 @@ OWNER_SCRIPT = r"""
           tell(r.ok ? done : "That didn't save. Try again."); return r.ok; }
     catch (e) { tell("Can't reach the Pi."); } }
   document.querySelectorAll("canvas[data-card]").forEach(c => shown[c.dataset.card] = new Sign(c));
-  async function look(){ try { const all = await (await fetch("/sign/cards")).json();
+  const clockish = v => { const m = Math.floor(v / 60), s = v % 60;
+    return [m && m + " min", s && s + " sec"].filter(Boolean).join(" "); };
+  function floors(){ for (const k in least){ const n = document.getElementById("l_" + k), c = form.elements["t_" + k];
+      if (!n || !c) continue; n.hidden = least[k] <= +c.value;
+      n.textContent = "Its scrolls take about " + clockish(least[k]) + ", so it gets that long."; } }
+  const least = {};
+  async function look(){ try { const all = await (await fetch("/sign/cards")).json(); pps = all.pps;
       for (const k in shown){ const p = all[k]; if (!p) continue; const note = document.getElementById("n_" + k);
-        if (note) note.hidden = !p.sample; delete p.sample; shown[k].set(p); } } catch (e) {} }
+        if (note) note.hidden = !p.sample; least[k] = p.least || 0; delete p.sample; delete p.least; shown[k].set(p); } floors(); } catch (e) {} }
   form.querySelector(".save").hidden = true;
   form.addEventListener("input", e => { const o = document.getElementById("v_" + e.target.name.replaceAll(" ", "_"));
-    if (!o) return; const v = +e.target.value, m = Math.floor(v / 60), s = v % 60;
-    o.textContent = o.dataset.unit ? v + o.dataset.unit
-      : [m && m + " min", s && s + " sec"].filter(Boolean).join(" "); });
+    if (!o) return; const v = +e.target.value;
+    o.textContent = o.dataset.unit ? v + o.dataset.unit : clockish(v); floors(); });
   form.addEventListener("change", async () => { if (await send(new FormData(form), "Saved")) look(); });
   let soon = 0;
   form.querySelectorAll("input[data-slot]").forEach(c => {
@@ -295,6 +316,18 @@ OWNER_SCRIPT = r"""
   form.addEventListener("submit", e => e.preventDefault());
   form.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () =>
     send({do: "show", card: b.dataset.show}, "On the sign in about 15 seconds")));
+  const go = document.getElementById("timer"), how = document.getElementById("how");
+  let step = 0, began = 0;
+  go.addEventListener("click", async () => {
+    if (step === 0){ if (!await send({do: "show", card: "test"}, "On the sign in about 15 seconds")) return;
+      step = 1; go.textContent = "It's coming in"; how.textContent = "Watch for SCROLL TEST. Tap the moment its first letter appears on the right."; }
+    else if (step === 1){ began = performance.now(); step = 2; go.textContent = "It's gone";
+      how.textContent = "Now tap the moment its last number leaves on the left."; }
+    else { const took = (performance.now() - began) / 1000; step = 0; go.textContent = "Time it";
+      if (await send({do: "pps", took: took.toFixed(2)}, "Got it: " + took.toFixed(1) + " seconds")){
+        how.textContent = "Done. The previews now move at your sign's speed."; look(); }
+      else how.textContent = "That didn't look like one full scroll. Try again."; }
+  });
   look(); setInterval(look, 30000); }
 """
 CUSTOM = ('<label class="own"><input type="radio" name="color" value="custom"><span>'
@@ -373,7 +406,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 .guest input[readonly]{margin-top:8px;font-size:15px}
 .ok{color:#7ddc78;background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
 .err{color:var(--red);background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
-</style></head><body>
+</style></head><body data-pps="{{PPS}}">
 <a href="/">&larr; Board</a>
 <h1>LED sign</h1>
 {{ERR}}
@@ -393,7 +426,12 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas>{{CLOCKTIME}}{{CLOCKINKS}}</div>
 {{CARDS}}
 <label class="tog"><span>Animate the weather icon<small>If the sign shows a play icon instead, turn this off.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
-</section><button class="save">Save settings</button></form>
+</section>
+<section><h2>Scrolling</h2>
+{{SCROLLS}}
+<p class="hint" id="how">Time your sign once so the scrolls come out right.</p>
+<button type="button" id="timer">Time it</button></section>
+<button class="save">Save settings</button></form>
 <p id="saved" role="status"></p>
 <section><h2>Countdowns</h2>{{LIST}}
 <form method="post" action="/sign" data-preview="/sign/preview">
@@ -476,13 +514,15 @@ def _settings(d):
         '<button type="button" class="quiet" data-show="%s">Show it now</button></div>%s%s</div>' % (
             label, key, " checked" if conf["cards"][key] else "", key, label, key,
             QUIET[key], key,
-            _slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10), inks(key))
+            _slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10)
+            + '<p class="hint" id="l_%s" hidden></p>' % key, inks(key))
         for key, label, _ in ticker.CARDS)
     return (("SLIDERS", _slider("day", "Daytime", conf["day"], 0, 100, "%")
              + _slider("night", "Night, %s to %s" % (hour(NIGHT_START), hour(NIGHT_END)),
                        conf["night"], 0, 100, "%")),
             ("CARDS", rows), ("CLOCKINKS", inks("clock")), ("CLOCKTIME", _slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)),
-            ("ANIMATE", " checked" if conf["animate"] else ""))
+            ("PPS", "%g" % conf["pps"]),
+            ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("ANIMATE", " checked" if conf["animate"] else ""))
 
 
 def _guests():

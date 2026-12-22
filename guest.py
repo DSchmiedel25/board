@@ -130,6 +130,13 @@ def send(token, form, now=None):
 
 # ---------------------------------------------------------------- the page
 
+def pace():
+    import ticker
+    return "%g" % ticker.settings(signpage.load())["pps"]
+
+
+
+
 def page(token, nonce, err="", sent=False):
     style = signpage.PAGE[signpage.PAGE.index("<style>"):signpage.PAGE.index("</style>") + 8]
     note = ('<p class="err" role="alert">%s</p>' % html.escape(err) if err else
@@ -139,7 +146,7 @@ def page(token, nonce, err="", sent=False):
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta name="robots" content="noindex,nofollow">'
             '<meta name="apple-mobile-web-app-title" content="Sign">'
-            '<title>Send to the sign</title>' + style + '</head><body>'
+            '<title>Send to the sign</title>' + style + '</head><body data-pps="' + pace() + '">'
             '<h1>Send to the sign</h1>' + note + '<section>'
             '<form method="post" action="/%s" data-preview="/%s/preview">'
             '<label class="f" for="text">Message</label>'

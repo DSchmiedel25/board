@@ -72,7 +72,10 @@ class Cards(unittest.TestCase):
             for m in range(60):
                 for temp in (None, -18, -5, 0, 31, 101):
                     parts = ticker.clock_parts(temp, NOW.replace(hour=h, minute=m))
-                    self.assertEqual(len(signlink.layout(parts)), 6, parts)
+                    got = signlink.layout(parts)
+                    if temp is not None:
+                        self.assertEqual(signlink.width(got), 96, parts)
+                    self.assertLessEqual(signlink.width(got), 96)
         self.assertEqual(ticker.clock_parts(31, NOW),
                          [("white", "10:00 PM"), ("cyan", "31\u00b0")])
 
@@ -166,20 +169,47 @@ class Directing(unittest.TestCase):
 
 class Protocol(unittest.TestCase):
     def test_matches_the_app(self):
-        _, body = signlink.encode(signlink.letters([("red", "HELLO")]), still=True)
+        items = [(ord(c), (255, 0, 0), bytes(32)) for c in "HELLO"]
+        shapes, body = signlink.encode(items, still=True)
         self.assertEqual(signlink.packet(5, body), APP_HELLO)
+        self.assertEqual(len(shapes), 9 + 5 * 47)   # the second L is sent too
 
-    def test_repeats_and_limits(self):
-        shapes, _ = signlink.encode(signlink.letters([("red", "LL")]))
-        self.assertEqual(shapes.count(signlink.glyph("L")), 2)
-        items = signlink.letters([("red", "\u00e9" + "a" * 200)])
-        self.assertEqual((chr(items[0][0]), chr(items[1][0]), len(items)), ("?", "A", 150))
-        for body in signlink.encode(items):
-            self.assertLess(len(signlink.packet(1, body)), 7280)
+    def test_gaps_come_out_as_asked(self):
+        """Lay shapes out the way the sign was seen to, and measure."""
+        for slim in (True, False):
+            for text_, gap in (("HH", 3), ("H H", 7), ("H    H", 28)):
+                dots, first = "", True
+                for rgb, rows in signlink.compose([("red", text_)], slim):
+                    dots += ("" if first else "0") + (
+                        rows[0] if any(rgb) else "0" * len(rows[0]))
+                    first = False
+                inner = dots.strip("0").replace("11001100", "")
+                self.assertIn("1" + "0" * gap + "1", dots, (text_, slim, inner))
+        for gap in range(3, 97):
+            self.assertEqual(signlink.width(signlink._spacer(gap)) + 2, gap)
 
-    def test_long_still_text_falls_back_to_letters(self):
+    def test_no_shape_has_blank_edges_or_is_too_wide(self):
+        everything = "".join(signlink.GLYPHS)
+        for slim in (True, False):
+            for _, rows in signlink.compose([("red", everything)], slim):
+                self.assertLessEqual(len(rows[0]), 16)
+                self.assertTrue(any(r[0] == "1" for r in rows))
+                self.assertTrue(any(r[-1] == "1" for r in rows))
+
+    def test_cards_fit_the_sign(self):
+        worst = {"daily": {**FORECAST["daily"], "weather_code": [95] * 7,
+                           "temperature_2m_max": [101] * 7,
+                           "temperature_2m_min": [-10] * 7,
+                           "precipitation_probability_max": [100] * 7}}
+        decks = [p for _, p, _ in ticker.cards(state(jellyfin=SHOW), worst, None, NOW)]
+        for parts in decks + [ticker.race_parts(live(), NOW)[1]]:
+            items = signlink._items(signlink.compose(parts))
+            self.assertLess(len(items), 150, text(parts))
+            for body in signlink.encode(items):
+                self.assertLess(len(signlink.packet(1, body)), 7280)
+
+    def test_long_still_text_does_not_fit(self):
         self.assertIsNone(signlink.layout([("red", "THIS IS TOO LONG")]))
-        self.assertIsNone(signlink.layout([("red", "  ")]))
 
     def fake(self, refuse=False):
         ours, sign = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -213,8 +243,6 @@ class Protocol(unittest.TestCase):
             signlink.show(ADDR, [("red", "HELLO")])
         t.join(5)
         self.assertEqual(got[0], signlink.GREETING)
-        self.assertEqual(got[-1], signlink.packet(5, signlink.encode(
-            signlink.letters([("red", "HELLO")]))[1]))
         self.assertEqual(len(got), 5)
 
     def test_brightness_comes_before_the_text(self):

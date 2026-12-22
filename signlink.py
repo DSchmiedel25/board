@@ -5,12 +5,15 @@ signlink.py — text on the VEVOR S1696 / SpotLED 96x16 Bluetooth sign.
     python3 signlink.py --still "green:HELLO"
 
 Standard library only. The protocol was worked out from a recording of the
-phone app, and three things about it are easy to break:
+phone app, and four things about it are easy to break:
 
   - It speaks plain ATT over an L2CAP socket instead of going through BlueZ
     and bleak, because the connection has to ask for a 185-byte MTU like the
     phone does. Through bleak the sign accepted every upload, reported no
     error, and played none of them.
+  - The sign does its own spacing: it trims the blank columns off both sides
+    of every shape and puts exactly one between shapes. Wider gaps have to be
+    shapes themselves, lit in black. See compose().
   - Letter shapes are matched to the text by position. A repeated letter must
     be sent again each time, or everything after the repeat comes out wrong.
   - The greeting and the two short requests after connecting are what the app
@@ -33,8 +36,10 @@ from signfont import GLYPHS, NARROW
 
 CTL, DAT = 77, 80                     # characteristic handles on this sign
 MTU = 185
-MAX_CHARS = 150                       # what fits the sign's 7280-byte buffer
+MAX_SHAPES = 150                      # what fits the sign's 7280-byte buffer
 STATIC, SCROLL_LEFT = 0, 3
+WIDTH = 96
+LETTER, WORD, SECTION = 3, 7, 28      # gaps, in dots. 2 can't be made.
 ADDRESS = re.compile(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
 
 COLORS = {
@@ -80,19 +85,17 @@ def _trim(rows):
     return [r[min(lit):max(lit) + 1] for r in rows] if lit else rows
 
 
-def _cell(rows, left):
-    """Rows of dots -> 32 bytes, a 16x16 cell."""
-    bits = [("0" * left + r).ljust(16, "0")[:16] for r in rows]
-    return b"".join(int(r, 2).to_bytes(2, "big") for r in bits)
+def _cell(rows):
+    """Rows of up to 16 dots -> 32 bytes."""
+    return b"".join(int(r.ljust(16, "0"), 2).to_bytes(2, "big") for r in rows)
 
 
-def glyph(ch):
-    """One letter for scrolling text. The sign spaces these every 8 dots, so
-    seven-dot letters slim to six to leave a two-dot gap. M and W can't."""
+def _slim(ch):
+    """A letter at most six dots wide, so two share a shape. M and W can't."""
     rows = _trim(_rows(ch, NARROW if ch in NARROW else GLYPHS))
-    if len(rows[0]) == 7 and ch not in "MW ":
+    if len(rows[0]) == 7 and ch not in "MW":
         rows = [r[:3] + r[4:] for r in rows]
-    return _cell(rows, (8 - len(rows[0]) + 1) // 2 if len(rows[0]) < 7 else 0)
+    return rows
 
 
 def _block_text(items):
@@ -114,52 +117,75 @@ def encode(items, still=False, speed=50):
     return shapes, text + _block(8, bytes([STATIC if still else SCROLL_LEFT]))
 
 
-def line(text, gap=2, space=4):
-    """Text drawn dot by dot, each letter only as wide as it is."""
-    out = [""] * 16
-    for ch in text:
-        if ch == " ":
-            out = [r + "0" * space for r in out]
-            continue
-        sep = "0" * (gap if out[0] else 0)
-        out = [o + sep + r for o, r in zip(out, _trim(_rows(ch)))]
-    return out
-
-
-def layout(parts):
-    """Still text as six 16-dot tiles, or None if it won't fit.
-
-    A tile is one colour, so each part gets tiles of its own. The first part
-    sits left, the last right, a lone one in the middle. Only for still text:
-    letters cut across tiles tear when they scroll.
-    """
-    drawn = [(COLORS[n], line(clean(t).strip())) for n, t in parts if clean(t).strip()]
-    tiles = [-(-len(rows[0]) // 16) for _, rows in drawn]
-    if not drawn or sum(tiles) > 6:
-        return None
-    if len(drawn) == 1:
-        tiles = [6]
-    else:
-        tiles[0] += 6 - sum(tiles)
-    items = []
-    for i, ((rgb, rows), n) in enumerate(zip(drawn, tiles)):
-        room = n * 16 - len(rows[0])
-        left = room // 2 if len(drawn) == 1 else room if i == len(drawn) - 1 else 0
-        rows = [("0" * left + r).ljust(n * 16, "0") for r in rows]
-        for x in range(0, n * 16, 16):
-            items.append((0x4E00 + len(items), rgb,
-                          _cell([r[x:x + 16] for r in rows], 0)))
-    return items
-
-
 def clean(text):
     return "".join(c if c in GLYPHS else "?" for c in str(text).upper())
 
 
-def letters(parts):
-    """One item per letter, repeats included. Cut to what the sign can hold."""
-    return [(ord(ch), COLORS[name], glyph(ch))
-            for name, text in parts for ch in clean(text)][:MAX_CHARS]
+def _spacer(gap):
+    """Black shapes that leave this many dark dots between their neighbours."""
+    if gap <= 1:
+        return []                             # the sign leaves one by itself
+    count = 1
+    while gap - count - 1 > 16 * count:
+        count += 1
+    ink = max(count, gap - count - 1)
+    widths = [ink // count + (i < ink % count) for i in range(count)]
+    return [((0, 0, 0), ["1" * w] * 16) for w in widths]
+
+
+def compose(parts, slim=True, letter=LETTER, word=WORD):
+    """[(color name, text)] -> [(rgb, rows)], ready for the sign to butt
+    together. One space is a word gap, two or more a section gap."""
+    out, shape, spaces = [], None, 0
+    for name, text in parts:
+        rgb = COLORS[name]
+        for ch in clean(text):
+            if ch == " ":
+                spaces += 1
+                continue
+            rows = _slim(ch) if slim else _trim(_rows(ch))
+            gap = (letter, word)[spaces] if spaces < 2 else SECTION
+            spaces = 0
+            if shape and shape[0] == rgb and \
+                    len(shape[1][0]) + gap + len(rows[0]) <= 16:
+                shape = (rgb, [a + "0" * gap + b for a, b in zip(shape[1], rows)])
+                continue
+            if shape:
+                out += [shape] + _spacer(gap)
+            shape = (rgb, rows)
+    if shape:
+        out.append(shape)
+        if spaces > 1:
+            out += _spacer(SECTION)           # before it comes round again
+    return out
+
+
+def width(shapes):
+    return sum(len(rows[0]) for _, rows in shapes) + max(0, len(shapes) - 1)
+
+
+def layout(parts):
+    """Still text: the first part at the left edge, the last at the right, a
+    lone one in the middle. None if it can't fit."""
+    parts = [(n, t.strip()) for n, t in parts if clean(t).strip()]
+    for letter, word in ((LETTER, 5), (1, 4)):
+        left = compose(parts[:-1] or parts, False, letter, word)
+        if len(parts) == 1:
+            side = (WIDTH - width(left)) // 2
+            if side >= 0:
+                return (_spacer(side + 1) if side > 1 else []) + left
+            continue
+        right = compose(parts[-1:], False, letter, word)
+        room = WIDTH - width(left) - width(right)
+        if parts and room > 3:
+            return left + _spacer(room) + right
+    return None
+
+
+def _items(shapes):
+    # Any codes will do as long as they're wide characters.
+    return [(0x4E00 + i, rgb, _cell(rows))
+            for i, (rgb, rows) in enumerate(shapes[:MAX_SHAPES])]
 
 
 # ---------------------------------------------------------------- bluetooth
@@ -255,7 +281,10 @@ class Link:
 
 def show(address, parts, still=False, speed=50, brightness=None, tries=4):
     """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
-    items = (layout(parts) if still else None) or letters(parts)
+    shapes = layout(parts) if still else None
+    if not shapes:                       # too long to stand still
+        shapes, still = compose(parts), False
+    items = _items(shapes)
     if not items:
         raise ValueError("nothing to show")
     if not ADDRESS.fullmatch(address or ""):

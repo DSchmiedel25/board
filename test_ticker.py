@@ -1184,6 +1184,22 @@ class Split(Base):
 
 
 class Moving(Base):
+    def test_moon_comes_out_at_sunset(self):
+        utc = dt.timezone.utc
+        with patch.object(ticker, "LAT", 40.7128), patch.object(ticker, "LON", -74.0060):
+            # New York: 7:17 AM to 4:32 PM on Dec 22, 5:25 AM to 8:31 PM on Jun 21.
+            for day, rise, sets in ((dt.datetime(2026, 12, 22, tzinfo=utc), 12 * 60 + 17, 21 * 60 + 32),
+                                    (dt.datetime(2026, 6, 21, tzinfo=utc), 9 * 60 + 25, 24 * 60 + 31)):
+                for minute, dark in ((rise - 5, True), (rise + 5, False), (sets - 5, False), (sets + 5, True)):
+                    self.assertEqual(ticker.is_dark(day + dt.timedelta(minutes=minute)), dark, (day, minute))
+        with patch.object(ticker, "is_dark", return_value=True):
+            got = ticker.clock_parts(31, NOW, "SUNNY")
+            self.assertIsNone(got.frames)                         # nothing moves: a smaller load
+            night = got.columns
+            self.assertIn("CLEAR", text(ticker.now_parts({"temp": 30, "code": 0}, NOW)))
+        with patch.object(ticker, "is_dark", return_value=False):
+            self.assertNotEqual(ticker.clock_parts(31, NOW, "SUNNY").columns, night)
+
     def test_colon_blinks_and_nothing_else_does(self):
         colon = len(signlink.typeset([("white", ":")]))
         for animate, temp, word in ((False, 31, "SNOW"), (True, 31, "SUNNY"), (True, None, None)):

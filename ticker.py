@@ -203,6 +203,23 @@ def is_night(now, conf=None):
 #
 # Each returns parts, [(color, text), ...], or [] when it has nothing to say.
 
+def is_dark(now):
+    """Whether the sun is down where the board is, so the sky gets a moon.
+    Worked out from the date and place; good to a minute or two."""
+    days = now.timestamp() / 86400 - 10957.5                  # since noon, Jan 1 2000
+    turn = math.radians(357.529 + 0.98560028 * days)
+    along = math.radians(280.459 + 0.98564736 * days + 1.915 * math.sin(turn)
+                         + 0.020 * math.sin(2 * turn))
+    tilt = math.radians(23.439)
+    up = math.asin(math.sin(tilt) * math.sin(along))
+    across = math.atan2(math.cos(tilt) * math.sin(along), math.cos(along))
+    spin = math.radians(280.4606 + 360.9856474 * days + LON)
+    lat = math.radians(LAT)
+    height = math.asin(math.sin(lat) * math.sin(up)
+                       + math.cos(lat) * math.cos(up) * math.cos(spin - across))
+    return math.degrees(height) < -0.833
+
+
 def clock_parts(temp, now, word=None, ink=INK):
     """Time on the left, temperature on the right, and the sky between them if
     there's room."""
@@ -212,13 +229,16 @@ def clock_parts(temp, now, word=None, ink=INK):
     parts = [(ink("clock.time"), t), (ink("clock.temp", warmth(temp)), "%d\u00b0" % temp)]
     if word:
         left, right = (signlink.typeset([p]) for p in parts)
-        icon = signsky.small(word, is_night(now))
+        night = is_dark(now)
+        icon = signsky.small(word, night)
         room = signlink.WIDTH - len(left) - len(right) - len(icon) - 3
         if room >= 3:
             def whole(icon):
                 return left + signlink.blank(room) + icon + signlink.blank(3) + right
-            return signlink.Picture(parts, whole(icon), [
-                whole(signsky.small(word, is_night(now), f)) for f in range(4)])
+            frames = [whole(signsky.small(word, night, f)) for f in range(4)]
+            # The moon holds still, and four of the same is only slower to send.
+            return signlink.Picture(parts, whole(icon),
+                                    frames if any(f != frames[0] for f in frames) else None)
     return parts
 
 
@@ -248,8 +268,8 @@ def now_parts(wx, now, ink=INK):
         return []
     temp, feels, wind = wx["temp"], wx.get("feels", wx["temp"]), wx.get("wind", 0)
     color, word, _ = sky(wx["code"])
-    night = now.hour >= 19 or now.hour < 6
-    label = "CLEAR" if night and word == "SUNNY" else word
+    night = is_dark(now)
+    label = {"SUNNY": "CLEAR", "PARTLY SUNNY": "PARTLY CLOUDY"}.get(word, word) if night else word
     parts = [(color, "NOW %d %s FEELS %d WIND %d%s" % (temp, label, feels, wind, GAP))]
     return signsky.now_picture(parts, word, night, temp, ink("now.temp", warmth(temp)),
                                feels, wind, ink("now.text"))

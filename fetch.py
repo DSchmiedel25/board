@@ -173,7 +173,7 @@ def alerts():
     fetch never ran", which it does by the file's own timestamp.
     """
     url = ("https://api.weather.gov/alerts/active"
-           "?point=%.4f,%.4f&status=actual&message_type=alert" % (LAT, LON))
+           "?point=%.4f,%.4f&status=actual" % (LAT, LON))
     r = requests.get(url, timeout=TIMEOUT, headers={
         "User-Agent": "board/1.0 (%s)" % NWS_CONTACT,
         "Accept": "application/geo+json",
@@ -184,7 +184,8 @@ def alerts():
     for f in feats:
         p = f.get("properties") or {}
         ev = (p.get("event") or "").strip()
-        if not ev:
+        # One that was revised comes back as an "Update", and still counts.
+        if not ev or p.get("messageType") == "Cancel":
             continue
         out.append({
             "event": ev,

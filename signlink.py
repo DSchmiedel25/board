@@ -39,7 +39,7 @@ MTU = 185
 MAX_SHAPES = 150                      # what fits the sign's 7280-byte buffer
 STATIC, SCROLL_LEFT = 0, 3
 WIDTH = 96
-LETTER, WORD, SECTION = 3, 7, 28      # gaps, in dots. 2 can't be made.
+LETTER, WORD, SECTION = 3, 6, 14      # gaps, in dots. 2 can't be made.
 ADDRESS = re.compile(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
 
 COLORS = {

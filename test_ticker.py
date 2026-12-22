@@ -177,7 +177,8 @@ class Protocol(unittest.TestCase):
     def test_gaps_come_out_as_asked(self):
         """Lay shapes out the way the sign was seen to, and measure."""
         for slim in (True, False):
-            for text_, gap in (("HH", 3), ("H H", 7), ("H    H", 28)):
+            for text_, gap in (("HH", signlink.LETTER), ("H H", signlink.WORD),
+                               ("H    H", signlink.SECTION)):
                 dots, first = "", True
                 for rgb, rows in signlink.compose([("red", text_)], slim):
                     dots += ("" if first else "0") + (

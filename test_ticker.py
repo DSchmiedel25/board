@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import guest
 import signlink
+import signpages
 import signpage
 import signrain
 import signsky
@@ -1075,6 +1076,42 @@ class GuestRules(Guests):
         got = [d.pick(noon + dt.timedelta(seconds=t), [("white", "x")], deck, None, [m],
                       conf)[0][0] for t in range(0, 130, 10)]
         self.assertEqual(got, ["clock"] + ["card"] * 6 + ["message"] * 6)
+
+
+class Pages(Base):
+    def words(self, parts):
+        return ["".join(ch for _, ch in line) for line in signpages._lines(parts)]
+
+    def test_lines(self):
+        self.assertEqual(self.words([("cyan", "NR: "), ("white", "MAYOR ANNOUNCES NEW PLAN FOR DOWNTOWN    ")]),
+                         ["NR: MAYOR", "ANNOUNCES NEW", "PLAN FOR", "DOWNTOWN"])
+        self.assertEqual(self.words([("white", "MOVERS    "), ("green", "ABC +9.4%    "), ("red", "DEF -8.2%    ")]),
+                         ["MOVERS", "ABC +9.4%", "DEF -8.2%"])
+        self.assertEqual(self.words([("white", "A" * 40)]), ["A" * 16, "A" * 16, "A" * 8])
+        self.assertEqual(self.words([("white", "SIXTEEN LETTERS! X")]), ["SIXTEEN LETTERS!", "X"])
+
+    def test_screens(self):
+        for t in ("HI", "TWO  LINES", "WORD " * 5, "W" * 16 + " " + "M" * 16, "LONG " * 90):
+            got = signpages.turn([("white", t)])
+            for f in got.frames or [got.columns]:
+                self.assertPicture(f)
+            self.assertLessEqual(len(got.frames or [1]), signpages.MOST)
+        odd = [("white", "\U0001f355")]
+        self.assertIs(signpages.turn(odd), odd)
+        self.assertIsNone(signpages.turn([("white", "HI")]).frames)
+
+    def test_chosen_per_card(self):
+        news = {"ts": NOW.timestamp(), "items": [{"source": "AP", "title": "word " * 14}]}
+        sign = {"settings": {"pages": {"news": True}, "scrolls": 2}}
+        for on in (sign, None):
+            got = {n: p for n, p, _ in ticker.cards(state(), FORECAST, None, NOW, sign=on, news=news, conf=ALL)}
+            self.assertEqual(bool(getattr(got["news"], "frames", None)), on is not None)
+            self.assertTrue(text(got["news"]).startswith("AP: WORD"))
+        conf = ticker.settings(sign)
+        parts = {n: p for n, p, _ in ticker.cards(state(), None, None, NOW, sign=sign, news=news, conf=ALL)}["news"]
+        self.assertGreaterEqual(ticker.least(parts, conf), 2 * len(parts.frames) * 3)
+        self.assertGreater(len(ticker.dim(parts)), 0)
+        self.assertFalse(any(ticker.settings(None)["pages"].values()))
 
 
 class Split(Base):

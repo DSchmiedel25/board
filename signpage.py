@@ -214,6 +214,9 @@ def _handle(form, do):
         for key in ("msg_for", "msg_gap"):
             if form.get(key, "").isdigit():
                 new[key], new["guests"] = int(form[key]), "guests" in form
+        pages = {k[2:]: v == "pages" for k, v in form.items() if k.startswith("p_")}
+        if pages:
+            new["pages"] = {**ticker.settings(load())["pages"], **pages}
         if "has_split" in form:
             import signsplit
             new["split"] = {k: "h_" + k in form for k in signsplit.CAN}
@@ -334,7 +337,7 @@ def cards_now():
                              spare["weather"].days)
     out["split"] = {**signlink.preview((both or example)[0][1], False, animate), "sample": not both}
     for key, _, _ in ticker.CARDS:
-        parts = real.get(key) or spare[key]
+        parts = real.get(key) or ticker.styled(key, spare[key], conf)
         out[key] = {**signlink.preview(parts, False, animate), "sample": key not in real,
                     "least": ticker.least(parts, conf)}
     return json.dumps(out)
@@ -439,7 +442,7 @@ OWNER_SCRIPT = r"""
     return [m && m + " min", s && s + " sec"].filter(Boolean).join(" "); };
   function floors(){ for (const k in least){ const n = document.getElementById("l_" + k), c = form.elements["t_" + k];
       if (!n || !c) continue; n.hidden = least[k] <= +c.value;
-      n.textContent = "Its scrolls take about " + clockish(least[k]) + ", so it gets that long."; } }
+      n.textContent = "It needs about " + clockish(least[k]) + " to show it all, so it gets that long."; } }
   const least = {};
   async function look(){ try { const all = await (await fetch("/sign/cards")).json(); pps = all.pps;
       for (const k in shown){ const p = all[k]; if (!p) continue; const note = document.getElementById("n_" + k);
@@ -760,7 +763,9 @@ def _settings(d):
         '<details id="d_c_%s"><summary>Timing and colors</summary>%s%s</details></div>' % (
             label, key, " checked" if conf["cards"][key] else "", key, label, key,
             QUIET[key], key, key.replace(" ", "_"),
-            _slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10)
+            (_select("p_" + key, "Long text", (("scroll", "Scrolls"), ("pages", "Pages")),
+                     "pages" if conf["pages"][key] else "scroll") if key in conf["pages"] else "")
+            + _slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10)
             + '<p class="hint" id="l_%s" hidden></p>' % key, inks(key))
         for key, label, _ in ticker.CARDS)
     return (("SLIDERS", _slider("day", "Daytime", conf["day"], 0, 100, "%")
@@ -772,7 +777,7 @@ def _settings(d):
             ("MSGTIMES", _slider("msg_for", "Shows for", conf["msg_for"], 10, 300, step=10)
              + _slider("msg_gap", "Time between showings", conf["msg_gap"], 10, 1800, step=10)),
             ("PPS", "%g" % conf["pps"]),
-            ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("SPLIT", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="h_%s"%s></label>' % (
+            ("SCROLLS", _slider("scrolls", "Times through, at least", conf["scrolls"], 1, 4, " ")), ("SPLIT", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="h_%s"%s></label>' % (
                 dict((k, words) for k, words, _ in ticker.CARDS)[k], k, " checked" if on else "")
                 for k, on in conf["split"].items())), ("BLINK", " checked" if conf["blink"] else ""), ("ANIMATE", " checked" if conf["animate"] else ""))
 

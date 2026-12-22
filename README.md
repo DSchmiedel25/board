@@ -136,6 +136,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `lifx_jf.py` | Drives a LIFX bulb from Jellyfin now-playing art |
 | `ticker.py` | Clock and info ticker on the Bluetooth LED sign |
 | `signlink.py` / `signfont.py` | Talks to the sign; also puts any text on it |
+| `signweather.py` | Draws three days of weather for the sign |
 | `nextevent.py` | Expands recurring events from a published .ics (Pi) |
 | `nextevent-mac.py` | Reads Calendar.app directly via EventKit (Mac) |
 | `fetch.py` | Pulls RSS feeds and NWS alerts past CORS |
@@ -274,8 +275,8 @@ Install board.py, nascar.py and control.py together for all-series support.
 
 `ticker.py` drives a VEVOR S1696 (SpotLED, 96x16) over Bluetooth. It's a clock
 with the outside temperature, and every `SIGN_CARD_EVERY` minutes one card
-scrolls for a minute: outages, weather warnings, now playing, the week's
-forecast, dirt tracks, the next NASCAR race, Pi-hole. New outages, warnings and
+scrolls for a minute: outages, weather warnings, now playing, the
+forecast (three days at once, held still), dirt tracks, the next NASCAR race, Pi-hole. New outages, warnings and
 streams show right away. A live NASCAR race replaces the cards with flag, lap
 and top five. At night it's a dimmed clock.
 

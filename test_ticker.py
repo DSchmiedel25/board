@@ -79,14 +79,29 @@ class Cards(unittest.TestCase):
         self.assertEqual(ticker.clock_parts(31, NOW),
                          [("white", "10:00 PM"), ("cyan", "31\u00b0")])
 
-    def test_week(self):
-        d = self.deck()
-        self.assertEqual(d["weather"], "MON DEC 21    TODAY 31/20 CLOUDY    TUE 29/15 SNOW 80%    "
-                                       "WED 25/-4 SUNNY    THU 30/18 PARTLY SUNNY    ")
-        self.assertEqual(d["weather 2"], "FRI 41/33 RAIN 65%    SAT 33/27 ICE 40%    SUN 36/29 FOG    ")
-        tomorrow = self.deck(now=NOW + dt.timedelta(hours=3), generated=(
-            NOW + dt.timedelta(hours=3)).isoformat())["weather"]
-        self.assertTrue(tomorrow.startswith("TUE DEC 22    TODAY 29/15"))
+    def test_three_days_at_a_time(self):
+        d = self.deck()                              # 10 PM, so from tomorrow
+        self.assertEqual(d["weather"], "TUE 29/15 SNOW 80%    WED 25/-4 SUNNY    "
+                                       "THU 30/18 PARTLY SUNNY    ")
+        self.assertEqual(d["weather 2"], "FRI 41/33 RAIN 65%    SAT 33/27 ICE 40%    "
+                                         "SUN 36/29 FOG    ")
+        noon = ticker.forecast_parts(FORECAST, NOW.replace(hour=12))
+        self.assertTrue(text(noon[0]).startswith("MON 31/20 CLOUDY"))
+
+    def test_forecast_pictures_fill_the_sign(self):
+        codes = (0, 2, 3, 45, 61, 66, 73, 95)
+        for hi, lo in ((8, 5), (31, 20), (72, 55), (101, 77), (-2, -18), (108, -10)):
+            for i in range(len(codes)):
+                doc = {"daily": {**FORECAST["daily"], "weather_code": (codes * 2)[i:i + 7],
+                                 "temperature_2m_max": [hi] * 7,
+                                 "temperature_2m_min": [lo] * 7}}
+                for page in ticker.forecast_parts(doc, NOW):
+                    self.assertEqual(signlink.width(page.shapes), 96, (hi, lo))
+                    for _, rows in page.shapes:
+                        self.assertEqual((len(rows), len({len(r) for r in rows})), (16, 1))
+                        self.assertLessEqual(len(rows[0]), 16)
+                        self.assertTrue(any(r[0] == "1" for r in rows)
+                                        and any(r[-1] == "1" for r in rows))
 
     def test_other_cards(self):
         d = self.deck(jellyfin=SHOW)
@@ -140,7 +155,7 @@ class Directing(unittest.TestCase):
         got = self.run_for(ticker.Director(), self.NOON, 12)
         self.assertEqual(len(got), 12)
         starts = [g[:7] for g in got if not g.endswith("31\u00b0")]
-        self.assertEqual(starts, ["MON DEC", "FRI 41/", "CUP AT ", "PI-HOLE"])
+        self.assertEqual(starts, ["MON 31/", "THU 30/", "CUP AT ", "PI-HOLE"])
         self.assertEqual(got[1], "12:01 PM31\u00b0")
 
     def test_night_is_just_the_clock(self):

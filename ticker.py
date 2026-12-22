@@ -28,6 +28,7 @@ import sys
 import time
 
 import signlink
+import signweather
 from config import (DATA_DIR, LAT, LON, NIGHT_END, NIGHT_START, SIGN_ADDR,
                     SIGN_BRIGHTNESS, SIGN_CARD_EVERY, SIGN_NIGHT_BRIGHTNESS,
                     SIGN_SPEED)
@@ -49,6 +50,7 @@ TICK = 10                             # seconds between looks
 NEWS_FOR = 45                         # seconds a new outage or stream holds
 RETRY = 30                            # after the sign couldn't be reached
 FORECAST_EVERY, FORECAST_OLD = 1800, 6 * 3600
+EVENING = 19                          # forecast starts from tomorrow after this
 LIVE_IDLE = 60                        # live feed poll when no race is on
 FEED_OLD = 600                        # live feed not updated: race is over
 STATE_OLD = 2700                      # state.json not updated: board is stuck
@@ -139,8 +141,7 @@ def clock_parts(temp, now):
     t = "%d:%02d %s" % (now.hour % 12 or 12, now.minute, now.strftime("%p"))
     if temp is None:
         return [("white", t)]
-    color = "cyan" if temp <= 32 else "orange" if temp >= 80 else "green"
-    return [("white", t), (color, "%d\u00b0" % temp)]
+    return [("white", t), (warmth(temp), "%d\u00b0" % temp)]
 
 
 def sky(code):
@@ -159,24 +160,30 @@ def sky(code):
     return ("yellow", "PARTLY SUNNY", False) if code == 2 else ("yellow", "SUNNY", False)
 
 
+def warmth(temp):
+    return "cyan" if temp <= 32 else "orange" if temp >= 80 else "green"
+
+
 def forecast_parts(doc, now):
-    """Two cards, so neither is a long wait: today plus three, then the rest."""
+    """Two still pictures of three days each. In the evening it starts from
+    tomorrow, since today is mostly over."""
     day = (doc or {}).get("daily") or {}
-    today, days = now.strftime("%Y-%m-%d"), []
+    start = (now + dt.timedelta(days=now.hour >= EVENING)).strftime("%Y-%m-%d")
+    words, drawn = [], []
     for date, code, hi, lo, pct in zip(*(day.get(k) or [] for k in (
             "time", "weather_code", "temperature_2m_max", "temperature_2m_min",
             "precipitation_probability_max"))):
-        if date < today or None in (code, hi, lo):
+        if date < start or None in (code, hi, lo):
             continue
         color, word, wet = sky(code)
-        if wet and pct:
-            word += " %d%%" % pct
-        name = "TODAY" if date == today else \
-            dt.date.fromisoformat(date).strftime("%a").upper()
-        days.append([("orange", name + " "), ("green", "%d/%d " % (round(hi), round(lo))),
-                     (color, word + GAP)])
-    first = [("white", now.strftime("%a %b %-d    ").upper())] if days else []
-    return [first + sum(days[:4], []), sum(days[4:], [])]
+        name = dt.date.fromisoformat(date).strftime("%a").upper()
+        hi, lo = round(hi), round(lo)
+        drawn.append((name, word, signlink.COLORS[color], hi, lo,
+                      signlink.COLORS[warmth(hi)]))
+        words.append((color, "%s %d/%d %s%s" % (
+            name, hi, lo, word + (" %d%%" % pct if wet and pct else ""), GAP)))
+    return [signlink.Picture(words[i:i + 3], signweather.draw(
+        drawn[i:i + 3], signlink._spacer, signlink.WIDTH)) for i in (0, 3)]
 
 
 def playing_parts(jf):

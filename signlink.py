@@ -160,6 +160,14 @@ def compose(parts, slim=True, letter=LETTER, word=WORD):
     return out
 
 
+class Picture(list):
+    """Parts, for anything that wants words, that already know how to look."""
+
+    def __init__(self, parts, shapes):
+        super().__init__(parts)
+        self.shapes = shapes
+
+
 def width(shapes):
     return sum(len(rows[0]) for _, rows in shapes) + max(0, len(shapes) - 1)
 
@@ -281,7 +289,11 @@ class Link:
 
 def show(address, parts, still=False, speed=50, brightness=None, tries=4):
     """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
-    shapes = layout(parts) if still else None
+    shapes = getattr(parts, "shapes", None)
+    if shapes:
+        still = True
+    elif still:
+        shapes = layout(parts)
     if not shapes:                       # too long to stand still
         shapes, still = compose(parts), False
     items = _items(shapes)

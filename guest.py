@@ -30,7 +30,7 @@ import signpage
 PORT = 8082
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUESTS = os.path.join(HERE, "guests.json")
-MAX_BODY, MAX_TEXT, PER_HOUR, MAX_GUESTS = 4096, 60, 10, 10
+MAX_BODY, MAX_TEXT, MAX_GUESTS = 4096, 60, 10
 STAY = (("5", "5 min"), ("30", "30 min"))
 TOKEN = re.compile(r"/([A-Za-z0-9_-]{22,64})(/preview)?")
 
@@ -72,7 +72,7 @@ def add(name):
         if len(lst) >= MAX_GUESTS:
             return "That's %d guests already." % MAX_GUESTS
         lst.append({"name": name, "token": secrets.token_urlsafe(24),
-                    "night": False, "sent": []})
+                    "night": False})
     return ""
 
 
@@ -119,19 +119,13 @@ def send(token, form, now=None):
         return "Type a message first. Emoji can't be shown."
     from config import NIGHT_END, NIGHT_START
     hour = time.localtime(now).tm_hour
-    with changing() as lst:
-        g = next((g for g in lst if hmac.compare_digest(g["token"], token)), None)
-        if not g:
-            return "This link has been turned off."
-        if not g.get("night") and (hour >= NIGHT_START or hour < NIGHT_END):
-            return "The sign is asleep for the night. Try again in the morning."
-        g["sent"] = [t for t in g.get("sent") or [] if now - t < 3600]
-        if len(g["sent"]) >= PER_HOUR:
-            return "That's a lot of messages. Try again in a little while."
-        g["sent"].append(now)
-        name = g["name"]
+    g = find(token)
+    if not g:
+        return "This link has been turned off."
+    if not g.get("night") and (hour >= NIGHT_START or hour < NIGHT_END):
+        return "The sign is asleep for the night. Try again in the morning."
     return signpage.post(text, form.get("color"), 30 if form.get("stay") == "30" else 5,
-                         name, now)
+                         g["name"], now)
 
 
 # ---------------------------------------------------------------- the page

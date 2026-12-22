@@ -288,10 +288,8 @@ class Guests(unittest.TestCase):
         m = signpage.load()["message"]
         self.assertEqual((len(m["text"]), m["color"], m["from"]), (60, "white", "Sam"))
         self.assertEqual(m["until"] - m["sent"], 300)
-        for _ in range(9):
+        for _ in range(30):                     # no cooldown
             self.assertEqual(self.send(), "")
-        self.assertIn("a lot", self.send())
-        self.assertEqual(self.send(at=self.noon + 3700), "")
 
     def test_night(self):
         late = self.noon + 11 * 3600

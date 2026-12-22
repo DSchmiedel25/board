@@ -645,30 +645,95 @@ class Guests(unittest.TestCase):
         self.assertEqual(guest.guests(), [])
 
 
-class GuestSettings(Guests):
-    def test_owner_decides(self):
+class Messages(Guests):
+    NOON = dt.datetime(2026, 12, 21, 12).astimezone()
+
+    def turns(self, message, conf, seconds, deck=(), race=None):
+        """[(what, seconds up), ...]"""
+        d, out = ticker.Director(), []
+        for t in range(0, seconds, 10):
+            key, parts, _ = d.pick(self.NOON + dt.timedelta(seconds=t), [("white", "x")],
+                                   list(deck), race, message, conf)
+            if not out or out[-1][0] != key:
+                out.append([key, 0])
+            out[-1][1] += 10
+        return [(k[0], n) for k, n in out]
+
+    def message(self, text="HI", minutes=60):
+        ts = self.NOON.timestamp()
+        return {"text": text, "color": "red", "sent": ts, "until": ts + minutes * 60}
+
+    def conf(self, **s):
+        return ticker.settings({"settings": {"secs": {"now": 50}, **s}})
+
+    def test_shows_then_comes_back(self):
+        conf = self.conf(msg_for=30, msg_gap=90)
+        self.assertEqual(self.turns(self.message(), conf, 300),
+                         [("message", 30), ("clock", 90)] * 2 + [("message", 30), ("clock", 30)])
+        # Other cards run between showings, and finish before it comes back.
+        conf = self.conf(msg_for=30, msg_gap=90, clock=60)
+        deck = [("now", signlink.Picture([("white", "a")], signlink.blank(96)), None)]
+        self.assertEqual(self.turns(self.message(), conf, 180, deck),
+                         [("message", 30), ("clock", 60), ("card", 50), ("message", 30), ("clock", 10)])
+
+    def test_erased_but_never_cut_off(self):
+        conf = self.conf(msg_for=30, msg_gap=20)
+        self.assertEqual(self.turns(self.message(minutes=1), conf, 200),
+                         [("message", 30), ("clock", 20), ("message", 30), ("clock", 120)])
+        long = self.message("A LONG MESSAGE THAT HAS TO SCROLL ALL THE WAY PAST", 1)
+        need = ticker.least([("red", long["text"] + ticker.GAP)], conf, True)
+        self.assertEqual(self.turns(long, conf, 600)[0], ("message", need))
+
+    def test_with_a_race_on(self):
+        got = self.turns(self.message(), self.conf(msg_for=30, msg_gap=90), 900,
+                         race=(("flag",), [("green", "LAP 1")]))
+        self.assertGreater([k for k, _ in got].count("message"), 3)
+        self.assertGreater([k for k, _ in got].count("race"), 3)
+
+    def test_guest_picks_when_its_erased(self):
         guest.add("Sam")
-        token = guest.guests()[0]["token"]
-        noon = dt.datetime(2026, 12, 21, 12).timestamp()
-        signpage.handle({"do": "settings", "guest_for": "1200", "guests": "on"})
-        self.assertEqual(guest.send(token, {"text": "hi", "stay": "30"}, noon), "")
-        m = signpage.load()["message"]
-        self.assertEqual(m["until"] - m["sent"], 1200)
-        self.assertIn("stays up for 20 min", guest.page(token, "n"))
-        now = dt.datetime.fromtimestamp(noon + 5).astimezone()
+        token, noon = guest.guests()[0]["token"], self.NOON.timestamp()
+        for stay, minutes in (("45", 45), ("9999", 120), ("0", 5), ("x", 30), ("", 30)):
+            self.assertEqual(guest.send(token, {"text": "hi", "stay": stay}, noon), "")
+            m = signpage.load()["message"]
+            self.assertEqual(m["until"] - m["sent"], minutes * 60)
+        self.assertIn('name="stay" min="5" max="120"', guest.page(token, "n"))
+
+    def test_says_who_sent_it(self):
+        guest.add("Sam")
+        token, noon = guest.guests()[0]["token"], self.NOON.timestamp()
+
+        def words():
+            guest.send(token, {"text": "hi", "color": "white"}, noon)
+            return "".join(t for _, t in ticker.message_parts(signpage.load()["message"])).strip()
+        self.assertEqual(words(), "HI")                 # only one person it could be
+        guest.add("Jo")
+        self.assertEqual(words(), "SAM: HI")
+        parts = ticker.message_parts(signpage.load()["message"])
+        self.assertNotEqual(parts[0][0], parts[1][0])
+        signlink.arrange(parts, True)
+        signpage.post("MINE", "red", 5)
+        self.assertEqual(ticker.message_parts(signpage.load()["message"])[0][1].strip(), "MINE")
+
+    def test_guests_can_be_turned_off(self):
+        guest.add("Sam")
+        token, noon = guest.guests()[0]["token"], self.NOON.timestamp()
+        guest.send(token, {"text": "hi"}, noon)
 
         def up():
             sign = signpage.load()
             n = ticker.Now([("white", "x")], [], None, sign, ticker.settings(sign), None)
-            return ticker.choose(n, now, ticker.Director())[0][0]
+            return ticker.choose(n, self.NOON, ticker.Director())[0][0]
         self.assertEqual(up(), "message")
         signpage.handle({"do": "settings", "day": "50"})        # an old page: no change
         self.assertTrue(ticker.settings(signpage.load())["guests"])
-        signpage.handle({"do": "settings", "guest_for": "1200"})
-        self.assertEqual(up(), "clock")                         # hers comes down
+        signpage.handle({"do": "settings", "msg_for": "40", "msg_gap": "600"})
+        conf = ticker.settings(signpage.load())
+        self.assertEqual((conf["msg_for"], conf["msg_gap"], conf["guests"]), (40, 600, False))
+        self.assertEqual(up(), "clock")
         self.assertIn("turned off", guest.send(token, {"text": "hi"}, noon))
         signpage.post("MINE", "white", 5, now=noon)
-        self.assertEqual(up(), "message")                       # the owner's doesn't
+        self.assertEqual(up(), "message")
 
 
 class Protocol(Base):

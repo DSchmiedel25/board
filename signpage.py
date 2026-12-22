@@ -22,7 +22,7 @@ from signfont import GLYPHS
 SIGN = os.path.join(DATA_DIR, "sign.json")
 MAX_TEXT, MAX_NAME, MAX_COUNTDOWNS = 90, 30, 10
 COLORS = ("white", "red", "orange", "yellow", "green", "cyan", "blue", "purple")
-STAY = (("5", "5 min"), ("30", "30 min"), ("120", "2 hours"), ("0", "Until I clear it"))
+STAY = (("5", "5 min"), ("30", "30 min"), ("120", "2 hours"), ("0", "When I clear it"))
 FOREVER = 10 * 365 * 24 * 60
 
 
@@ -70,12 +70,12 @@ def color_of(form):
     return color if color in COLORS else "white"
 
 
-def post(text, color, minutes, sender="", now=None):
-    """Put a message up. Returns what went wrong, or ""."""
+def post(text, color, minutes, sender="", now=None, who=""):
+    """Put a message up, with who as the name on the sign. Returns what went wrong, or ""."""
     now = now or time.time()
     try:
         with changing() as d:
-            d["message"] = {"text": text, "color": color, "sent": now, "until": now + minutes * 60, "from": sender}
+            d["message"] = {"text": text, "color": color, "sent": now, "until": now + minutes * 60, "from": sender, "who": who}
     except OSError as e:
         return "Could not save: %s" % e
     return ""
@@ -115,8 +115,9 @@ def _handle(form, do):
         for key in ("day", "night", "clock", "scrolls"):
             if form.get(key, "").isdigit():
                 new[key] = int(form[key])
-        if form.get("guest_for", "").isdigit():
-            new["guest_for"], new["guests"] = int(form["guest_for"]), "guests" in form
+        for key in ("msg_for", "msg_gap"):
+            if form.get(key, "").isdigit():
+                new[key], new["guests"] = int(form[key]), "guests" in form
         for key in ("from", "to"):
             if form.get(key):
                 new[key] = form[key][:5]
@@ -215,7 +216,7 @@ def cards_now():
     return json.dumps(out)
 
 
-def preview(form, limit=MAX_TEXT):
+def preview(form, limit=MAX_TEXT, who=""):
     """What a form would put on the sign, as JSON for the page to draw."""
     import signlink
     if form.get("do") == "countdown":
@@ -229,7 +230,9 @@ def preview(form, limit=MAX_TEXT):
     else:
         text = tidy(form.get("text", ""), limit)
         color = color_of(form)
-        parts, still = [(color, text + "    ")] if text else [], True
+        import ticker
+        parts, still = ticker.message_parts(
+            {"text": text, "color": color, "who": who}) if text else [], True
     return json.dumps(signlink.preview(parts, still) if parts else {"shapes": []})
 
 
@@ -289,6 +292,8 @@ document.querySelectorAll("form[data-preview]").forEach(form => {
   const own = form.querySelector("input[name=custom]");
   if (own) ["input", "click"].forEach(e => own.addEventListener(e, () => {
     form.querySelector("input[value=custom]").checked = true; }));
+  form.querySelectorAll("input[type=range]").forEach(r => r.addEventListener("input", () => {
+    const o = document.getElementById("v_" + r.name); o.textContent = r.value + o.dataset.unit; }));
   form.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(ask, 150); });
   ask();
 });
@@ -437,7 +442,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <label class="f" for="text">Text</label>
 <input type="text" id="text" name="text" maxlength="{{MAX}}" autocomplete="off" required>{{PICKER}}
 <fieldset><legend>Color</legend><div class="chips">{{COLORS}}{{CUSTOM}}</div></fieldset>
-<fieldset><legend>Keep it up for</legend><div class="chips">{{STAY}}</div></fieldset>
+<fieldset><legend>Erase it after</legend><div class="chips">{{STAY}}</div></fieldset>
 {{PREVIEW}}<button>Send to sign</button></form></section>
 <form id="settings" method="post" action="/sign">
 <input type="hidden" name="do" value="settings">
@@ -447,7 +452,8 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <p class="hint">The clock is always there. These take turns with it.</p>
 <div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas>{{CLOCKTIME}}{{CLOCKINKS}}</div>
 {{CARDS}}
-<div class="card"><label class="tog"><span>Messages from guests<small>Sent from the links at the bottom of this page.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label>{{GUESTFOR}}</div>
+<div class="card"><strong>Messages</strong><p class="hint">A new one shows right away, then keeps coming back until it's erased.</p>{{MSGTIMES}}
+<label class="tog"><span>Messages from guests<small>Sent from the links at the bottom of this page.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label></div>
 <label class="tog"><span>Animate the weather icon<small>If the sign shows a play icon instead, turn this off.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
 </section>
 <section><h2>Scrolling</h2>
@@ -543,7 +549,8 @@ def _settings(d):
                 label, key, conf[key]) for key, label in (("from", "Night starts"), ("to", "Night ends")))),
             ("CARDS", rows), ("CLOCKINKS", inks("clock")), ("CLOCKTIME", _slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)),
             ("GUESTSON", " checked" if conf["guests"] else ""),
-            ("GUESTFOR", _slider("guest_for", "Stays up for", conf["guest_for"], 60, 3600, step=60)),
+            ("MSGTIMES", _slider("msg_for", "Shows for", conf["msg_for"], 10, 300, step=10)
+             + _slider("msg_gap", "Time between showings", conf["msg_gap"], 10, 1800, step=10)),
             ("PPS", "%g" % conf["pps"]),
             ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("ANIMATE", " checked" if conf["animate"] else ""))
 

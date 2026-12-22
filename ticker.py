@@ -410,7 +410,8 @@ def settings(sign):
             "clock": number("clock", wait, 10, 900),
             "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60, "test": 180},
             "pps": pps, "scrolls": number("scrolls", 2, 1, 4),
-            "guests": bool(s.get("guests", True)), "guest_for": number("guest_for", 300, 60, 3600),
+            "guests": bool(s.get("guests", True)), 
+            "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
             "animate": bool(s.get("animate", False)),
             "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
@@ -493,6 +494,34 @@ class Director:
         self.card = None              # (name, parts, when it went up)
         self.clock_at = None          # when the clock last came back
         self.news, self.until = None, None
+        self.said = None              # (message, when it last went up)
+        self.slot = None              # the race turn that's up
+
+    def _card_busy(self, ts, conf, deck):
+        if not self.card:
+            return False
+        name, parts, began = self.card
+        return (ts - began < max(conf["secs"][base(name)], least(parts, conf)) - 1
+                and name in {c[0] for c in deck})
+
+    def _message_turn(self, message, ts, conf, slot, deck):
+        """Whether the message is up now. A new one shows at once, at any hour,
+        since someone is waiting to see it. Then it comes back every so often,
+        once whatever is on has had its time, until it's erased."""
+        if not message or ts < message["sent"]:
+            return False
+        up = max(conf["msg_for"], least(message_parts(message), conf, True))
+        if self.said and self.said[0] == message["sent"]:
+            gone = ts - self.said[1]
+            if gone < up - 1:
+                return True               # finishes, even if its time runs out
+            if gone < up + conf["msg_gap"] - 1 or (
+                    slot == self.slot if slot else self._card_busy(ts, conf, deck)):
+                return False
+        if ts >= message["until"]:
+            return False
+        self.said = (message["sent"], ts)
+        return True
 
     def pick(self, now, clock, deck, race, message=None, conf=None, show=None):
         """(key, parts, still). The sign is only touched when key changes."""
@@ -524,29 +553,24 @@ class Director:
             self.card, self.clock_at = None, now.timestamp()
             return ("news", self.news[0], self.until), self.news[1], False
 
-        # Someone typed this and is waiting to see it, so it shows at any hour.
-        # The clock still gets a minute between turns.
-        if message and message["sent"] <= now.timestamp() < message["until"]:
-            self.card, self.clock_at = None, now.timestamp()
-            parts = [(message["color"], message["text"] + GAP)]
-            up = max(120, least(parts, conf, True))
-            turn, part = divmod(now.timestamp() - message["sent"], up + 60)
-            if part >= up:
-                return clock
-            return ("message", message["sent"], int(turn)), parts, True
+        ts = now.timestamp()
+        slot = race and (race[0], int(ts // max(60, least(race[1], conf))))
+        if self._message_turn(message, ts, conf, slot, deck):
+            self.card, self.clock_at = None, None
+            return (("message", message["sent"], self.said[1]),
+                    message_parts(message), True)
 
+        self.slot = slot
         if race:                          # refreshed each turn; a new flag at once
-            slot = int(now.timestamp() // max(60, least(race[1], conf)))
-            if slot % 3 == 0:
+            if slot[1] % 3 == 0:
                 return clock
-            return ("race", race[0], slot), race[1], False
+            return ("race",) + slot, race[1], False
 
         if night:                         # only what somebody is watching
             deck = [c for c in deck if c[0] == "playing"]
-        ts = now.timestamp()
         if self.card:
             name, parts, began = self.card
-            if ts - began < max(conf["secs"][base(name)], least(parts, conf)) - 1 and name in {c[0] for c in deck}:
+            if self._card_busy(ts, conf, deck):
                 return ("card", name, began), parts, False
             self.card, self.clock_at = None, ts
         if self.clock_at is None:
@@ -686,6 +710,13 @@ def face(state, now, ink=INK):
     code = wx.get("code")
     return clock_parts(wx.get("temp"), now, sky(code)[1] if code is not None else None,
                        ink)
+
+
+def message_parts(message):
+    """The words, after the sender's name when more than one guest has a link."""
+    who = [("cyan" if message["color"] == "white" else "white", message["who"] + ": ")
+           ] if message.get("who") else []
+    return who + [(message["color"], message["text"] + GAP)]
 
 
 def level_at(conf, now):

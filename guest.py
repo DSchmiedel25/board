@@ -111,6 +111,11 @@ def address():
 
 # ---------------------------------------------------------------- sending
 
+def name_on_sign(g):
+    """Their name, once there's more than one guest to tell apart."""
+    return signpage.tidy(g["name"], 12) if len(guests()) > 1 else ""
+
+
 def send(token, form, now=None):
     """Returns what went wrong, or ""."""
     now = now or time.time()
@@ -127,10 +132,12 @@ def send(token, form, now=None):
         return "The sign is asleep for the night. Try again in the morning."
     if signpage.load().get("off"):
         return "The sign is turned off right now. Try again later."
+    stay = form.get("stay", "")
+    minutes = max(5, min(120, int(stay))) if stay.isascii() and stay.isdigit() else 30
     if not conf["guests"]:
         return "Messages are turned off right now. Try again later."
-    return signpage.post(text, signpage.color_of(form), conf["guest_for"] / 60,
-                         g["name"], now)
+    return signpage.post(text, signpage.color_of(form), minutes,
+                         g["name"], now, name_on_sign(g))
 
 
 # ---------------------------------------------------------------- the page
@@ -143,7 +150,6 @@ def pace():
 
 
 def page(token, nonce, err="", sent=False):
-    import ticker
     style = signpage.PAGE[signpage.PAGE.index("<style>"):signpage.PAGE.index("</style>") + 8]
     note = ('<p class="err" role="alert">%s</p>' % html.escape(err) if err else
             '<p class="ok" role="status">Sent! It should be up in about 15 seconds.</p>'
@@ -158,12 +164,12 @@ def page(token, nonce, err="", sent=False):
             '<label class="f" for="text">Message</label>'
             '<input type="text" id="text" name="text" maxlength="%d" autocomplete="off" required>%s'
             '<fieldset><legend>Color</legend><div class="chips">%s%s</div></fieldset>'
-            '<p class="hint" style="margin:16px 0 0">It stays up for %s.</p>'
+            '<div style="margin-top:18px">%s</div>'
             '%s<button>Send to sign</button></form></section>'
             '<script nonce="%s">%s</script></body></html>' % (
                 token, token, MAX_TEXT, signpage.PICKER, signpage._chips("color", [(c, c.capitalize())
                                                     for c in signpage.COLORS], "white"), signpage.CUSTOM,
-                signpage._time(ticker.settings(signpage.load())["guest_for"]), signpage.PREVIEW, nonce,
+                signpage._slider("stay", "Erase it after", 30, 5, 120, " min", step=5), signpage.PREVIEW, nonce,
                 signpage.SCRIPT))
 
 
@@ -203,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         if token and path.endswith("/preview"):
             self._reply(200, signpage.preview({**dict(parse_qsl(query[:2000])), "do": "message"},
-                                              MAX_TEXT), kind="application/json")
+                                              MAX_TEXT, name_on_sign(find(token))), kind="application/json")
         elif token:
             self._page(200, token, sent=query == "sent")
 

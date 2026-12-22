@@ -115,6 +115,8 @@ def _handle(form, do):
         for key in ("day", "night", "clock", "scrolls"):
             if form.get(key, "").isdigit():
                 new[key] = int(form[key])
+        if form.get("guest_for", "").isdigit():
+            new["guest_for"], new["guests"] = int(form["guest_for"]), "guests" in form
         for key in ("from", "to"):
             if form.get(key):
                 new[key] = form[key][:5]
@@ -445,6 +447,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <p class="hint">The clock is always there. These take turns with it.</p>
 <div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas>{{CLOCKTIME}}{{CLOCKINKS}}</div>
 {{CARDS}}
+<div class="card"><label class="tog"><span>Messages from guests<small>Sent from the links at the bottom of this page.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label>{{GUESTFOR}}</div>
 <label class="tog"><span>Animate the weather icon<small>If the sign shows a play icon instead, turn this off.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
 </section>
 <section><h2>Scrolling</h2>
@@ -539,6 +542,8 @@ def _settings(d):
             ("NIGHT", "".join('<label>%s<input type="time" name="%s" value="%s" required></label>' % (
                 label, key, conf[key]) for key, label in (("from", "Night starts"), ("to", "Night ends")))),
             ("CARDS", rows), ("CLOCKINKS", inks("clock")), ("CLOCKTIME", _slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)),
+            ("GUESTSON", " checked" if conf["guests"] else ""),
+            ("GUESTFOR", _slider("guest_for", "Stays up for", conf["guest_for"], 60, 3600, step=60)),
             ("PPS", "%g" % conf["pps"]),
             ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("ANIMATE", " checked" if conf["animate"] else ""))
 

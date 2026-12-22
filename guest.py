@@ -32,7 +32,6 @@ PORT = 8082
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUESTS = os.path.join(HERE, "guests.json")
 MAX_BODY, MAX_TEXT, MAX_GUESTS = 4096, 60, 10
-STAY = (("5", "5 min"), ("30", "30 min"))
 TOKEN = re.compile(r"/([A-Za-z0-9_-]{22,64})(/preview)?")
 
 
@@ -119,7 +118,8 @@ def send(token, form, now=None):
     if not text:
         return "Type a message first. The sign can only show the emoji offered here."
     import ticker
-    night = ticker.is_night(dt.datetime.fromtimestamp(now), ticker.settings(signpage.load()))
+    conf = ticker.settings(signpage.load())
+    night = ticker.is_night(dt.datetime.fromtimestamp(now), conf)
     g = find(token)
     if not g:
         return "This link has been turned off."
@@ -127,7 +127,9 @@ def send(token, form, now=None):
         return "The sign is asleep for the night. Try again in the morning."
     if signpage.load().get("off"):
         return "The sign is turned off right now. Try again later."
-    return signpage.post(text, signpage.color_of(form), 30 if form.get("stay") == "30" else 5,
+    if not conf["guests"]:
+        return "Messages are turned off right now. Try again later."
+    return signpage.post(text, signpage.color_of(form), conf["guest_for"] / 60,
                          g["name"], now)
 
 
@@ -141,6 +143,7 @@ def pace():
 
 
 def page(token, nonce, err="", sent=False):
+    import ticker
     style = signpage.PAGE[signpage.PAGE.index("<style>"):signpage.PAGE.index("</style>") + 8]
     note = ('<p class="err" role="alert">%s</p>' % html.escape(err) if err else
             '<p class="ok" role="status">Sent! It should be up in about 15 seconds.</p>'
@@ -155,12 +158,12 @@ def page(token, nonce, err="", sent=False):
             '<label class="f" for="text">Message</label>'
             '<input type="text" id="text" name="text" maxlength="%d" autocomplete="off" required>%s'
             '<fieldset><legend>Color</legend><div class="chips">%s%s</div></fieldset>'
-            '<fieldset><legend>Keep it up for</legend><div class="chips">%s</div></fieldset>'
+            '<p class="hint" style="margin:16px 0 0">It stays up for %s.</p>'
             '%s<button>Send to sign</button></form></section>'
             '<script nonce="%s">%s</script></body></html>' % (
                 token, token, MAX_TEXT, signpage.PICKER, signpage._chips("color", [(c, c.capitalize())
                                                     for c in signpage.COLORS], "white"), signpage.CUSTOM,
-                signpage._chips("stay", STAY, "5"), signpage.PREVIEW, nonce,
+                signpage._time(ticker.settings(signpage.load())["guest_for"]), signpage.PREVIEW, nonce,
                 signpage.SCRIPT))
 
 

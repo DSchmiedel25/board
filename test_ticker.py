@@ -645,6 +645,32 @@ class Guests(unittest.TestCase):
         self.assertEqual(guest.guests(), [])
 
 
+class GuestSettings(Guests):
+    def test_owner_decides(self):
+        guest.add("Sam")
+        token = guest.guests()[0]["token"]
+        noon = dt.datetime(2026, 12, 21, 12).timestamp()
+        signpage.handle({"do": "settings", "guest_for": "1200", "guests": "on"})
+        self.assertEqual(guest.send(token, {"text": "hi", "stay": "30"}, noon), "")
+        m = signpage.load()["message"]
+        self.assertEqual(m["until"] - m["sent"], 1200)
+        self.assertIn("stays up for 20 min", guest.page(token, "n"))
+        now = dt.datetime.fromtimestamp(noon + 5).astimezone()
+
+        def up():
+            sign = signpage.load()
+            n = ticker.Now([("white", "x")], [], None, sign, ticker.settings(sign), None)
+            return ticker.choose(n, now, ticker.Director())[0][0]
+        self.assertEqual(up(), "message")
+        signpage.handle({"do": "settings", "day": "50"})        # an old page: no change
+        self.assertTrue(ticker.settings(signpage.load())["guests"])
+        signpage.handle({"do": "settings", "guest_for": "1200"})
+        self.assertEqual(up(), "clock")                         # hers comes down
+        self.assertIn("turned off", guest.send(token, {"text": "hi"}, noon))
+        signpage.post("MINE", "white", 5, now=noon)
+        self.assertEqual(up(), "message")                       # the owner's doesn't
+
+
 class Protocol(Base):
     def test_matches_the_app(self):
         items = [(ord(c), (255, 0, 0), bytes(32)) for c in "HELLO"]

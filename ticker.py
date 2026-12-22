@@ -410,6 +410,7 @@ def settings(sign):
             "clock": number("clock", wait, 10, 900),
             "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60, "test": 180},
             "pps": pps, "scrolls": number("scrolls", 2, 1, 4),
+            "guests": bool(s.get("guests", True)), "guest_for": number("guest_for", 300, 60, 3600),
             "animate": bool(s.get("animate", False)),
             "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
@@ -707,7 +708,10 @@ def choose(n, now, director):
     if n.sign.get("off") or not level_at(n.conf, now):
         return ("off",), signlink.Picture([("white", "")], signlink.blank(signlink.WIDTH)), True
     clock = dim_clock(now) if level_at(n.conf, now) <= DIM_CLOCK else n.clock
-    return director.pick(now, clock, n.deck, n.race, n.sign.get("message"), n.conf, n.show)
+    message = n.sign.get("message")
+    if message and message.get("from") and not n.conf["guests"]:
+        message = None
+    return director.pick(now, clock, n.deck, n.race, message, n.conf, n.show)
 
 
 def loop():

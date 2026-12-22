@@ -38,6 +38,7 @@ import sys
 import time
 
 import signlink
+import signpage
 import signsky
 import signstocks
 import signweather
@@ -494,7 +495,8 @@ class Director:
         self.card = None              # (name, parts, when it went up)
         self.clock_at = None          # when the clock last came back
         self.news, self.until = None, None
-        self.said = None              # (message, when it last went up)
+        self.said = {}                # message -> when it last went up
+        self.saying, self.quiet = None, 0     # the one up now, or when one last was
         self.slot = None              # the race turn that's up
 
     def _card_busy(self, ts, conf, deck):
@@ -504,26 +506,35 @@ class Director:
         return (ts - began < max(conf["secs"][base(name)], least(parts, conf)) - 1
                 and name in {c[0] for c in deck})
 
-    def _message_turn(self, message, ts, conf, slot, deck):
-        """Whether the message is up now. A new one shows at once, at any hour,
-        since someone is waiting to see it. Then it comes back every so often,
-        once whatever is on has had its time, until it's erased."""
-        if not message or ts < message["sent"]:
-            return False
-        up = max(conf["msg_for"], least(message_parts(message), conf, True))
-        if self.said and self.said[0] == message["sent"]:
-            gone = ts - self.said[1]
-            if gone < up - 1:
-                return True               # finishes, even if its time runs out
-            if gone < up + conf["msg_gap"] - 1 or (
+    def _message_turn(self, messages, ts, conf, slot, deck):
+        """The message that's up now, or None. A new one shows at once, at any
+        hour, since someone is waiting to see it, though what's already up gets
+        its full scrolls first. After that they take turns, one every so often,
+        once whatever is on has had its time, until they're erased."""
+        live = {(m.get("from", ""), m["sent"]): m for m in messages if m["sent"] <= ts}
+        self.said = {k: began for k, began in self.said.items() if k in live}
+        new = [k for k in live if k not in self.said and ts < live[k]["until"]]
+        if self.saying in live:
+            message = live[self.saying]
+            need = least(message_parts(message), conf, True)
+            up = max(TICK, need) if new else max(conf["msg_for"], need)
+            if ts - self.said[self.saying] < up - 1:
+                return message            # finishes, even if its time runs out
+            self.saying, self.quiet = None, ts
+        self.saying = None
+        if not new:
+            if ts - self.quiet < conf["msg_gap"] - 1 or (
                     slot == self.slot if slot else self._card_busy(ts, conf, deck)):
-                return False
-        if ts >= message["until"]:
-            return False
-        self.said = (message["sent"], ts)
-        return True
+                return None
+            new = [k for k in live if ts < live[k]["until"]]
+            if not new:
+                return None
+        # Oldest new one, or whoever has waited longest.
+        self.saying = min(new, key=lambda k: self.said.get(k, k[1]))
+        self.said[self.saying] = ts
+        return live[self.saying]
 
-    def pick(self, now, clock, deck, race, message=None, conf=None, show=None):
+    def pick(self, now, clock, deck, race, messages=(), conf=None, show=None):
         """(key, parts, still). The sign is only touched when key changes."""
         conf = conf or settings(None)
         clock = (("clock", tuple(clock)), clock, True)
@@ -555,9 +566,10 @@ class Director:
 
         ts = now.timestamp()
         slot = race and (race[0], int(ts // max(60, least(race[1], conf))))
-        if self._message_turn(message, ts, conf, slot, deck):
+        message = self._message_turn(messages, ts, conf, slot, deck)
+        if message:
             self.card, self.clock_at = None, None
-            return (("message", message["sent"], self.said[1]),
+            return (("message", self.saying, self.said[self.saying]),
                     message_parts(message), True)
 
         self.slot = slot
@@ -739,10 +751,8 @@ def choose(n, now, director):
     if n.sign.get("off") or not level_at(n.conf, now):
         return ("off",), signlink.Picture([("white", "")], signlink.blank(signlink.WIDTH)), True
     clock = dim_clock(now) if level_at(n.conf, now) <= DIM_CLOCK else n.clock
-    message = n.sign.get("message")
-    if message and message.get("from") and not n.conf["guests"]:
-        message = None
-    return director.pick(now, clock, n.deck, n.race, message, n.conf, n.show)
+    messages = [m for m in signpage.messages(n.sign) if n.conf["guests"] or not m.get("from")]
+    return director.pick(now, clock, n.deck, n.race, messages, n.conf, n.show)
 
 
 def loop():

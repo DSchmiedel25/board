@@ -152,7 +152,7 @@ def pace():
 def page(token, nonce, err="", sent=False):
     style = signpage.PAGE[signpage.PAGE.index("<style>"):signpage.PAGE.index("</style>") + 8]
     note = ('<p class="err" role="alert">%s</p>' % html.escape(err) if err else
-            '<p class="ok" role="status">Sent! It should be up in about 15 seconds.</p>'
+            '<p class="ok" role="status">Sent! It will be up shortly.</p>'
             if sent else "")
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'

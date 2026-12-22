@@ -26,13 +26,20 @@ STAY = (("5", "5 min"), ("30", "30 min"), ("120", "2 hours"), ("0", "When I clea
 FOREVER = 10 * 365 * 24 * 60
 
 
+def messages(d):
+    """Everyone's messages, one each, oldest first."""
+    return d["messages"] if "messages" in d else [d["message"]] if d.get("message") else []
+
+
 def load():
     try:
         with open(SIGN) as f:
             d = json.load(f)
     except (OSError, ValueError):
         d = {}
-    return {**d, "message": d.get("message"), "countdowns": d.get("countdowns") or []}
+    d["messages"] = messages(d)
+    d.pop("message", None)                # from when there was only one
+    return {**d, "countdowns": d.get("countdowns") or []}
 
 
 @contextmanager
@@ -75,7 +82,11 @@ def post(text, color, minutes, sender="", now=None, who=""):
     now = now or time.time()
     try:
         with changing() as d:
-            d["message"] = {"text": text, "color": color, "sent": now, "until": now + minutes * 60, "from": sender, "who": who}
+            # Theirs replaces their last. Others' stay, bar any long since over.
+            d["messages"] = [m for m in d["messages"] if m.get("from", "") != sender
+                             and m["until"] > now - 600] + [
+                {"text": text, "color": color, "sent": now, "until": now + minutes * 60,
+                 "from": sender, "who": who}]
     except OSError as e:
         return "Could not save: %s" % e
     return ""
@@ -104,6 +115,8 @@ def _handle(form, do):
         return post(text, color_of(form), int(stay) or FOREVER)
     if do in ("guest", "unguest", "night"):
         import guest
+        if do == "unguest":
+            _handle({"name": form.get("name", "")}, "clear")
         return (guest.add(form.get("name", "")) if do == "guest" else
                 guest.remove(form.get("name")) if do == "unguest" else
                 guest.set_night(form.get("name"), form.get("on") == "1"))
@@ -167,7 +180,8 @@ def _handle(form, do):
     if do in ("clear", "remove"):
         with changing() as d:
             if do == "clear":
-                d["message"] = None
+                d["messages"] = [m for m in d["messages"]
+                                 if m.get("from", "") != form.get("name", "")]
             else:
                 d["countdowns"] = [c for c in d["countdowns"] if c["name"] != form.get("name")]
         return ""
@@ -452,7 +466,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <p class="hint">The clock is always there. These take turns with it.</p>
 <div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas>{{CLOCKTIME}}{{CLOCKINKS}}</div>
 {{CARDS}}
-<div class="card"><strong>Messages</strong><p class="hint">A new one shows right away, then keeps coming back until it's erased.</p>{{MSGTIMES}}
+<div class="card"><strong>Messages</strong><p class="hint">A new one shows right away, then keeps coming back until it's erased. If several people send one, they take turns.</p>{{MSGTIMES}}
 <label class="tog"><span>Messages from guests<small>Sent from the links at the bottom of this page.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label></div>
 <label class="tog"><span>Animate the weather icon<small>If the sign shows a play icon instead, turn this off.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
 </section>
@@ -581,13 +595,15 @@ def _guests():
 
 def page(err=""):
     d, now, today = load(), time.time(), dt.date.today()
-    msg, up = d["message"], ""
-    if msg and msg["until"] > now:
+    up = ""
+    for msg in d["messages"]:
+        if msg["until"] <= now:
+            continue
         left = (msg["until"] - now) / 60
         who = "From %s. " % msg["from"] if msg.get("from") else ""
-        up = _item(msg["text"], who + "On the sign until you clear it" if left > 60 * 24 * 365
-                   else who + "On the sign until " + dt.datetime.fromtimestamp(
-                       msg["until"]).strftime("%-I:%M %p"), "clear", "Clear")
+        up += _item(msg["text"], who + "Until you clear it" if left > 60 * 24 * 365
+                    else who + "Erased at " + dt.datetime.fromtimestamp(
+                        msg["until"]).strftime("%-I:%M %p"), "clear", "Clear", msg.get("from", ""))
     rows = ""
     for c in sorted(d["countdowns"], key=lambda c: c["date"]):
         date = dt.date.fromisoformat(c["date"])

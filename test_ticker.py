@@ -221,7 +221,7 @@ class Extras(Base):
             msg = {"text": "DINNER", "color": "red", "sent": start.timestamp(),
                    "until": start.timestamp() + 300}
             for s in range(0, 420, 10):
-                key, parts, still = d.pick(start + dt.timedelta(seconds=s), ticker.clock_parts(31, start + dt.timedelta(seconds=s)), [], None, msg)
+                key, parts, still = d.pick(start + dt.timedelta(seconds=s), ticker.clock_parts(31, start + dt.timedelta(seconds=s)), [], None, [msg])
                 if key != last:
                     got.append(text(parts).strip()[:6])
                     last = key
@@ -233,13 +233,13 @@ class Extras(Base):
                 patch.object(signpage, "SIGN", os.path.join(d, "sign.json")):
             self.assertEqual(signpage.handle({"do": "message", "stay": "0", "color": "red",
                                               "text": "Don\u2019t forget \U0001f996 <b>"}), "")
-            m = signpage.load()["message"]
+            m = signpage.load()["messages"][-1]
             self.assertEqual((m["text"], m["color"]), ("DON'T FORGET <B>", "red"))
             self.assertGreater(m["until"], time.time() + 1e8)
             self.assertIn("DON&#x27;T FORGET &lt;B&gt;", signpage.page())
             self.assertIn("emoji", signpage.handle({"do": "message", "text": "\U0001f996"}))
             self.assertEqual(signpage.handle({"do": "clear"}), "")
-            self.assertIsNone(signpage.load()["message"])
+            self.assertEqual(signpage.load()["messages"], [])
             day = (dt.date.today() + dt.timedelta(days=3)).isoformat()
             for _ in range(2):
                 self.assertEqual(signpage.handle({"do": "countdown", "name": "Trip", "date": day}), "")
@@ -280,7 +280,7 @@ class Settings(Base):
         self.assertEqual(signpage.handle({"do": "settings", "day": "0", "night": "55", "clock": "300", "t_now": "90",
                                           "c_now": "on", "animate": "on"}), "")
         d = signpage.load()
-        self.assertEqual(d["message"]["text"], "HI")
+        self.assertEqual(d["messages"][0]["text"], "HI")
         s = ticker.settings(d)
         self.assertEqual((s["day"], s["night"], s["clock"], s["animate"]), (0, 55, 300, True))
         self.assertEqual((s["secs"]["now"], s["secs"]["stocks"]), (90, 60))
@@ -323,7 +323,7 @@ class Settings(Base):
         for color, own, want in (("custom", "#FF69B4", "#ff69b4"), ("custom", "#000000", "white"),
                                  ("custom", "nope", "white"), ("red", "#ff69b4", "red")):
             signpage.handle({"do": "message", "text": "hi", "color": color, "custom": own})
-            self.assertEqual(signpage.load()["message"]["color"], want)
+            self.assertEqual(signpage.load()["messages"][-1]["color"], want)
         self.assertEqual(signlink.rgb_of("#ff69b4"), (255, 105, 180))
 
     def test_switched_off_cards_stay_off(self):
@@ -369,7 +369,7 @@ class Settings(Base):
                  "sent": self.NOON.timestamp(), "until": self.NOON.timestamp() + 9000}
         d, up = ticker.Director(), 0
         while d.pick(self.NOON + dt.timedelta(seconds=up), [("white", "x")], [], None,
-                     words, conf)[0][0] == "message":
+                     [words], conf)[0][0] == "message":
             up += 10
         self.assertGreaterEqual(up, 2 * signlink.travel([("red", words["text"])]) / 10)
         self.assertEqual(ticker.settings(None)["scrolls"], 2)
@@ -560,7 +560,7 @@ class Guests(unittest.TestCase):
 
     def test_sends_with_limits(self):
         self.assertEqual(self.send("x" * 200, stay="0", color="nope"), "")
-        m = signpage.load()["message"]
+        m = signpage.load()["messages"][-1]
         self.assertEqual((len(m["text"]), m["color"], m["from"]), (60, "white", "Sam"))
         self.assertEqual(m["until"] - m["sent"], 300)
         for _ in range(30):                     # no cooldown
@@ -608,7 +608,7 @@ class Guests(unittest.TestCase):
         self.assertEqual(ask("POST", ok, "text=")[0], 400)
         guest.set_night("Sam", True)
         self.assertEqual(ask("POST", ok, "text=love+you"), (303, "", ok + "?sent"))
-        self.assertEqual(signpage.load()["message"]["text"], "LOVE YOU")
+        self.assertEqual(signpage.load()["messages"][-1]["text"], "LOVE YOU")
         self.assertIn("Sent!", ask("GET", ok + "?sent")[1])
         pv = json.loads(ask("GET", ok + "/preview?text=hi&do=countdown&name=x&date=2030-01-01")[1])
         self.assertEqual((pv["still"], pv["width"] <= 96), (True, True))
@@ -653,7 +653,8 @@ class Messages(Guests):
         d, out = ticker.Director(), []
         for t in range(0, seconds, 10):
             key, parts, _ = d.pick(self.NOON + dt.timedelta(seconds=t), [("white", "x")],
-                                   list(deck), race, message, conf)
+                                   list(deck), race,
+                                   message if isinstance(message, list) else [message], conf)
             if not out or out[-1][0] != key:
                 out.append([key, 0])
             out[-1][1] += 10
@@ -676,6 +677,31 @@ class Messages(Guests):
         self.assertEqual(self.turns(self.message(), conf, 180, deck),
                          [("message", 30), ("clock", 60), ("card", 50), ("message", 30), ("clock", 10)])
 
+    def test_everyone_takes_turns(self):
+        ts = self.NOON.timestamp()
+        three = [{**self.message(), "from": who, "text": who} for who in ("AL", "BO", "CY")]
+        conf, d, got = self.conf(msg_for=60, msg_gap=30), ticker.Director(), []
+        for t in range(0, 600, 10):
+            key, parts, _ = d.pick(self.NOON + dt.timedelta(seconds=t), [("white", "x")],
+                                   [], None, three if t >= 20 else three[:1], conf)
+            who = parts[0][1].strip() if key[0] == "message" else "-"
+            if not got or got[-1][0] != who:
+                got.append([who, 0])
+            got[-1][1] += 10
+        # New ones cut in, each still seen, then it's one at a time.
+        self.assertEqual(got[:9], [["AL", 20], ["BO", 10], ["CY", 60], ["-", 30], ["AL", 60],
+                                   ["-", 30], ["BO", 60], ["-", 30], ["CY", 60]])
+        # One each: theirs replaces their last, and clearing one leaves the rest.
+        for text, who in (("A", "Al"), ("MINE", ""), ("B", "Bo"), ("A2", "Al")):
+            signpage.post(text, "red", 60, who, now=ts)
+        self.assertEqual([m["text"] for m in signpage.load()["messages"]], ["MINE", "B", "A2"])
+        signpage.handle({"do": "clear", "name": "Bo"})
+        self.assertEqual([m["text"] for m in signpage.load()["messages"]], ["MINE", "A2"])
+        signpage.handle({"do": "clear", "name": ""})
+        self.assertEqual([m["text"] for m in signpage.load()["messages"]], ["A2"])
+        self.assertEqual(signpage.messages({"message": three[0]}), three[:1])       # old file
+        self.assertEqual(signpage.messages({"message": None}), [])
+
     def test_erased_but_never_cut_off(self):
         conf = self.conf(msg_for=30, msg_gap=20)
         self.assertEqual(self.turns(self.message(minutes=1), conf, 200),
@@ -695,7 +721,7 @@ class Messages(Guests):
         token, noon = guest.guests()[0]["token"], self.NOON.timestamp()
         for stay, minutes in (("45", 45), ("9999", 120), ("0", 5), ("x", 30), ("", 30)):
             self.assertEqual(guest.send(token, {"text": "hi", "stay": stay}, noon), "")
-            m = signpage.load()["message"]
+            m = signpage.load()["messages"][-1]
             self.assertEqual(m["until"] - m["sent"], minutes * 60)
         self.assertIn('name="stay" min="5" max="120"', guest.page(token, "n"))
 
@@ -705,15 +731,15 @@ class Messages(Guests):
 
         def words():
             guest.send(token, {"text": "hi", "color": "white"}, noon)
-            return "".join(t for _, t in ticker.message_parts(signpage.load()["message"])).strip()
+            return "".join(t for _, t in ticker.message_parts(signpage.load()["messages"][-1])).strip()
         self.assertEqual(words(), "HI")                 # only one person it could be
         guest.add("Jo")
         self.assertEqual(words(), "SAM: HI")
-        parts = ticker.message_parts(signpage.load()["message"])
+        parts = ticker.message_parts(signpage.load()["messages"][-1])
         self.assertNotEqual(parts[0][0], parts[1][0])
         signlink.arrange(parts, True)
         signpage.post("MINE", "red", 5)
-        self.assertEqual(ticker.message_parts(signpage.load()["message"])[0][1].strip(), "MINE")
+        self.assertEqual(ticker.message_parts(signpage.load()["messages"][-1])[0][1].strip(), "MINE")
 
     def test_guests_can_be_turned_off(self):
         guest.add("Sam")

@@ -285,6 +285,7 @@ QUIET = {
     "soon": "Example. Nothing starting within the hour.",
     "freeze": "Example. Shows from 2 PM when a mild day turns freezing.",
     "warning": "Example. No weather alerts right now.",
+    "watch": "Example. No weather watches right now.",
     "playing": "Example. Nothing is playing.",
     "stocks": "Example. No stock data yet.",
     "countdown": "Example. Add a countdown below.",
@@ -309,7 +310,7 @@ def cards_now():
     for key, parts, _ in ticker.all_cards(state, data.get("forecast"),
                                           ticker._file("alerts.json"), now, sign=sign,
                                           stocks=data.get("stocks")):
-        real.setdefault(key[:-2] if key.startswith("countdown") else key, parts)
+        real.setdefault(ticker.base(key), parts)
     spare = ticker.samples(now, ink)
     out = {"clock": signlink.preview(
         ticker.dim_clock(now) if 0 < ticker.level_at(conf, now) <= ticker.DIM

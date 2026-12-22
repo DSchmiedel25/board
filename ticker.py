@@ -88,7 +88,7 @@ SLOTS = {
     "weather.day": ("Days", "white"), "weather.high": ("Highs", "#ff6e00"),
     "weather.low": ("Lows", "#008cff"),
     "soon.text": ("Minutes", None), "freeze.text": ("Low", "cyan"),
-    "warning.text": ("Alert", None),
+    "warning.text": ("Alert", None), "watch.text": ("Watch", "yellow"),
     "playing.label": ("Label", "purple"), "playing.title": ("Title", "white"),
     "playing.sub": ("Episode or year", "cyan"),
     "stocks.label": ("Label", "white"), "stocks.up": ("Up", "green"),
@@ -315,17 +315,50 @@ def playing_parts(jf, ink=INK):
     return parts
 
 
-def warning_parts(doc, now, ink=INK):
+def _alerts(doc, now):
+    """[(name, when it ends)] of what's in effect, worst first, no repeats."""
     if now.timestamp() - ((doc or {}).get("ts") or 0) > ALERTS_OLD:
         return []
-    names = []
+    out = {}
     for a in doc.get("alerts") or []:
         ends = _when(a.get("ends"))
-        name = a["event"].upper()
-        if not (ends and ends < now) and name not in names:
-            names.append(name)
+        if not (ends and ends < now):
+            out.setdefault(a["event"].upper(), ends)
+    return list(out.items())
+
+
+def _is_watch(name):
+    """A watch means maybe, so it gets the small card. Not for tornadoes."""
+    return name.endswith(" WATCH") and "TORNADO" not in name
+
+
+def warning_parts(doc, now, ink=INK):
+    names = [n for n, _ in _alerts(doc, now) if not _is_watch(n)]
     return [(ink("warning.text", "red" if "WARNING" in n else "orange"), n + GAP)
             for n in names[:3]]
+
+
+def watch_parts(name, ends, now, ink=INK):
+    """"WINTER STORM" over "WATCH TO 6 PM WED", small and standing still."""
+    what = name[:-len(" WATCH")].replace("THUNDERSTORM", "T-STORM")
+    until = ""
+    if ends:
+        ends = ends.astimezone(now.tzinfo)
+        until = " TO " + ends.strftime("%-I %p" if ends.date() == now.date() else "%a %-I%p").upper()
+    color = ink("watch.text")
+    parts = [(color, "%s WATCH%s%s" % (what, until, GAP))]
+    for bottom in ("WATCH" + until, "WATCH" + until[:7], "WATCH"):    # or just the day
+        rows = signlink.two_lines(what.center(len(bottom)), bottom.center(len(what)))
+        columns = signlink.ink(rows, signlink.rgb_of(color)) if rows else []
+        if 0 < len(columns) <= signlink.WIDTH:
+            return signlink.Picture(parts, signlink.centered(columns))
+    return parts
+
+
+def watch_cards(doc, now, ink=INK):
+    got = [(n, ends) for n, ends in _alerts(doc, now) if _is_watch(n)][:2]
+    return [("watch %d" % (i + 1), watch_parts(n, ends, now, ink), None)
+            for i, (n, ends) in enumerate(got)]
 
 
 def soon_parts(forecast, now, ink=INK):
@@ -384,6 +417,7 @@ CARDS = [
     ("soon", "Rain or snow soon", True),
     ("freeze", "Freeze tonight", True),
     ("warning", "Weather alerts", True),
+    ("watch", "Weather watches", True),
     ("playing", "Now playing on Jellyfin", True),
     ("stocks", "Biggest stock movers", True),
     ("countdown", "Countdowns", True),
@@ -405,7 +439,7 @@ def least(parts, conf, still=False):
 
 def base(name):
     """"countdown 2" -> "countdown", but "weather 2" is a card of its own."""
-    return "countdown" if name.startswith("countdown") else name
+    return next((k for k in ("countdown", "watch") if name.startswith(k)), name)
 
 
 def settings(sign):
@@ -459,6 +493,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None):
         ("outage", [(ink("outage.text"), "DOWN: %s    " % ", ".join(down[:4]))] if down else [],
          tuple(down)),
         ("warning", warn, tuple(words for _, words in warn)),
+        *watch_cards(alerts, now, ink),
         ("soon", soon_parts(forecast, now, ink), "soon"),
         ("freeze", freeze_parts(forecast, now, ink), None),
         ("now", now_parts(state.get("weather"), now, ink), None),
@@ -496,6 +531,7 @@ def samples(now, ink=INK):
         "weather": week[0], "weather 2": week[1] or week[0],
         "soon": signrain.soon_parts("RAIN", 20, ink("soon.text", "cyan")),
         "freeze": signrain.freeze_parts(28, ink("freeze.text")),
+        "watch": watch_parts("WINTER STORM WATCH", now + dt.timedelta(hours=30), now, ink),
         "warning": [(ink("warning.text", "red"), "WINTER STORM WARNING    ")],
         "playing": playing_parts({"playing": True, "title": "Movie title", "sub": "2024"}, ink),
         "stocks": signstocks.parts({"at": now.timestamp(), "up": [["ABC", 9.4], ["XYZ", 7.1]],

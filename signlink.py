@@ -71,7 +71,7 @@ def packet(serial, content):
 def glyph(ch):
     """32 bytes: a 16x16 cell whose left half holds the letter."""
     rows = bytes.fromhex(GLYPHS[ch])
-    return bytes(4) + b"".join(bytes([r >> 1, 0]) for r in rows) + bytes(4)
+    return bytes(2) + b"".join(bytes([r, 0]) for r in rows) + bytes(2)
 
 
 def shapes(message):
@@ -94,7 +94,7 @@ def flatten(parts):
     """[(color name, text)] -> message, one colour per letter. Cut to fit."""
     message, colors = "", []
     for name, text in parts:
-        for ch in str(text):
+        for ch in str(text).upper():
             message += ch if ch in GLYPHS else "?"
             colors.append(COLORS[name])
     return message[:MAX_CHARS], colors[:MAX_CHARS]

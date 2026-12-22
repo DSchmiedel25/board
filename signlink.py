@@ -32,7 +32,7 @@ import struct
 import sys
 import time
 
-from signfont import GLYPHS, NARROW
+from signfont import GLYPHS, NARROW, SMALL
 
 CTL, DAT = 77, 80                     # characteristic handles on this sign
 MTU = 185
@@ -157,6 +157,47 @@ def compose(parts, slim=True, letter=LETTER, word=WORD):
         out.append(shape)
         if spaces > 1:
             out += _spacer(SECTION)           # before it comes round again
+    return out
+
+
+def two_lines(top, bottom):
+    """Two rows of small text as sixteen rows of dots, or None if a character
+    is missing."""
+    n = max(len(top), len(bottom))
+    out = []
+    for text in (top, bottom):
+        if any(c not in SMALL for c in text):
+            return None
+        cells = [bytes.fromhex(SMALL[c]) for c in text.ljust(n)]
+        out.append(["0".join(format(c[y], "05b") for c in cells) for y in range(7)])
+    return _trim(out[0] + ["0" * len(out[0][0])] * 2 + out[1])
+
+
+def cut(rows, rgb):
+    """Split a wide drawing into shapes the sign will put back together: only
+    at blank columns, and never at a gap of two, which it can't leave."""
+    lit = [any(r[x] == "1" for r in rows) for x in range(len(rows[0]))]
+    best = {len(lit): (0, [])}                # start -> (twos, [(end, blanks)])
+    for a in reversed(range(len(lit))):
+        if not lit[a]:
+            continue
+        for end in range(a + 1, min(a + 16, len(lit)) + 1):
+            if not lit[end - 1] or (end < len(lit) and lit[end]):
+                continue
+            b = next((x for x in range(end, len(lit)) if lit[x]), len(lit))
+            if b in best:
+                twos = best[b][0] + (b - end == 2)
+                plan = [(end, b - end)] + best[b][1]
+                if a not in best or (twos, len(plan)) < (best[a][0], len(best[a][1])):
+                    best[a] = twos, plan
+    if 0 not in best:
+        raise ValueError("nowhere to cut")
+    out, a = [], 0
+    for end, blank in best[0][1]:
+        out.append((rgb, [r[a:end] for r in rows]))
+        a = end + blank
+        if a < len(lit):
+            out += _spacer(blank)
     return out
 
 

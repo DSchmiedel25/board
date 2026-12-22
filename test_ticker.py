@@ -1,11 +1,15 @@
 """Offline checks for the LED sign ticker.  python3 -m unittest test_ticker"""
 import datetime as dt
+import os
 import socket
+import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
 import signlink
+import signpage
 import ticker
 
 NOW = dt.datetime(2026, 12, 21, 22, 0).astimezone()
@@ -180,6 +184,79 @@ class Directing(unittest.TestCase):
         k1 = d.pick(t, 31, [], race)[0]
         k2 = d.pick(t, 31, [], ticker.race_parts(live(flag_state=2), NOW))[0]
         self.assertNotEqual(k1, k2)
+
+
+class Extras(unittest.TestCase):
+    NOON = NOW.replace(hour=12, minute=0)
+
+    def test_countdowns(self):
+        def say(name, date):
+            return text(ticker.countdown_parts(name, date, NOW)).strip()
+        self.assertEqual(say("Christmas", "2026-12-25"), "4 DAYS TO CHRISTMAS")
+        self.assertEqual(say("Christmas", "2026-12-22"), "1 DAY TO CHRISTMAS")
+        self.assertEqual(say("Christmas", "2026-12-21"), "CHRISTMAS IS TODAY!")
+        self.assertEqual(say("Christmas", "2026-12-20"), "")
+        sign = {"countdowns": [{"name": "C", "date": "2027-03-01"},
+                               {"name": "GONE", "date": "2026-01-01"},
+                               {"name": "B", "date": "2027-02-01"},
+                               {"name": "A", "date": "2026-12-25"}]}
+        got = [text(c[1]).strip() for c in ticker.countdown_cards(sign, NOW)]
+        self.assertEqual(got, ["4 DAYS TO A", "42 DAYS TO B"])
+
+    def test_countdown_pictures_come_back_together(self):
+        for name in ("CHRISTMAS", "FINALS", "MIAMI TRIP", "DAYTONA 500", "I", "IT'S ILL"):
+            small = signlink.two_lines("DAYS TO", name)
+            dots = [""] * 16
+            for i, (rgb, rows) in enumerate(signlink.cut(small, (1, 1, 1))):
+                self.assertLessEqual(len(rows[0]), 16)
+                self.assertTrue(any(r[0] == "1" for r in rows) and any(r[-1] == "1" for r in rows))
+                dots = [d + ("0" if i else "") + (r if any(rgb) else "0" * len(r))
+                        for d, r in zip(dots, rows)]
+            if name == "MIAMI TRIP":      # needs a gap of two, so it's a dot off
+                self.assertEqual(abs(len(dots[0]) - len(small[0])), 1)
+            else:
+                self.assertEqual(dots, small, name)
+        self.assertLessEqual(signlink.width(ticker.countdown_parts(
+            "Christmas", "2027-12-25", NOW).shapes), 96)
+        long = ticker.countdown_parts("My very long vacation", "2027-12-25", NOW)
+        self.assertFalse(hasattr(long, "shapes"))
+
+    def test_message_shows_at_any_hour_and_ends(self):
+        for start in (self.NOON, NOW):
+            d, got, last = ticker.Director(), [], None
+            msg = {"text": "DINNER", "color": "red", "sent": start.timestamp(),
+                   "until": start.timestamp() + 300}
+            for s in range(0, 420, 10):
+                key, parts, still = d.pick(start + dt.timedelta(seconds=s), 31, [], None, msg)
+                if key != last:
+                    got.append(text(parts).strip()[:6])
+                    last = key
+            self.assertEqual([g == "DINNER" for g in got],
+                             [True, False, True, False, False], got)
+
+    def test_panel_page(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(signpage, "DATA_DIR", d), \
+                patch.object(signpage, "SIGN", os.path.join(d, "sign.json")):
+            self.assertEqual(signpage.handle({"do": "message", "stay": "0", "color": "red",
+                                              "text": "Don\u2019t forget \U0001f355 <b>"}), "")
+            m = signpage.load()["message"]
+            self.assertEqual((m["text"], m["color"]), ("DON'T FORGET <B>", "red"))
+            self.assertGreater(m["until"], time.time() + 1e8)
+            self.assertIn("DON&#x27;T FORGET &lt;B&gt;", signpage.page())
+            self.assertIn("Emoji", signpage.handle({"do": "message", "text": "\U0001f355"}))
+            self.assertEqual(signpage.handle({"do": "clear"}), "")
+            self.assertIsNone(signpage.load()["message"])
+            day = (dt.date.today() + dt.timedelta(days=3)).isoformat()
+            for _ in range(2):
+                self.assertEqual(signpage.handle({"do": "countdown", "name": "Trip", "date": day}), "")
+            self.assertEqual(len(signpage.load()["countdowns"]), 1)
+            self.assertIn("3 days", signpage.page())
+            for bad in ({"name": "x", "date": "2020-01-01"}, {"name": "x", "date": "?"},
+                        {"name": " ", "date": day}):
+                self.assertTrue(signpage.handle({"do": "countdown", **bad}))
+            signpage.handle({"do": "remove", "name": "TRIP"})
+            self.assertEqual(signpage.load()["countdowns"], [])
+            self.assertNotIn("{{", signpage.page())
 
 
 class Protocol(unittest.TestCase):

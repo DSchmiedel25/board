@@ -34,6 +34,7 @@ except ImportError:
 # the Pixoo rotation this file otherwise manages, and keeping the editor's
 # markup out of here stops one page's bug from taking the other down.
 import layout as _layout
+import signpage as _signpage
 import wallmedia as _wall
 import wallpage as _wallpage
 
@@ -583,6 +584,8 @@ button.ghost{background:var(--sunk);color:var(--dust)}
      wedged into this one. -->
 <div class="sub"><a href="/layout" style="color:var(--sodium)">Wall layout &rarr;</a>
   &nbsp;&middot;&nbsp;
+  <a href="/sign" style="color:var(--sodium)">LED sign &rarr;</a>
+  &nbsp;&middot;&nbsp;
   <a href="/gallery" style="color:var(--sodium)">Gallery &amp; framing &rarr;</a></div>
 
 <div class="wrap">
@@ -974,6 +977,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/layout":
             self._send(_layout.page().encode())
             return
+        if path == "/sign":
+            self._send(_signpage.page().encode())
+            return
         if path == "/homekit/reading":
             # Same URL as the POST, GET instead — lets you confirm a
             # Shortcut actually landed without digging into the Pi's
@@ -995,6 +1001,19 @@ class Handler(BaseHTTPRequestHandler):
 
         if path not in ("/wall/add", "/upload") and n > MAX_SMALL_BODY:
             self._send(b'{"error":"too large"}', "application/json", 413)
+            return
+
+        if path == "/sign":
+            form = dict(parse_qsl(self.rfile.read(n).decode("utf-8", "replace")))
+            err = _signpage.handle(form)
+            if err:
+                self._send(_signpage.page(err).encode(), code=400)
+                return
+            # Redirect, so reloading the page can't send the message again.
+            self.send_response(303)
+            self.send_header("Location", "/sign")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
             return
 
         if path == "/wall/add":

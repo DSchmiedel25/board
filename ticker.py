@@ -12,6 +12,9 @@ weather warnings, now playing, the week's forecast, local dirt tracks, the
 next NASCAR race, Pi-hole. A new outage, warning or stream shows right away.
 At night it's the clock alone, dimmed, unless something breaks.
 
+Messages and countdowns come from the control panel's /sign page, by way of
+sign.json. A message goes up within ten seconds and stays as long as asked.
+
 While a NASCAR race is on, flag, lap and top five replace the cards.
 
 Most of it comes from the state.json board.py already writes, so the sign
@@ -186,6 +189,37 @@ def forecast_parts(doc, now):
         drawn[i:i + 3], signlink._spacer, signlink.WIDTH)) for i in (0, 3)]
 
 
+def countdown_parts(name, date, now):
+    """A big number beside "DAYS TO / CHRISTMAS", or scrolling if it's long."""
+    days = (dt.date.fromisoformat(date) - now.date()).days
+    name = str(name).strip().upper()
+    if days < 0 or not name:
+        return []
+    if days == 0:
+        return [("yellow", name), ("white", " IS TODAY!" + GAP)]
+    unit = "DAY TO" if days == 1 else "DAYS TO"
+    parts = [("orange", "%d " % days), ("white", "%s %s%s" % (unit, name, GAP))]
+    small = signlink.two_lines(unit, name)
+    if small:
+        number = signlink.compose([("orange", str(days))], slim=False)
+        shapes = number + signlink._spacer(5) + signlink.cut(small, signlink.COLORS["white"])
+        side = (signlink.WIDTH - signlink.width(shapes)) // 2
+        if side >= 0:
+            lead = signlink._spacer(side + 1) if side > 1 else []
+            return signlink.Picture(parts, lead + shapes)
+    return parts
+
+
+def countdown_cards(sign, now):
+    """The two nearest dates set on the control panel."""
+    out = []
+    for c in sorted((sign or {}).get("countdowns") or [], key=lambda c: c["date"]):
+        parts = countdown_parts(c["name"], c["date"], now)
+        if parts:
+            out.append(("countdown %d" % (len(out) + 1), parts, None))
+    return out[:2]
+
+
 def playing_parts(jf):
     jf = jf or {}
     if not jf.get("playing") or jf.get("paused"):
@@ -245,7 +279,7 @@ def pihole_parts(ph):
     return [("white", "PI-HOLE "), ("green", "%d%% BLOCKED TODAY    " % round(ph.get("pct") or 0))]
 
 
-def cards(state, forecast, alerts, now):
+def cards(state, forecast, alerts, now, sign=None):
     """[(name, parts, news)] in the order they take turns. news identifies
     something worth interrupting for, or is None."""
     state = state or {}
@@ -264,6 +298,7 @@ def cards(state, forecast, alerts, now):
         ("playing", playing, (state.get("jellyfin") or {}).get("title")),
         ("weather", week[0], None),
         ("weather 2", week[1], None),
+        *countdown_cards(sign, now),
         ("dirt", dirt_parts(state.get("dirt")), None),
         ("nascar", nascar_parts(state.get("nascar"), now), None),
         ("pihole", pihole_parts(state.get("pihole")), None),
@@ -283,7 +318,7 @@ class Director:
         self.slot = self.card = None
         self.news, self.until = None, None
 
-    def pick(self, now, temp, deck, race):
+    def pick(self, now, temp, deck, race, message=None):
         """(key, parts, still). The sign is only touched when key changes."""
         clock = clock_parts(temp, now)
         clock = (("clock", tuple(clock)), clock, True)
@@ -304,6 +339,15 @@ class Director:
         if self.until and now < self.until and self.news[0] in present:
             return ("news", self.news[0], self.until), self.news[1], False
 
+        # Someone typed this and is waiting to see it, so it shows at any hour.
+        # Every third minute is still the clock.
+        if message and message["sent"] <= now.timestamp() < message["until"]:
+            third, part = divmod(int((now.timestamp() - message["sent"]) // 60), 3)
+            if part == 2:
+                return clock
+            return (("message", message["sent"], third),
+                    [(message["color"], message["text"] + GAP)], True)
+
         minute = int(now.timestamp() // 60)
         if race:
             if minute % 3 == 0:
@@ -323,6 +367,8 @@ def _file(name):
     try:
         with open(os.path.join(DATA_DIR, name)) as f:
             return json.load(f)
+    except FileNotFoundError:
+        return None                       # not every board makes every file
     except (OSError, ValueError) as e:
         print("%s: %s" % (name, e), file=sys.stderr)
         return None
@@ -345,7 +391,7 @@ class Sources:
         self.live, self.live_at, self.racing = None, None, False
 
     def look(self, now):
-        """(temp, deck, race) as of now."""
+        """(temp, deck, race, message) as of now."""
         clock = time.monotonic()
         if self.forecast_try is None or clock - self.forecast_try >= (
                 FORECAST_EVERY if self.forecast else 120):
@@ -369,7 +415,9 @@ class Sources:
         stamp = _when(state.get("generated"))
         fresh = stamp and (now - stamp).total_seconds() < STATE_OLD
         temp = (state.get("weather") or {}).get("temp") if fresh else None
-        return temp, cards(state, self.forecast, _file("alerts.json"), now), race
+        sign = _file("sign.json") or {}
+        return (temp, cards(state, self.forecast, _file("alerts.json"), now, sign),
+                race, sign.get("message"))
 
 
 def loop():
@@ -407,7 +455,7 @@ def main():
     if a.loop_:
         return loop()
     now = dt.datetime.now().astimezone()
-    temp, deck, race = Sources().look(now)
+    temp, deck, race, _ = Sources().look(now)
     if a.once_:
         return signlink.show(SIGN_ADDR, clock_parts(temp, now), still=True)
     shown = [("clock", clock_parts(temp, now), None)] + deck

@@ -136,6 +136,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `lifx_jf.py` | Drives a LIFX bulb from Jellyfin now-playing art |
 | `ticker.py` | Clock and info ticker on the Bluetooth LED sign |
 | `signlink.py` / `signfont.py` | Talks to the sign; also puts any text on it |
+| `signpage.py` | The panel's `/sign` page: messages and countdowns |
 | `signweather.py` | Draws three days of weather for the sign |
 | `nextevent.py` | Expands recurring events from a published .ics (Pi) |
 | `nextevent-mac.py` | Reads Calendar.app directly via EventKit (Mac) |
@@ -279,6 +280,8 @@ scrolls for a minute: outages, weather warnings, now playing, the
 forecast (three days at once, held still), dirt tracks, the next NASCAR race, Pi-hole. New outages, warnings and
 streams show right away. A live NASCAR race replaces the cards with flag, lap
 and top five. At night it's a dimmed clock.
+
+Send a message or set a countdown from your phone at `:8081/sign`.
 
 Set `SIGN_ADDR` in `local_config.py`, then:
 

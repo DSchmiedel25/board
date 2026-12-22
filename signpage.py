@@ -1,0 +1,196 @@
+"""
+signpage.py — the control panel's page for the LED sign.
+
+Send a message, or set a countdown. Both go in sign.json, which ticker.py
+reads every ten seconds. This file never talks to the sign itself: Bluetooth
+takes one connection at a time, and that belongs to the ticker.
+"""
+
+import datetime as dt
+import html
+import json
+import os
+import time
+
+from config import DATA_DIR
+from signfont import GLYPHS
+
+SIGN = os.path.join(DATA_DIR, "sign.json")
+MAX_TEXT, MAX_NAME, MAX_COUNTDOWNS = 90, 30, 10
+COLORS = ("white", "red", "orange", "yellow", "green", "cyan", "blue", "purple")
+STAY = (("5", "5 min"), ("30", "30 min"), ("120", "2 hours"), ("0", "Until I clear it"))
+FOREVER = 10 * 365 * 24 * 60
+
+
+def load():
+    try:
+        with open(SIGN) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    return {"message": d.get("message"), "countdowns": d.get("countdowns") or []}
+
+
+def save(d):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    tmp = SIGN + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(d, f)
+    os.replace(tmp, SIGN)
+
+
+def tidy(text, limit):
+    """What the sign can draw: phone punctuation made plain, emoji dropped."""
+    for a, b in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"'),
+                 ("\u2014", "-"), ("\u2013", "-"), ("\u2026", "...")):
+        text = text.replace(a, b)
+    text = "".join(c if c in GLYPHS else " " if c.isspace() else ""
+                   for c in text.upper())
+    return " ".join(text.split())[:limit].strip()
+
+
+def handle(form):
+    """Apply one form. Returns what went wrong, or ""."""
+    d, do = load(), form.get("do")
+    if do == "message":
+        text = tidy(form.get("text", ""), MAX_TEXT)
+        if not text:
+            return "Type a message first. Emoji can't be shown."
+        color = form.get("color") if form.get("color") in COLORS else "white"
+        stay = form.get("stay") if form.get("stay") in dict(STAY) else "5"
+        now = time.time()
+        d["message"] = {"text": text, "color": color, "sent": now,
+                        "until": now + (int(stay) or FOREVER) * 60}
+    elif do == "clear":
+        d["message"] = None
+    elif do == "countdown":
+        name = tidy(form.get("name", ""), MAX_NAME)
+        try:
+            date = dt.date.fromisoformat(form.get("date", ""))
+        except ValueError:
+            return "Pick a date."
+        if not name:
+            return "Give the countdown a name."
+        today = dt.date.today()
+        if date < today:
+            return "That date has already passed."
+        kept = [c for c in d["countdowns"]
+                if c["date"] >= today.isoformat() and c["name"] != name]
+        if len(kept) >= MAX_COUNTDOWNS:
+            return "That's %d countdowns already. Remove one first." % MAX_COUNTDOWNS
+        d["countdowns"] = kept + [{"name": name, "date": date.isoformat()}]
+    elif do == "remove":
+        d["countdowns"] = [c for c in d["countdowns"] if c["name"] != form.get("name")]
+    else:
+        return "Nothing to do."
+    try:
+        save(d)
+    except OSError as e:
+        return "Could not save: %s" % e
+    return ""
+
+
+PAGE = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-title" content="Sign">
+<title>LED sign</title>
+<style>
+:root{--bg:#100f0d;--panel:#1b1917;--sunk:#232120;--rail:#37342f;
+      --dust:#f0ebe0;--slate:#a39b8e;--sodium:#e8b93f;--red:#e8756c}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--dust);font:17px/1.45 system-ui,-apple-system,sans-serif;
+     max-width:560px;margin:0 auto;padding:18px 16px 60px}
+a{color:var(--sodium)}
+h1{font-size:26px;margin:10px 0 18px}
+h2{font-size:18px;margin-bottom:12px}
+section{background:var(--panel);border-radius:14px;padding:16px;margin-bottom:16px}
+label.f,legend{display:block;font-size:15px;color:var(--slate);margin:14px 0 6px}
+legend{margin-top:0}
+fieldset{border:0;margin-top:16px}
+input[type=text],input[type=date]{width:100%;min-height:48px;padding:11px 12px;font:inherit;
+  color:var(--dust);background:var(--sunk);border:1px solid var(--rail);border-radius:10px;
+  color-scheme:dark}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips label{position:relative}
+.chips input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.chips span{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;
+  background:var(--sunk);border:2px solid transparent;border-radius:10px}
+.chips i{width:14px;height:14px;border-radius:50%}
+.chips input:checked+span{border-color:var(--sodium)}
+input:focus-visible,button:focus-visible,.chips input:focus-visible+span{
+  outline:3px solid var(--dust);outline-offset:2px}
+button{width:100%;min-height:50px;margin-top:18px;font:inherit;font-weight:700;
+  color:#12100c;background:var(--sodium);border:0;border-radius:11px;cursor:pointer}
+button.quiet{width:auto;min-height:44px;margin:0;padding:0 14px;font-weight:600;
+  color:var(--dust);background:var(--sunk)}
+.item{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--rail)}
+.item div{flex:1;min-width:0;overflow-wrap:anywhere}
+.item small{display:block;color:var(--slate);font-size:15px}
+.err{color:var(--red);background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
+</style></head><body>
+<a href="/">&larr; Board</a>
+<h1>LED sign</h1>
+{{ERR}}
+<section><h2>Message</h2>{{NOW}}
+<form method="post" action="/sign">
+<input type="hidden" name="do" value="message">
+<label class="f" for="text">Text</label>
+<input type="text" id="text" name="text" maxlength="{{MAX}}" autocomplete="off" required>
+<fieldset><legend>Color</legend><div class="chips">{{COLORS}}</div></fieldset>
+<fieldset><legend>Keep it up for</legend><div class="chips">{{STAY}}</div></fieldset>
+<button>Send to sign</button></form></section>
+<section><h2>Countdowns</h2>{{LIST}}
+<form method="post" action="/sign">
+<input type="hidden" name="do" value="countdown">
+<label class="f" for="name">Name</label>
+<input type="text" id="name" name="name" maxlength="{{MAXNAME}}" autocomplete="off" placeholder="Christmas" required>
+<label class="f" for="date">Date</label>
+<input type="date" id="date" name="date" min="{{TODAY}}" required>
+<button>Add countdown</button></form></section>
+</body></html>"""
+
+SWATCH = {"white": "#fff", "red": "#f00", "orange": "#ff7a1a", "yellow": "#ffd21f",
+          "green": "#0f0", "cyan": "#0ff", "blue": "#4a6bff", "purple": "#a64dff"}
+
+
+def _chips(name, options, chosen):
+    return "".join(
+        '<label><input type="radio" name="%s" value="%s"%s><span>%s%s</span></label>' % (
+            name, value, " checked" if value == chosen else "",
+            '<i style="background:%s"></i>' % SWATCH[value] if value in SWATCH else "",
+            label) for value, label in options)
+
+
+def _item(title, small, do, button, name=""):
+    e = html.escape
+    return ('<div class="item"><div>%s<small>%s</small></div><form method="post" action="/sign">'
+            '<input type="hidden" name="do" value="%s"><input type="hidden" name="name" value="%s">'
+            '<button class="quiet" aria-label="%s %s">%s</button></form></div>' % (
+                e(title), e(small), do, e(name), button, e(title), button))
+
+
+def page(err=""):
+    d, now, today = load(), time.time(), dt.date.today()
+    msg, up = d["message"], ""
+    if msg and msg["until"] > now:
+        left = (msg["until"] - now) / 60
+        up = _item(msg["text"], "On the sign until you clear it" if left > 60 * 24 * 365
+                   else "On the sign until " + dt.datetime.fromtimestamp(
+                       msg["until"]).strftime("%-I:%M %p"), "clear", "Clear")
+    rows = ""
+    for c in sorted(d["countdowns"], key=lambda c: c["date"]):
+        date = dt.date.fromisoformat(c["date"])
+        days = (date - today).days
+        if days >= 0:
+            rows += _item(c["name"], "%s, %s" % (date.strftime("%b %-d, %Y"), {
+                0: "today", 1: "tomorrow"}.get(days, "%d days" % days)),
+                "remove", "Remove", c["name"])
+    out = PAGE
+    for key, value in (
+            ("ERR", '<p class="err" role="alert">%s</p>' % html.escape(err) if err else ""),
+            ("NOW", up), ("LIST", rows), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
+            ("COLORS", _chips("color", [(c, c.capitalize()) for c in COLORS], "white")),
+            ("STAY", _chips("stay", STAY, "30")), ("TODAY", today.isoformat())):
+        out = out.replace("{{%s}}" % key, value)
+    return out

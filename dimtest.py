@@ -26,8 +26,7 @@ def main():
     now = dt.datetime.now().astimezone()
     sign = signpage.load()
     level = ticker.level_at(ticker.settings(sign), now)
-    print("Set to %d%% right now, colors at %d%%, switched %s" % (
-        level, round(100 * ticker.fade_of(level)), "off" if sign.get("off") else "on"))
+    print("Set to %d%% right now, switched %s" % (level, "off" if sign.get("off") else "on"))
     for name, brightness in (("A", 1), ("B", 0)):
         signlink.show(SIGN_ADDR, bars(), still=True, brightness=brightness)
         print("%s: 8 blocks, sign's dimmer at %d. Look for 20 seconds." % (name, brightness),

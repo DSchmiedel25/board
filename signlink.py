@@ -188,6 +188,12 @@ def two_lines(top, bottom):
     return _trim(out[0] + ["0" * len(out[0][0])] * 2 + out[1])
 
 
+def small(text):
+    """One row of small text as seven rows of dots, a dot between characters."""
+    cells = [_trim([format(b, "05b") for b in bytes.fromhex(SMALL[c])]) for c in text]
+    return ["0".join(c[y] for c in cells) for y in range(7)]
+
+
 class Picture(list):
     """Parts, for anything that wants words, that already know how to look.
     frames, if given, are pictures to cycle through; columns is the still one."""
@@ -414,14 +420,8 @@ def preview(parts, still=False, animate=False):
     return {"still": False, "width": max(0, x - 1), "shapes": out, "frames": []}
 
 
-def faded(rgb, fade):
-    """A color with its light turned down. What was lit stays at least a glimmer."""
-    return tuple(max(1, round(v * fade)) if v else 0 for v in rgb)
-
-
-def show(address, parts, still=False, speed=50, brightness=None, tries=4, animate=False, fade=1):
-    """parts = [(color name, text), ...]. Raises OSError if it didn't land.
-    fade below 1 darkens the colors, for going lower than the sign's own dimmer."""
+def show(address, parts, still=False, speed=50, brightness=None, tries=4, animate=False):
+    """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
     columns, shapes = arrange(parts, still)
     if not columns and not shapes:
         raise ValueError("nothing to show")
@@ -429,13 +429,8 @@ def show(address, parts, still=False, speed=50, brightness=None, tries=4, animat
         raise SignError("SIGN_ADDR is not a Bluetooth address: %r" % address)
     if columns:
         frames = getattr(parts, "frames", None) if animate else None
-        pictures = frames or [columns]
-        if fade < 1:
-            pictures = [[[faded(dot, fade) for dot in col] for col in p] for p in pictures]
-        contents = [program(pictures, ms=FRAME_MS if frames else 1000)]
+        contents = [program(frames or [columns], ms=FRAME_MS if frames else 1000)]
     else:
-        if fade < 1:
-            shapes = [(faded(rgb, fade), rows) for rgb, rows in shapes]
         contents = encode(_items(shapes), speed=speed)
     _send(address, contents, brightness, tries)
 

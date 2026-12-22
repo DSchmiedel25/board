@@ -203,7 +203,9 @@ def cards_now():
                                           stocks=data.get("stocks")):
         real.setdefault(key[:-2] if key.startswith("countdown") else key, parts)
     spare = ticker.samples(now, ink)
-    out = {"clock": signlink.preview(ticker.face(state, now, ink), True), "pps": conf["pps"]}
+    out = {"clock": signlink.preview(
+        ticker.dim_clock(now) if 0 < ticker.level_at(conf, now) <= ticker.DIM_CLOCK
+        else ticker.face(state, now, ink), True), "pps": conf["pps"]}
     for key, _, _ in ticker.CARDS:
         parts = real.get(key) or spare[key]
         out[key] = {**signlink.preview(parts, False, animate), "sample": key not in real,
@@ -437,7 +439,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 {{PREVIEW}}<button>Send to sign</button></form></section>
 <form id="settings" method="post" action="/sign">
 <input type="hidden" name="do" value="settings">
-<section><h2>Brightness</h2>{{SLIDERS}}<p class="hint">0% is completely dark.</p><div class="hours">{{NIGHT}}</div>
+<section><h2>Brightness</h2>{{SLIDERS}}<p class="hint">At 5% and under, the clock turns small and red, the dimmest it can go. 0% is completely dark.</p><div class="hours">{{NIGHT}}</div>
 <p class="hint">At night it's just the clock, plus what's playing, messages and alerts.</p></section>
 <section><h2>What's on the sign</h2>
 <p class="hint">The clock is always there. These take turns with it.</p>

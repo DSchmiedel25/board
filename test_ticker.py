@@ -402,25 +402,28 @@ class Settings(Base):
         self.assertIn('id="power" checked', signpage.page())
         self.assertEqual(signpage.handle({"do": "message", "text": "hi"}), "")
 
-    def test_dimmer_than_the_sign_goes(self):
-        self.assertEqual([ticker.fade_of(v) for v in (100, 20, 10, 1)], [1, 1, .5, .05])
-        self.assertEqual(signlink.faded((255, 255, 255), .05), (13, 13, 13))
-        self.assertEqual(signlink.faded((255, 4, 0), .05), (13, 1, 0))
-        sent, real = [], signlink._send
-        signlink._send = lambda a, contents, *r: sent.append(b"".join(contents))
-        self.addCleanup(setattr, signlink, "_send", real)
-        for still in (True, False):
-            for fade in (1, .5):
-                signlink.show("AA:BB:CC:DD:EE:FF", [("white", "HI")], still=still, fade=fade)
-        for full, half in (sent[:2], sent[2:]):
-            self.assertEqual(len(full), len(half))
-            self.assertIn(b"\xff\xff\xff", full)
-            self.assertIn(b"\x80\x80\x80", half)
-            self.assertNotIn(b"\xff\xff\xff", half)
-        conf = ticker.settings({"settings": {"day": 0, "night": 5}})
-        n = ticker.Now([("white", "x")], [], None, {}, conf, None)
-        self.assertEqual(ticker.choose(n, self.NOON, ticker.Director())[0], ("off",))
-        self.assertEqual(ticker.choose(n, self.NOON.replace(hour=23), ticker.Director())[0][0], "clock")
+    def test_dim_clock(self):
+        def up(level, **kw):
+            conf = ticker.settings({"settings": {"day": level}})
+            n = ticker.Now(usual, [], None, kw, conf, None)
+            return ticker.choose(n, self.NOON, ticker.Director())
+        usual = ticker.clock_parts(32, self.NOON, "SNOW")
+        self.assertEqual(up(0)[0], ("off",))
+        self.assertIs(up(6)[1], usual)
+        for level in (1, 5):
+            key, parts, still = up(level)
+            self.assertEqual((key[0], still), ("clock", True))
+            columns, _ = signlink.arrange(parts, still)
+            self.assertEqual(len(columns), 96)
+            self.assertTrue(all(len(c) == 16 for c in columns))
+            self.assertEqual({d for c in columns for d in c}, {(0, 0, 0), (255, 0, 0)})
+
+        def light(parts):
+            return sum(sum(d) for c in signlink.arrange(parts, True)[0] for d in c)
+        self.assertLess(light(up(1)[1]) * 6, light(usual))
+        for h in range(24):                                     # every digit is drawn
+            for m in range(60):
+                ticker.dim_clock(self.NOON.replace(hour=h, minute=m))
 
     def test_night_hours(self):
         def nights(conf):

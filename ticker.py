@@ -60,7 +60,7 @@ SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
-FADE_BELOW = 20                       # % brightness where colors start to darken
+DIM_CLOCK = 5                         # % brightness and under: the small red clock
 SEND_TIME = 3                         # seconds before the sign starts showing it
 SCROLL_TEST = [("white", "SCROLL TEST 1 2 3 4 5")]
 RETRY = 30                            # after the sign couldn't be reached
@@ -691,17 +691,23 @@ def level_at(conf, now):
     return conf["night" if is_night(now, conf) else "day"]
 
 
-def fade_of(level):
-    """The sign's own 1% still lights up a bedroom, so low levels darken the
-    colors as well."""
-    return min(1, level / FADE_BELOW)
+def dim_clock(now):
+    """The sign's lowest brightness still lights up a dark bedroom, and at it any
+    color short of full goes out. So the way to go darker is to light less:
+    small digits, using only the red in each dot."""
+    text = "%d:%02d" % (now.hour % 12 or 12, now.minute)
+    rows = signlink.small(text)
+    rows = ["0" * len(rows[0])] * 4 + rows + ["0" * len(rows[0])] * 5
+    return signlink.Picture([("red", text)],
+                            signlink.centered(signlink.ink(rows, signlink.rgb_of("red"))))
 
 
 def choose(n, now, director):
     """(key, parts, still) for this moment: nothing lit if it's switched off or at 0%."""
     if n.sign.get("off") or not level_at(n.conf, now):
         return ("off",), signlink.Picture([("white", "")], signlink.blank(signlink.WIDTH)), True
-    return director.pick(now, n.clock, n.deck, n.race, n.sign.get("message"), n.conf, n.show)
+    clock = dim_clock(now) if level_at(n.conf, now) <= DIM_CLOCK else n.clock
+    return director.pick(now, clock, n.deck, n.race, n.sign.get("message"), n.conf, n.show)
 
 
 def loop():
@@ -713,13 +719,13 @@ def loop():
             n = sources.look(now)
             key, parts, still = choose(n, now, director)
             key = key + (n.conf["animate"],) if getattr(parts, "frames", None) else key
-            level = max(1, level_at(n.conf, now))
-            fade = fade_of(level)
-            key = key + (fade,)
+            level = level_at(n.conf, now)
+            if level <= DIM_CLOCK:
+                level = 1
             if key != sent:
                 signlink.show(SIGN_ADDR, parts, still=still, speed=SIGN_SPEED,
                               brightness=level if level != lit else None,
-                              animate=n.conf["animate"], fade=fade)
+                              animate=n.conf["animate"])
                 sent, lit = key, level
                 if not still:
                     print("".join(t for _, t in parts), flush=True)

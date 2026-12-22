@@ -39,6 +39,7 @@ import time
 
 import signlink
 import signpage
+import signpages
 import signrain
 import signsky
 import signsplit
@@ -454,11 +455,11 @@ CARDS = [
 
 
 def least(parts, conf, still=False):
-    """Seconds the wanted number of full scrolls takes, plus a little for the sign
+    """Seconds the wanted number of full scrolls, or times through its pages, takes, plus a little for the sign
     to receive it.
     Rounded up to the tens the loop wakes on. 0 for what stands still."""
-    dots = signlink.travel(parts, still)
-    return math.ceil((dots * conf["scrolls"] / conf["pps"] + SEND_TIME) / TICK) * TICK if dots else 0
+    once = getattr(parts, "seconds", 0) or signlink.travel(parts, still) / conf["pps"]
+    return math.ceil((once * conf["scrolls"] + SEND_TIME) / TICK) * TICK if once else 0
 
 
 def base(name):
@@ -475,6 +476,7 @@ def settings(sign):
         v = s.get(key, default)
         return max(low, min(high, int(v))) if isinstance(v, (int, float)) else default
     chosen = s.get("cards") or {}
+    pages = s.get("pages") if isinstance(s.get("pages"), dict) else {}
     share = s.get("split") if isinstance(s.get("split"), dict) else {}
     secs = s.get("secs") if isinstance(s.get("secs"), dict) else {}
 
@@ -499,6 +501,7 @@ def settings(sign):
             "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
             "blink": bool(s.get("blink", True)),
             "animate": bool(s.get("animate", False)),
+            "pages": {k: bool(pages.get(k, False)) for k in signpages.CAN},
             "split": {k: bool(share.get(k, on)) for k, on in signsplit.CAN.items()},
             "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
@@ -507,7 +510,8 @@ def settings(sign):
 def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None):
     """[(key, parts, news)] for everything with something to say, wanted or not.
     news identifies something worth interrupting for, or is None."""
-    ink = Ink(settings(sign)["colors"])
+    conf = settings(sign)
+    ink = Ink(conf["colors"])
     state = state or {}
     stamp = _when(state.get("generated"))
     fresh = bool(stamp and (now - stamp).total_seconds() < STATE_OLD)
@@ -537,7 +541,12 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None):
         ("pihole", pihole_parts(state.get("pihole"), ink), None),
         ("stale", [] if fresh else [("orange", "BOARD NOT UPDATING    ")], None),
     ]
-    return [c for c in out if c[1]]
+    return [(name, styled(name, parts, conf), news) for name, parts, news in out if parts]
+
+
+def styled(name, parts, conf):
+    """The card the way the owner likes it: scrolling, or in pages."""
+    return signpages.turn(parts) if parts and conf["pages"].get(name) else parts
 
 
 def halves(state, forecast, alerts, now, sign=None, stocks=None, news=None):
@@ -839,7 +848,8 @@ class Sources:
         if show and 0 <= now.timestamp() - show["at"] < 600:
             real = {c[0]: c[1] for c in reversed(all_cards(*args, **kw))}
             key = show["card"]
-            parts = [("white", "")] if key == "clock" else real.get(key) or real.get(key + " 1") or samples(now, Ink(conf["colors"])).get(key) or (
+            parts = [("white", "")] if key == "clock" else real.get(key) or real.get(key + " 1") or styled(
+                key, samples(now, Ink(conf["colors"])).get(key), conf) or (
                 SCROLL_TEST if key == "test" else None)
             show = {**show, "parts": parts} if parts else None
         else:

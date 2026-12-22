@@ -944,6 +944,57 @@ class GuestRules(Guests):
         self.assertNotIn('name="stay"', guest.page(self.token, "n"))
         self.assertEqual(self.send(), "")
 
+    def test_wait_and_daily_limit(self):
+        guest.add("Jo")
+        jo = guest.guests()[1]["token"]
+        for _ in range(5):                                       # off unless asked for
+            self.assertEqual(self.send(), "")
+        self.save(on="on", gap="300", daily="3", ends="keep")
+        with signpage.changing() as d:
+            d["messages"] = []
+        with guest.changing() as lst:
+            lst[0].update(count=0, last=0)
+        self.assertEqual(self.send(at=self.noon), "")
+        self.assertIn("another in 5 min", self.send(at=self.noon + 1))
+        self.assertIn("another in 30 sec", self.send(at=self.noon + 270))
+        self.assertEqual(self.send(at=self.noon + 300), "")
+        self.assertEqual(self.send(at=self.noon + 600), "")
+        self.assertIn("all for today", self.send(at=self.noon + 9000))
+        self.assertEqual(guest.send(jo, {"text": "hi"}, self.noon + 9000), "")      # not theirs
+        self.assertEqual(self.send(at=self.noon + 86400), "")                       # a new day
+        g = guest.guests()[0]
+        self.assertEqual(guest.allowance(g, self.noon + 86400), "One message every 5 min. 2 left today.")
+        self.assertIn("One message every", guest.page(self.token, "n"))
+        self.assertNotIn("One message every", guest.page(jo, "n"))
+        self.assertEqual([guest._span(s) for s in (30, 60, 3600, 21600, 5400)],
+                         ["30 sec", "1 min", "1 hr", "6 hr", "1 hr 30 min"])
+        self.save(on="on", gap="7", daily="x")                   # junk changes nothing
+        self.assertEqual((guest.guests()[0]["gap"], guest.guests()[0]["daily"]), (300, 3))
+
+    def test_a_refusal_isnt_counted_and_a_crowd_cant_slip_by(self):
+        self.save(on="on", daily="3")
+        self.send(text="")
+        self.send(at=self.noon + 11 * 3600)                      # asleep
+        self.assertEqual(guest.used(guest.guests()[0], self.noon), 0)
+        got = []
+        crowd = [threading.Thread(target=lambda: got.append(self.send(at=self.noon))) for _ in range(20)]
+        [t.start() for t in crowd]
+        [t.join() for t in crowd]
+        self.assertEqual(got.count(""), 3)
+
+    def test_link_ends(self):
+        self.save(on="on", ends="3600")
+        ends = guest.guests()[0]["ends"]
+        self.assertAlmostEqual(ends, time.time() + 3600, delta=5)
+        self.save(on="on", ends="keep")                          # other changes don't extend it
+        self.assertEqual(guest.guests()[0]["ends"], ends)
+        with guest.changing() as lst:
+            lst[0]["ends"] = int(self.noon)
+        self.assertEqual(self.send(at=self.noon - 1), "")
+        self.assertIn("ended", self.send(at=self.noon))
+        self.save(on="on", ends="0")
+        self.assertEqual(self.send(at=self.noon), "")
+
     def test_new_link(self):
         self.assertEqual(signpage.handle({"do": "renew", "name": "Sam"}), "")
         self.assertIsNone(guest.find(self.token))

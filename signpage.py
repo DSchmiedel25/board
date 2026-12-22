@@ -177,6 +177,12 @@ def _handle(form, do):
         new = {k: k in form for k in ("on", "night", "now", "sign")}
         if form.get("most", "").isdigit():
             new["most"] = int(form["most"])
+        for key, choices in (("gap", GAPS), ("daily", DAILY)):
+            if form.get(key) in {str(v) for v, _ in choices}:
+                new[key] = int(form[key])
+        if form.get("ends") in {str(v) for v, _ in ENDS}:       # or leave it be
+            wait = int(form["ends"])
+            new["ends"] = int(time.time()) + wait if wait else 0
         return guest.set_rules(name, **new)
     if do == "settings":
         import ticker
@@ -448,8 +454,9 @@ OWNER_SCRIPT = r"""
     f.addEventListener("input", e => { if (e.target.type === "range")
       e.target.closest(".sl").querySelector("output").textContent = e.target.value + " min"; });
     f.addEventListener("change", async e => { const b = e.target;
-      if (await send(new FormData(f), "Saved"))
-        f.closest(".guest").querySelector(".state").textContent = f.elements.on.checked ? "" : "Paused";
+      if (await send(new FormData(f), "Saved")){
+        if (b.name === "ends") location.reload();        // it now has a real date
+        else if (b.name === "on") f.closest(".guest").querySelector(".state").textContent = b.checked ? "" : "Paused"; }
       else if (b.type === "checkbox") b.checked = !b.checked; }); });
   document.querySelectorAll("form[data-sure]").forEach(f =>
     f.addEventListener("submit", e => { if (!confirm(f.dataset.sure)) e.preventDefault(); }));
@@ -562,6 +569,8 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 .hint{color:var(--slate);font-size:15px;margin-bottom:8px}
 .guest{padding:12px 0;border-bottom:1px solid var(--rail)}
 .guest .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.pick{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}
+.pick select{min-height:44px;max-width:55%;padding:0 10px;border-radius:10px;border:1px solid var(--rail);background:var(--asphalt);color:inherit;font:inherit}
 .rules .tog{padding:8px 0}.rules .sl{margin-top:12px}
 .state{color:var(--slate);font-size:15px;margin-left:10px}.guest summary{font-weight:400;font-size:15px;color:var(--slate)}
 .guest input[readonly]{margin-top:8px;font-size:15px}
@@ -701,6 +710,19 @@ def _settings(d):
             ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("ANIMATE", " checked" if conf["animate"] else ""))
 
 
+GAPS = ((0, "No wait"), (60, "1 min"), (300, "5 min"), (900, "15 min"), (1800, "30 min"),
+        (3600, "1 hour"), (21600, "6 hours"))
+DAILY = ((0, "No limit"), (1, "1"), (3, "3"), (5, "5"), (10, "10"), (25, "25"), (50, "50"))
+ENDS = ((0, "Never"), (3600, "In 1 hour"), (86400, "In 1 day"), (604800, "In 1 week"),
+        (2592000, "In 30 days"))
+
+
+def _select(name, label, choices, current):
+    return '<label class="pick"><span>%s</span><select name="%s">%s</select></label>' % (
+        label, name, "".join('<option value="%s"%s>%s</option>' % (
+            v, " selected" if v == current else "", words) for v, words in choices))
+
+
 GUEST_RULES = (("on", "Can send messages", "Turning this off takes theirs down. The link still opens."),
                ("night", "Can send at night", ""),
                ("now", "New ones show right away", "Off, they wait for a turn."),
@@ -725,6 +747,15 @@ def _guests():
                 " checked" if can[key] else "") for key, label, more in GUEST_RULES)
         most = _slider("most", "Messages last at most", can["most"], 5, guest.LONGEST, " min", step=5)
         most = most.replace("s_most", "s_most_%d" % n).replace("v_most", "v_most_%d" % n)
+        ends, now, choices = can["ends"], time.time(), ENDS
+        over = bool(ends) and now >= ends
+        if ends:
+            when = dt.datetime.fromtimestamp(ends).strftime("%b %-d, %-I:%M %p")
+            choices = (("keep", ("Ended " if over else "") + when),) + ENDS
+        limits = (_select("gap", "Wait between messages", GAPS, can["gap"])
+                  + _select("daily", "Messages a day", DAILY, can["daily"])
+                  + _select("ends", "Link stops working", choices, "keep" if ends else 0)
+                  + '<p class="hint">Sent today: %d</p>' % guest.used(g, now))
         acts = "".join(
             '<form method="post" action="/sign" data-sure="%s"><input type="hidden" name="do" value="%s">'
             '<input type="hidden" name="name" value="%s"><button class="quiet">%s</button></form>'
@@ -736,8 +767,8 @@ def _guests():
                 '<form class="rules"><input type="hidden" name="do" value="rules">'
                 '<input type="hidden" name="name" value="%s">%s%s</form>'
                 '<div class="acts">%s</div></details></div>' % (
-                    e(g["name"]), "" if can["on"] else "Paused", link,
-                    hashlib.sha256(g["name"].encode()).hexdigest()[:8], e(g["name"]), togs, most, acts))
+                    e(g["name"]), "Ended" if over else "" if can["on"] else "Paused", link,
+                    hashlib.sha256(g["name"].encode()).hexdigest()[:8], e(g["name"]), togs, most + limits, acts))
     return out
 
 

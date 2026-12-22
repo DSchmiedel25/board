@@ -134,6 +134,26 @@ class Cards(Base):
         self.assertEqual(self.deck(alerts=doc)["warning"], "WINTER STORM WARNING    ")
         self.assertNotIn("warning", self.deck(alerts={**doc, "ts": 0}))
 
+    def test_watches_are_small_and_wait_their_turn(self):
+        def cards(*events, hours=5):
+            end = (NOW + dt.timedelta(hours=hours)).isoformat()
+            doc = {"ts": NOW.timestamp(), "alerts": [{"event": e, "ends": end} for e in events]}
+            return {n: (p, news) for n, p, news in ticker.cards(state(), FORECAST, doc, NOW, conf=ALL)}
+        got = cards("Winter Storm Watch", "Flood Watch", "High Wind Watch", "Wind Advisory")
+        self.assertEqual(text(got["warning"][0]), "WIND ADVISORY    ")
+        self.assertEqual([k for k in got if k.startswith("watch")], ["watch 1", "watch 2"])
+        self.assertIsNone(got["watch 1"][1])                      # doesn't interrupt
+        self.assertEqual(ticker.label(("card", "watch 2")), "Weather watches")
+        self.assertIn("warning", cards("Tornado Watch"))          # too serious to be small
+        self.assertNotIn("watch 1", cards("Tornado Watch"))
+        for name in ("Winter Storm", "Flood", "Severe Thunderstorm", "Extreme Cold", "High Wind",
+                     "Lake Effect Snow", "Lakeshore Flood", "Fire Weather", "Tropical Storm"):
+            for hours in (1, 30, 40):
+                parts = cards(name + " Watch", hours=hours)["watch 1"][0]
+                self.assertPicture(signlink.arrange(parts)[0])
+        parts = ticker.watch_parts("SOME VERY LONG KIND OF THING WATCH", None, NOW)
+        self.assertGreater(signlink.travel(parts), 96)            # scrolls instead
+
     def test_missing_everything(self):
         self.assertEqual([c[0] for c in ticker.cards(None, None, None, NOW, conf=ALL)], ["stale"])
 
@@ -271,7 +291,7 @@ class Settings(Base):
     def test_defaults_and_nonsense(self):
         s = ticker.settings(None)
         self.assertEqual([k for k, on in s["cards"].items() if on],
-                         ["now", "weather", "soon", "freeze", "warning", "playing", "stocks", "countdown", "outage"])
+                         ["now", "weather", "soon", "freeze", "warning", "watch", "playing", "stocks", "countdown", "outage"])
         bad = ticker.settings({"settings": {"day": 900, "night": "x", "clock": 0, "cards": None,
                                             "secs": {"now": 9999, "stocks": "x"}}})
         self.assertEqual((bad["day"], bad["night"], bad["clock"]), (100, 10, 10))

@@ -143,6 +143,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signweather.py` | Draws three days of weather for the sign |
 | `signsky.py` | Weather right now, with an icon that can move |
 | `signtimer.py` / `signrain.py` | Kitchen timers, and rain or a freeze on the way |
+| `signsplit.py` | Two smaller cards sharing the LED sign |
 | `signstocks.py` | The day's biggest stock movers |
 | `nextevent.py` | Expands recurring events from a published .ics (Pi) |
 | `nextevent-mac.py` | Reads Calendar.app directly via EventKit (Mac) |

@@ -41,6 +41,7 @@ import signlink
 import signpage
 import signrain
 import signsky
+import signsplit
 import signstocks
 import signtimer
 import signweather
@@ -269,9 +270,12 @@ def forecast_parts(doc, now, ink=INK):
         words.append((color, "%s %d/%d %s%s" % (
             name, hi, lo, word + (" %d%%" % pct if wet and pct else ""), GAP)))
     colors = [signlink.rgb_of(ink("weather." + k)) for k in ("day", "high", "low")]
-    return [signlink.Picture(words[i:i + 3], *(
+    out = [signlink.Picture(words[i:i + 3], *(
         signweather.draw(drawn[i:i + 3], colors),
         [signweather.draw(drawn[i:i + 3], colors, f) for f in range(4)])) for i in (0, 3)]
+    if drawn:                             # for when it shares the sign
+        out[0].days = lambda n, f=None: [signweather._day(*d, colors, f) for d in drawn[:n]]
+    return out
 
 
 def countdown_parts(name, date, now, ink=INK):
@@ -438,7 +442,8 @@ def least(parts, conf, still=False):
 
 
 def base(name):
-    """"countdown 2" -> "countdown", but "weather 2" is a card of its own."""
+    """"countdown 2" -> "countdown" and "weather+watch 1" -> "weather", but "weather 2" is a card of its own."""
+    name = name.split("+")[0]             # two sharing go by the first
     return next((k for k in ("countdown", "watch") if name.startswith(k)), name)
 
 
@@ -450,6 +455,7 @@ def settings(sign):
         v = s.get(key, default)
         return max(low, min(high, int(v))) if isinstance(v, (int, float)) else default
     chosen = s.get("cards") or {}
+    share = s.get("split") if isinstance(s.get("split"), dict) else {}
     secs = s.get("secs") if isinstance(s.get("secs"), dict) else {}
 
     def seconds(key):
@@ -473,6 +479,7 @@ def settings(sign):
             "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
             "blink": bool(s.get("blink", True)),
             "animate": bool(s.get("animate", False)),
+            "split": {k: bool(share.get(k, on)) for k, on in signsplit.CAN.items()},
             "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
 
@@ -512,10 +519,43 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None):
     return [c for c in out if c[1]]
 
 
+def halves(state, forecast, alerts, now, sign=None, stocks=None):
+    """{card name: a short version, or None if it won't go in half the sign}."""
+    ink, state, small = Ink(settings(sign)["colors"]), state or {}, signsplit.small
+    out = {"watch %d" % (i + 1): signsplit.watch(n, ink("watch.text")) for i, (n, _) in enumerate(
+        x for x in _alerts(alerts, now) if _is_watch(x[0]))}
+    low = signrain.freezing(forecast, now)
+    if low is not None:
+        out["freeze"] = small("FREEZE", "%d\u00b0" % low, ink("freeze.text"))
+    moved = [(abs(p), s, p) for k in ("up", "down") for s, p in (stocks or {}).get(k) or []]
+    if moved:
+        _, name, p = max(moved)
+        out["stocks"] = small(name, "%+.1f%%" % p, ink("stocks.up" if p > 0 else "stocks.down"))
+    dates = sorted((sign or {}).get("countdowns") or [], key=lambda c: c["date"])
+    for i, c in enumerate([c for c in dates if c["date"] >= now.strftime("%Y-%m-%d")][:2]):
+        days = (dt.date.fromisoformat(c["date"]) - now.date()).days
+        out["countdown %d" % (i + 1)] = small(c["name"], "%d DAY%s" % (days, "S" * (days != 1))
+                                              if days else "TODAY", ink("countdown.name"))
+    races = [(t, r) for r in (state.get("nascar") or {}).get("rows") or [] if (t := _race_time(r, now))]
+    if races:
+        t, r = min(races, key=lambda x: x[0])
+        out["nascar"] = small(r["label"], _countdown(t, now), ink("nascar.days"))
+    if (state.get("pihole") or {}).get("total"):
+        out["pihole"] = small("PI-HOLE", "%d%%" % round(state["pihole"].get("pct") or 0),
+                              ink("pihole.text"))
+    return out
+
+
 def cards(*args, conf=None, **kw):
-    """The ones that are switched on."""
-    on = (conf or settings(kw.get("sign")))["cards"]
-    return [c for c in all_cards(*args, **kw) if on.get(base(c[0]), True)]
+    """The ones that are switched on, two to a screen where they may share."""
+    conf = conf or settings(kw.get("sign"))
+    deck = [c for c in all_cards(*args, **kw) if conf["cards"].get(base(c[0]), True)]
+    share = conf.get("split") or {}
+    if not any(share.values()):
+        return deck
+    short = {k: v for k, v in halves(*args, **kw).items() if share.get(base(k))}
+    days = next((getattr(p, "days", None) for n, p, _ in deck if n == "weather"), None)
+    return signsplit.pair(deck, short, days if share.get("weather") else None)
 
 
 def samples(now, ink=INK):
@@ -888,9 +928,9 @@ def label(key):
     """What's on, in words, for the settings page."""
     kind = key[0]
     if kind in ("card", "news", "show"):
-        name = base(key[1])
-        return {**{k: words for k, words, _ in CARDS}, "test": "Scroll test",
-                "stale": "Board not updating"}.get(name, name)
+        known = {**{k: words for k, words, _ in CARDS}, "test": "Scroll test",
+                 "stale": "Board not updating"}
+        return " and ".join(known.get(base(n), n) for n in key[1].split("+"))
     if kind == "message":
         who = key[1][0]
         return "Message from %s" % who if who else "Your message"

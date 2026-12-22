@@ -212,6 +212,9 @@ def _handle(form, do):
         for key in ("msg_for", "msg_gap"):
             if form.get(key, "").isdigit():
                 new[key], new["guests"] = int(form[key]), "guests" in form
+        if "has_split" in form:
+            import signsplit
+            new["split"] = {k: "h_" + k in form for k in signsplit.CAN}
         if "has_blink" in form:
             new["blink"] = "blink" in form
         for key in ("from", "to"):
@@ -315,6 +318,13 @@ def cards_now():
     out = {"clock": signlink.preview(
         ticker.dim_clock(now) if 0 < ticker.level_at(conf, now) <= ticker.DIM
         else ticker.ticking(ticker.face(state, now, ink), now, conf), True, animate), "pps": conf["pps"]}
+    both = [c for c in ticker.cards(state, data.get("forecast"), ticker._file("alerts.json"), now,
+                                    sign=sign, stocks=data.get("stocks"), conf=conf) if "+" in c[0]]
+    import signsplit
+    example = signsplit.pair([("weather", spare["weather"], None), ("watch 1", spare["watch"], None)],
+                             {"watch 1": signsplit.watch("WINTER STORM WATCH", ink("watch.text"))},
+                             spare["weather"].days)
+    out["split"] = {**signlink.preview((both or example)[0][1], False, animate), "sample": not both}
     for key, _, _ in ticker.CARDS:
         parts = real.get(key) or spare[key]
         out[key] = {**signlink.preview(parts, False, animate), "sample": key not in real,
@@ -627,6 +637,12 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <section><details id="d_cards"><summary><h2>What's on the sign</h2></summary>
 <p class="hint">The clock is always there. These take turns with it.</p>
 <div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><input type="hidden" name="has_blink" value="1"><label class="tog"><span>Blinking colon</span><input type="checkbox" name="blink"{{BLINK}}></label><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div>
+<div class="card"><strong>Split screen</strong>
+<p class="hint">Less important cards can share the sign, two at a time. If only one has something to show, it gets the whole sign.</p>
+<canvas width="768" height="128" data-card="split" role="img" aria-label="Split screen preview"></canvas>
+<span class="hint" id="n_split" hidden>Example. Nothing is sharing right now.</span>
+<details id="d_c_split"><summary>Cards that can share</summary><input type="hidden" name="has_split" value="1">{{SPLIT}}
+<p class="hint">Stocks show just the biggest mover. Two together stay up for the first one's time.</p></details></div>
 {{CARDS}}
 <div class="card"><strong>Messages</strong><p class="hint">A new one shows right away, then keeps coming back until it's erased. If several people send one, they take turns.</p>{{MSGTIMES}}
 <label class="tog"><span>Messages from guests<small>The switch for everyone. Each person has their own under Guest links.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label></div>
@@ -729,7 +745,9 @@ def _settings(d):
             ("MSGTIMES", _slider("msg_for", "Shows for", conf["msg_for"], 10, 300, step=10)
              + _slider("msg_gap", "Time between showings", conf["msg_gap"], 10, 1800, step=10)),
             ("PPS", "%g" % conf["pps"]),
-            ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("BLINK", " checked" if conf["blink"] else ""), ("ANIMATE", " checked" if conf["animate"] else ""))
+            ("SCROLLS", _slider("scrolls", "Full scrolls, at least", conf["scrolls"], 1, 4, " ")), ("SPLIT", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="h_%s"%s></label>' % (
+                dict((k, words) for k, words, _ in ticker.CARDS)[k], k, " checked" if on else "")
+                for k, on in conf["split"].items())), ("BLINK", " checked" if conf["blink"] else ""), ("ANIMATE", " checked" if conf["animate"] else ""))
 
 
 GAPS = ((0, "No wait"), (60, "1 min"), (300, "5 min"), (900, "15 min"), (1800, "30 min"),

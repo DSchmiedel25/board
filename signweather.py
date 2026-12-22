@@ -128,19 +128,45 @@ def _number(n):
     return [".".join(g[y] for g in glyphs) for y in range(7)]
 
 
-def _day(name, icon, hi, lo, colors):
+def moving(word, f):
+    """The icon's rows in frame f of 4."""
+    g = [list(r) for r in ICONS[word].split()]
+    if word in ("SUNNY", "PARTLY SUNNY", "SNOW"):     # rays or tips take turns
+        cx, cy = (3, 3) if word == "PARTLY SUNNY" else (5, 4)
+        for y, row in enumerate(g):
+            for x, c in enumerate(row):
+                if c in "OC" and (x == cx or y == cy) == bool(f % 2):
+                    row[x] = "."
+    elif word in ("CLOUDY", "FOG"):                   # drifting
+        for y, row in enumerate(g):
+            by = (0, 1, 0, -1)[f] * (-1 if word == "FOG" and y % 4 == 1 else 1)
+            g[y] = [row[x - by] if 0 <= x - by < 11 else "." for x in range(11)]
+    else:                                             # falling
+        for y in range(6, 9):
+            g[y] = [c if c == "Y" else "." for c in g[y]]
+            for n, (x, start) in enumerate(((1, 0), (4, 2), (7, 1), (10, 3))):
+                if g[y][x] == "." and (y - 6 - f - start) % 4 < (1 if word == "ICE" else 2):
+                    g[y][x] = "C" if word == "ICE" and n % 2 else "B"
+        if f == 3:                                    # between flashes
+            g = [["." if c == "Y" and y > 4 else "S" if c == "Y" else c for c in row]
+                 for y, row in enumerate(g)]
+    return ["".join(row) for row in g]
+
+
+def _day(name, icon, hi, lo, colors, f=None):
     high, low = _number(hi), _number(lo)
     wide = max(len(high[0]), len(low[0]))
-    left = (signlink.ink(_name(name) + ["." * 11] * 2 + ICONS[icon].split(),
+    left = (signlink.ink(_name(name) + ["." * 11] * 2 + (ICONS[icon].split() if f is None else moving(icon, f)),
                          {**PALETTE, "1": colors[0]}))
     temps = ([r.rjust(wide, ".") for r in high] + ["." * wide] * 2
              + [r.rjust(wide, ".").replace("1", "2") for r in low])
     return left + signlink.blank(GAP) + signlink.ink(temps, {"1": colors[1], "2": colors[2]})
 
 
-def draw(days, colors=(NAME, HIGH, LOW)):
-    """days = [(name, icon, hi, lo), ...], up to three -> a full picture."""
-    blocks = [_day(*d, colors) for d in days]
+def draw(days, colors=(NAME, HIGH, LOW), f=None):
+    """days = [(name, icon, hi, lo), ...], up to three -> a full picture. f picks
+    one of 4 frames with the icons moving."""
+    blocks = [_day(*d, colors, f) for d in days]
     room = signlink.WIDTH - sum(map(len, blocks))
     out = []
     for i, block in enumerate(blocks):

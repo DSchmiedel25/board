@@ -13,7 +13,9 @@ from unittest.mock import patch
 import guest
 import signlink
 import signpage
+import signrain
 import signstocks
+import signtimer
 import signweather
 import ticker
 
@@ -268,7 +270,7 @@ class Settings(Base):
     def test_defaults_and_nonsense(self):
         s = ticker.settings(None)
         self.assertEqual([k for k, on in s["cards"].items() if on],
-                         ["now", "weather", "warning", "playing", "stocks", "countdown", "outage"])
+                         ["now", "weather", "soon", "freeze", "warning", "playing", "stocks", "countdown", "outage"])
         bad = ticker.settings({"settings": {"day": 900, "night": "x", "clock": 0, "cards": None,
                                             "secs": {"now": 9999, "stocks": "x"}}})
         self.assertEqual((bad["day"], bad["night"], bad["clock"]), (100, 10, 10))
@@ -278,14 +280,15 @@ class Settings(Base):
     def test_saving_keeps_everything_else(self):
         signpage.handle({"do": "message", "text": "hi"})
         self.assertEqual(signpage.handle({"do": "settings", "day": "0", "night": "55", "clock": "300", "t_now": "90",
-                                          "c_now": "on", "animate": "on"}), "")
+                                          "c_now": "on", "animate": "on", **{
+                                              "t_" + k: "60" for k, _, _ in ticker.CARDS if k not in ("now", "soon")}}), "")
         d = signpage.load()
         self.assertEqual(d["messages"][0]["text"], "HI")
         s = ticker.settings(d)
         self.assertEqual((s["day"], s["night"], s["clock"], s["animate"]), (0, 55, 300, True))
         self.assertEqual((s["secs"]["now"], s["secs"]["stocks"]), (90, 60))
         self.assertIn("1 min 30 sec", signpage.page())
-        self.assertEqual([k for k, on in s["cards"].items() if on], ["now"])
+        self.assertEqual([k for k, on in s["cards"].items() if on], ["now", "soon"])   # soon: wasn't on the page
         self.assertIn("55%", signpage.page())
         self.assertNotIn("{{", signpage.page())
 
@@ -760,6 +763,173 @@ class Messages(Guests):
         self.assertIn("turned off", guest.send(token, {"text": "hi"}, noon))
         signpage.post("MINE", "white", 5, now=noon)
         self.assertEqual(up(), "message")
+
+
+class Timers(Base):
+    NOON = dt.datetime(2026, 12, 21, 12).astimezone()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for mod, name, value in ((signpage, "DATA_DIR", tmp.name), (ticker, "DATA_DIR", tmp.name),
+                                 (signpage, "SIGN", os.path.join(tmp.name, "sign.json"))):
+            p = patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def up(self, seconds, timers, level=50, **sign):
+        conf = ticker.settings({"settings": {"day": level}})
+        now = self.NOON + dt.timedelta(seconds=seconds)
+        n = ticker.Now([("white", "x")], [], None, {"timers": timers, **sign}, conf, None)
+        return ticker.choose(n, now, ticker.Director())
+
+    def timer(self, secs=600, name="PIZZA"):
+        return {"id": "a", "name": name, "secs": secs, "ends": self.NOON.timestamp() + secs}
+
+    def test_from_start_to_dismissed(self):
+        t = [self.timer()]
+        for at, want in ((0, "12:00    10 MIN"), (1, "12:00    10 MIN"), (60, "12:01    9 MIN"),
+                         (539, "12:08    2 MIN"), (540, "PIZZA 1:00"), (551, "PIZZA 0:50"),
+                         (595, "PIZZA 0:10"), (600, "TIME'S UP PIZZA"), (715, "TIME'S UP PIZZA")):
+            key, parts, still = self.up(at, t)
+            self.assertEqual((text(parts), still), (want, True), at)
+            self.assertPicture(signlink.arrange(parts, True)[0])
+            self.assertIn(ticker.label(key), ("Clock", "Timer"))
+        self.assertEqual(text(self.up(721, t)[1]), "x")
+        self.assertNotEqual(self.up(600, t)[0], self.up(605, t)[0])          # it flashes
+        self.assertEqual(self.up(600, t, off=True)[0], ("off",))
+
+    def test_fits_and_dims(self):
+        for name in ("", "W" * signtimer.MAX_NAME):
+            for secs in (30, 60, 61, 5999, 36000):
+                for hour in (1, 10, 12):
+                    t = {**self.timer(secs, name)}
+                    now = self.NOON.replace(hour=hour, minute=58)
+                    t["ends"] = now.timestamp() + secs
+                    got = signtimer.takeover(t, now.timestamp())
+                    self.assertPicture((got[1] if got else signtimer.beside(t, now)).columns)
+        for at in (0, 550, 600, 605):
+            columns, _ = signlink.arrange(self.up(at, [self.timer()], level=3)[1], True)
+            self.assertEqual({d for c in columns for d in c}, {(0, 0, 0), (255, 0, 0)})
+
+    def test_wakes_when_it_matters(self):
+        ts = self.NOON.timestamp()
+        for left, most in ((600, 10), (63, 3), (57, 7), (4, 4), (-1, 5)):
+            sign = {"timers": [{**self.timer(), "ends": ts + left}]}
+            self.assertLessEqual(signtimer.wake(sign, ts, 10), most + .1)
+            self.assertGreater(signtimer.wake(sign, ts, 10), 0)
+        self.assertAlmostEqual(signtimer.wake({}, ts, 10), 10.05)
+
+    def test_from_the_page(self):
+        with patch.object(ticker, "level_at", return_value=50):
+            for bad in ("", "x", "0", "601", "nan", "inf"):
+                self.assertTrue(signpage.handle({"do": "timer", "minutes": bad}), bad)
+            self.assertEqual(signpage.handle({"do": "timer", "minutes": "5",
+                                              "name": "Pizza \U0001f355 in oven"}), "")
+            got = json.loads(signpage.now_up())["timers"]
+            self.assertEqual([t["name"] for t in got], ["PIZZA IN"])
+            for _ in range(2):
+                self.assertEqual(signpage.handle({"do": "timer", "minutes": "10"}), "")
+            self.assertIn("Cancel one", signpage.handle({"do": "timer", "minutes": "10"}))
+            signpage.handle({"do": "untimer", "id": got[0]["id"]})
+            self.assertEqual(len(json.loads(signpage.now_up())["timers"]), 2)
+        with signpage.changing() as d:                   # one's done: Clock dismisses it
+            d["timers"][0]["ends"] = d["timers"][0]["ends"] - 610
+        self.assertEqual(signpage.handle({"do": "show", "card": "clock"}), "")
+        self.assertEqual(len(signpage.load()["timers"]), 1)
+        with patch.object(ticker, "level_at", return_value=0):
+            self.assertIn("0%", signpage.handle({"do": "timer", "minutes": "5"}))
+
+    def test_what_the_page_says_is_up(self):
+        def label():
+            return json.loads(signpage.now_up())["label"]
+        ticker._save("signnow.json", {"at": time.time(), "label": "Clock", "pic": {}})
+        self.assertEqual(label(), "Clock")
+        ticker._save("signnow.json", {"at": time.time() - 9999, "label": "Clock"})
+        self.assertIn("isn't updating", label())
+        ticker._save("signnow.json", {"at": time.time(), "lost": True})
+        self.assertIn("reach", label())
+        signpage.handle({"do": "power", "on": "0"})
+        self.assertEqual(label(), "Off")
+
+    def test_clock_button_drops_whats_up(self):
+        conf, d, at = ticker.settings(None), ticker.Director(), self.NOON
+        deck = [("outage", [("red", "DOWN")], ("a",))]
+
+        def up(s, deck=deck, messages=(), back=None):
+            show = {"card": "clock", "at": at.timestamp() + back, "parts": []} if back else None
+            return d.pick(at + dt.timedelta(seconds=s), [("white", "x")], deck, None,
+                          messages, conf, show)[0][0]
+        self.assertEqual(up(0), "news")
+        self.assertEqual(up(10, back=5), "clock")
+        new = deck + [("warning", [("red", "STORM")], ("b",))]
+        self.assertEqual(up(20, new, back=5), "news")          # a new alert still gets in
+        m = {"text": "HI", "color": "red", "sent": at.timestamp() + 200, "until": 9e9}
+        self.assertEqual(up(200, new, back=195), "clock")
+        self.assertEqual(up(210, new, [m], back=195), "message")
+
+
+class Rain(Base):
+    NOON = dt.datetime(2026, 12, 21, 12, 5).astimezone()
+
+    def doc(self, wet, code=73, **kw):
+        """wet: rain in each quarter hour from noon."""
+        base = dt.datetime(2026, 12, 21, 12)
+        times = [(base + dt.timedelta(minutes=15 * (i + 1))).isoformat()[:16] for i in range(len(wet))]
+        return {"minutely_15": {"time": times, "precipitation": wet,
+                                "weather_code": [code] * len(wet)}, **kw}
+
+    def test_soon(self):
+        def soon(wet, now=self.NOON, **kw):
+            return signrain.coming(self.doc(wet, **kw), now, ticker.sky)
+        self.assertEqual(soon([0, 0, .5, .5, 0]), ("SNOW", 25))
+        self.assertEqual(soon([0, .5, .5], code=3), ("RAIN", 10))
+        self.assertIsNone(soon([.5, .5, .5]))                       # already falling
+        self.assertIsNone(soon([0, 0, .5, 0, 0]))                   # a passing drop
+        self.assertIsNone(soon([0] * 6 + [1, 1]))                   # over an hour off
+        self.assertIsNone(soon([0, 1, 1], now=self.NOON - dt.timedelta(hours=1)))
+        for bad in (None, {}, {"minutely_15": {}}, self.doc([None, None])):
+            self.assertIsNone(signrain.coming(bad, self.NOON, ticker.sky))
+        for word in ("RAIN", "SNOW", "ICE", "STORMS"):
+            for m in (5, 60):
+                self.assertPicture(signrain.soon_parts(word, m, "cyan").columns)
+
+    def test_freeze(self):
+        def low(temps, high, hour=18):
+            times = [(dt.datetime(2026, 12, 21, hour) + dt.timedelta(hours=i)).isoformat()[:16]
+                     for i in range(len(temps))]
+            return signrain.freezing({"hourly": {"time": times, "temperature_2m": temps},
+                                      "daily": {"time": ["2026-12-21"], "temperature_2m_max": [high]}},
+                                     dt.datetime(2026, 12, 21, hour).astimezone())
+        self.assertEqual(low([45, 38, 30.4, 28.2, 33], 52), 28)
+        self.assertIsNone(low([45, 38, 34], 52))
+        self.assertIsNone(low([30, 25, 20], 31))                    # cold all day: no news
+        self.assertIsNone(low([45, 30], 52, hour=9))
+        self.assertPicture(signrain.freeze_parts(-12, "cyan").columns)
+
+    def test_interrupts_once_but_not_at_night(self):
+        doc = self.doc([0, 0, 1, 1])
+        parts = {n: (p, news) for n, p, news in ticker.cards(state(), doc, None, self.NOON, conf=ALL)}
+        self.assertEqual(text(parts["soon"][0]), "SNOW IN 25 MIN    ")
+        conf = ticker.settings(None)
+        for hour, want in ((12, "news"), (2, "clock")):
+            d, now = ticker.Director(), self.NOON.replace(hour=hour)
+            d.pick(now, [("white", "x")], [], None, conf=conf)
+            got = d.pick(now, [("white", "x")], [("soon", *parts["soon"])], None, conf=conf)
+            self.assertEqual(got[0][0], want)
+
+
+class Moving(Base):
+    def test_forecast_icons_move_in_place(self):
+        for word in signweather.ICONS:
+            got = [signweather.moving(word, f) for f in range(4)]
+            for rows in got:
+                self.assertEqual((len(rows), {len(r) for r in rows}), (9, {11}), word)
+            self.assertGreater(len({tuple(r) for r in got}), 1, word)
+        for card in ticker.forecast_parts(FORECAST, NOW):
+            self.assertEqual(len(card.frames), 4)
+            for f in card.frames:
+                self.assertPicture(f)
 
 
 class Protocol(Base):

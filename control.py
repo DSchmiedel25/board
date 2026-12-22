@@ -983,6 +983,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/sign/cards":
             self._send(_signpage.cards_now().encode(), "application/json")
             return
+        if path == "/sign/now":
+            self._send(_signpage.now_up().encode(), "application/json")
+            return
         if path == "/sign/preview":
             form = dict(parse_qsl(self.path.partition("?")[2]))
             self._send(_signpage.preview(form).encode(), "application/json")

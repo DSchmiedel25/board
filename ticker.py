@@ -39,8 +39,10 @@ import time
 
 import signlink
 import signpage
+import signrain
 import signsky
 import signstocks
+import signtimer
 import signweather
 from config import (DATA_DIR, JELLYFIN_KEY, JELLYFIN_URL, JELLYFIN_USER, LAT, LON, NIGHT_END, NIGHT_START, SIGN_ADDR,
                     SIGN_BRIGHTNESS, SIGN_CARD_EVERY, SIGN_DOTS_A_SECOND, SIGN_NIGHT_BRIGHTNESS,
@@ -52,6 +54,8 @@ FORECAST_URL = (
     f"?latitude={LAT}&longitude={LON}"
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
     "precipitation_probability_max"
+    "&minutely_15=precipitation,weather_code&forecast_minutely_15=12"
+    "&hourly=temperature_2m&forecast_hours=20"
     "&temperature_unit=fahrenheit&timezone=auto&forecast_days=7"
 )
 RACE = 3                              # run_type: 1 practice, 2 qualifying
@@ -61,11 +65,11 @@ SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
-DIM_CLOCK = 5                         # % brightness and under: the small red clock
+DIM = 5                               # % brightness and under: small red letters
 SEND_TIME = 3                         # seconds before the sign starts showing it
 SCROLL_TEST = [("white", "SCROLL TEST 1 2 3 4 5")]
 RETRY = 30                            # after the sign couldn't be reached
-FORECAST_EVERY, FORECAST_OLD = 1800, 6 * 3600
+FORECAST_EVERY, FORECAST_OLD = 900, 6 * 3600
 EVENING = 19                          # forecast starts from tomorrow after this
 LIVE_IDLE = 60                        # live feed poll when no race is on
 FEED_OLD = 600                        # live feed not updated: race is over
@@ -82,6 +86,7 @@ SLOTS = {
     "now.temp": ("Temperature", None), "now.text": ("Feels like, wind", "white"),
     "weather.day": ("Days", "white"), "weather.high": ("Highs", "#ff6e00"),
     "weather.low": ("Lows", "#008cff"),
+    "soon.text": ("Minutes", None), "freeze.text": ("Low", "cyan"),
     "warning.text": ("Alert", None),
     "playing.label": ("Label", "purple"), "playing.title": ("Title", "white"),
     "playing.sub": ("Episode or year", "cyan"),
@@ -260,9 +265,10 @@ def forecast_parts(doc, now, ink=INK):
         drawn.append((name, word, hi, lo))
         words.append((color, "%s %d/%d %s%s" % (
             name, hi, lo, word + (" %d%%" % pct if wet and pct else ""), GAP)))
-    return [signlink.Picture(words[i:i + 3], signweather.draw(
-        drawn[i:i + 3], [signlink.rgb_of(ink("weather." + k)) for k in ("day", "high", "low")]))
-            for i in (0, 3)]
+    colors = [signlink.rgb_of(ink("weather." + k)) for k in ("day", "high", "low")]
+    return [signlink.Picture(words[i:i + 3], *(
+        signweather.draw(drawn[i:i + 3], colors),
+        [signweather.draw(drawn[i:i + 3], colors, f) for f in range(4)])) for i in (0, 3)]
 
 
 def countdown_parts(name, date, now, ink=INK):
@@ -319,6 +325,19 @@ def warning_parts(doc, now, ink=INK):
             for n in names[:3]]
 
 
+def soon_parts(forecast, now, ink=INK):
+    got = signrain.coming(forecast, now, sky)
+    if not got:
+        return []
+    usual = "white" if got[0] == "SNOW" else "cyan"
+    return signrain.soon_parts(*got, ink("soon.text", usual))
+
+
+def freeze_parts(forecast, now, ink=INK):
+    low = signrain.freezing(forecast, now)
+    return [] if low is None else signrain.freeze_parts(low, ink("freeze.text"))
+
+
 def nascar_parts(nascar, now, ink=INK):
     rows = [(t, r) for r in (nascar or {}).get("rows") or []
             if (t := _race_time(r, now))]
@@ -359,6 +378,8 @@ CARDS = [
     ("now", "Weather now", True),
     ("weather", "3-day forecast", True),
     ("weather 2", "The 3 days after that", False),
+    ("soon", "Rain or snow soon", True),
+    ("freeze", "Freeze tonight", True),
     ("warning", "Weather alerts", True),
     ("playing", "Now playing on Jellyfin", True),
     ("stocks", "Biggest stock movers", True),
@@ -409,7 +430,7 @@ def settings(sign):
             "night": number("night", SIGN_NIGHT_BRIGHTNESS, 0, 100),
             "from": hour("from", NIGHT_START), "to": hour("to", NIGHT_END),
             "clock": number("clock", wait, 10, 900),
-            "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60, "test": 180},
+            "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60, "test": 180, "clock": 60},
             "pps": pps, "scrolls": number("scrolls", 2, 1, 4),
             "guests": bool(s.get("guests", True)), 
             "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
@@ -434,6 +455,8 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None):
         ("outage", [(ink("outage.text"), "DOWN: %s    " % ", ".join(down[:4]))] if down else [],
          tuple(down)),
         ("warning", warn, tuple(words for _, words in warn)),
+        ("soon", soon_parts(forecast, now, ink), "soon"),
+        ("freeze", freeze_parts(forecast, now, ink), None),
         ("now", now_parts(state.get("weather"), now, ink), None),
         ("playing", playing_parts(state.get("jellyfin"), ink),
          (state.get("jellyfin") or {}).get("title")),
@@ -467,6 +490,8 @@ def samples(now, ink=INK):
     return {
         "now": now_parts({"temp": 34, "feels": 27, "wind": 12, "code": 73}, now, ink),
         "weather": week[0], "weather 2": week[1] or week[0],
+        "soon": signrain.soon_parts("RAIN", 20, ink("soon.text", "cyan")),
+        "freeze": signrain.freeze_parts(28, ink("freeze.text")),
         "warning": [(ink("warning.text", "red"), "WINTER STORM WARNING    ")],
         "playing": playing_parts({"playing": True, "title": "Movie title", "sub": "2024"}, ink),
         "stocks": signstocks.parts({"at": now.timestamp(), "up": [["ABC", 9.4], ["XYZ", 7.1]],
@@ -498,6 +523,7 @@ class Director:
         self.said = {}                # message -> when it last went up
         self.saying, self.quiet = None, 0     # the one up now, or when one last was
         self.slot = None              # the race turn that's up
+        self.back = None              # when "Clock" was last tapped
 
     def _card_busy(self, ts, conf, deck):
         if not self.card:
@@ -540,11 +566,20 @@ class Director:
         clock = (("clock", tuple(clock)), clock, True)
         night = is_night(now, conf)
 
+        back = show if show and show["card"] == "clock" else None
+        if back:                          # drop what's up, but not what's new
+            show = None
+            if self.back != back["at"]:
+                self.back, self.quiet = back["at"], now.timestamp()
+                self.card = self.saying = self.news = self.until = None
+
         first_look = not self.seen
         for name, parts, news in deck:
             if news is None or self.seen.get(name) == news:
                 continue
             self.seen[name] = news
+            if name == "soon" and night:
+                continue                  # rain can wait for morning
             if name == "outage" or not first_look:
                 self.news = (name, parts)
                 self.until = now + dt.timedelta(
@@ -565,6 +600,10 @@ class Director:
             return ("news", self.news[0], self.until), self.news[1], False
 
         ts = now.timestamp()
+        if back and ts - back["at"] < conf["secs"]["clock"] and not any(
+                m["sent"] > back["at"] for m in messages):
+            self.clock_at = ts
+            return clock
         slot = race and (race[0], int(ts // max(60, least(race[1], conf))))
         message = self._message_turn(messages, ts, conf, slot, deck)
         if message:
@@ -691,7 +730,7 @@ class Sources:
         if show and 0 <= now.timestamp() - show["at"] < 600:
             real = {c[0]: c[1] for c in reversed(all_cards(*args, **kw))}
             key = show["card"]
-            parts = real.get(key) or real.get(key + " 1") or samples(now, Ink(conf["colors"])).get(key) or (
+            parts = [("white", "")] if key == "clock" else real.get(key) or real.get(key + " 1") or samples(now, Ink(conf["colors"])).get(key) or (
                 SCROLL_TEST if key == "test" else None)
             show = {**show, "parts": parts} if parts else None
         else:
@@ -728,62 +767,99 @@ def message_parts(message):
     """The words, after the sender's name when more than one guest has a link."""
     who = [("cyan" if message["color"] == "white" else "white", message["who"] + ": ")
            ] if message.get("who") else []
-    return who + [(message["color"], message["text"] + GAP)]
+    parts = who + [(message["color"], message["text"] + GAP)]
+    return dim(parts) if message.get("dim") else parts
 
 
 def level_at(conf, now):
     return conf["night" if is_night(now, conf) else "day"]
 
 
-def dim_clock(now):
-    """The sign's lowest brightness still lights up a dark bedroom, and at it any
-    color short of full goes out. So the way to go darker is to light less:
-    small digits, using only the red in each dot."""
+def dim(parts):
+    """Small and red, for the lowest brightness. Emoji alone stay as they are."""
+    small = signlink.Dim(parts)
+    return small if small[0][1].strip() else parts
+
+
+def dim_clock(now, timer=None):
     text = "%d:%02d" % (now.hour % 12 or 12, now.minute)
-    rows = signlink.small(text)
-    rows = ["0" * len(rows[0])] * 4 + rows + ["0" * len(rows[0])] * 5
-    return signlink.Picture([("red", text)],
-                            signlink.centered(signlink.ink(rows, signlink.rgb_of("red"))))
+    if timer:
+        text += "  " + signtimer.words(timer["ends"] - now.timestamp())
+    return dim([("red", text)])
 
 
 def choose(n, now, director):
     """(key, parts, still) for this moment: nothing lit if it's switched off or at 0%."""
-    if n.sign.get("off") or not level_at(n.conf, now):
+    level, ts = level_at(n.conf, now), now.timestamp()
+    if n.sign.get("off") or not level:
         return ("off",), signlink.Picture([("white", "")], signlink.blank(signlink.WIDTH)), True
-    clock = dim_clock(now) if level_at(n.conf, now) <= DIM_CLOCK else n.clock
+    low = level <= DIM
+    timer = next(iter(signtimer.live(n.sign, ts)), None)
+    if timer:
+        got = signtimer.takeover(timer, ts)
+        if got and low and got[0][-1] != 0:           # every other flash is full size
+            got = got[0], dim(got[1])
+        if got:
+            return got + (True,)
+    clock = (dim_clock(now, timer) if low else
+             signtimer.beside(timer, now, Ink(n.conf["colors"])("clock.time")) if timer else n.clock)
+    deck, race, show = n.deck, n.race, n.show
     messages = [m for m in signpage.messages(n.sign) if n.conf["guests"] or not m.get("from")]
-    return director.pick(now, clock, n.deck, n.race, messages, n.conf, n.show)
+    if low:
+        deck = [(name, dim(parts), news) for name, parts, news in deck]
+        race = race and (race[0], dim(race[1]))
+        messages = [{**m, "dim": True} for m in messages]
+        if show and show["card"] != "test":           # that one measures the full size
+            show = {**show, "parts": dim(show["parts"])}
+    return director.pick(now, clock, deck, race, messages, n.conf, show)
+
+
+def label(key):
+    """What's on, in words, for the settings page."""
+    kind = key[0]
+    if kind in ("card", "news", "show"):
+        name = base(key[1])
+        return {**{k: words for k, words, _ in CARDS}, "test": "Scroll test",
+                "stale": "Board not updating"}.get(name, name)
+    if kind == "message":
+        who = key[1][0]
+        return "Message from %s" % who if who else "Your message"
+    return {"clock": "Clock", "race": "Live NASCAR race", "timer": "Timer", "off": "Dark"}[kind]
 
 
 def loop():
     sources, director, sent, lit = Sources(), Director(), None, None
     while True:
-        pause = None
+        rest = None
         try:
             now = dt.datetime.now().astimezone()
             n = sources.look(now)
-            key, parts, still = choose(n, now, director)
-            key = key + (n.conf["animate"],) if getattr(parts, "frames", None) else key
+            pick, parts, still = choose(n, now, director)
+            key = pick + (n.conf["animate"],) if getattr(parts, "frames", None) else pick
             level = level_at(n.conf, now)
-            if level <= DIM_CLOCK:
+            if level <= DIM:
                 level = 1
             if key != sent:
                 signlink.show(SIGN_ADDR, parts, still=still, speed=SIGN_SPEED,
                               brightness=level if level != lit else None,
                               animate=n.conf["animate"])
                 sent, lit = key, level
+                _save("signnow.json", {"at": time.time(), "label": label(pick),
+                                       "pic": signlink.preview(parts, still, n.conf["animate"])})
                 if not still:
                     print("".join(t for _, t in parts), flush=True)
             elif level != lit:
                 signlink.dim(SIGN_ADDR, level)
                 lit = level
+            rest = signtimer.wake(n.sign, time.time(), TICK)
         except OSError as e:
             print("sign: %s" % e, file=sys.stderr)
-            pause = RETRY
+            _save("signnow.json", {"at": time.time(), "lost": True})
+            sent, rest = None, RETRY      # no telling what it shows now
         except Exception as e:                     # never let bad data end it
             print("ticker: %r" % e, file=sys.stderr)
         # Wake on the tens, so the clock turns over with the minute.
-        time.sleep(pause or TICK - time.time() % TICK)
+        time.sleep(rest or TICK - time.time() % TICK)
 
 
 def main():

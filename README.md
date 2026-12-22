@@ -142,6 +142,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `pictest.py` | Checks whether the sign can scroll in full color |
 | `signweather.py` | Draws three days of weather for the sign |
 | `signsky.py` | Weather right now, with an icon that can move |
+| `signtimer.py` / `signrain.py` | Kitchen timers, and rain or a freeze on the way |
 | `signstocks.py` | The day's biggest stock movers |
 | `nextevent.py` | Expands recurring events from a published .ics (Pi) |
 | `nextevent-mac.py` | Reads Calendar.app directly via EventKit (Mac) |
@@ -282,7 +283,7 @@ Install board.py, nascar.py and control.py together for all-series support.
 `ticker.py` drives a VEVOR S1696 (SpotLED, 96x16) over Bluetooth. It's a clock
 with the weather outside, taking turns with whichever cards are switched on.
 
-Everything is set from a phone at `:8081/sign`: on and off, messages, day and night
+Everything is set from a phone at `:8081/sign`: on and off, timers, messages, day and night
 brightness, which cards show and how often, countdowns and guest links. Each
 card has a live preview and a "Show it now" button.
 

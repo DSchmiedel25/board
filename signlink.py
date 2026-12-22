@@ -90,6 +90,12 @@ def _trim(rows):
     return [r[min(lit):max(lit) + 1] for r in rows] if lit else rows
 
 
+def _small_rows(ch):
+    """The 5x7 letter, in the middle of sixteen rows."""
+    rows = [format(b, "05b") for b in bytes.fromhex(SMALL.get(ch, SMALL[" "]))]
+    return ["00000"] * 4 + rows + ["00000"] * 5
+
+
 def _cell(rows):
     """Rows of up to 16 dots -> 32 bytes."""
     return b"".join(int(r.ljust(16, "0"), 2).to_bytes(2, "big") for r in rows)
@@ -135,10 +141,21 @@ def _spacer(gap):
     return [((0, 0, 0), ["1" * w] * 16) for w in widths]
 
 
+class Dim(list):
+    """Parts to be drawn in small red letters. The sign's lowest brightness
+    still lights up a dark room, and at it any color short of full goes out, so
+    the way to go darker is to light less."""
+
+    def __init__(self, parts):
+        words = "".join(t for _, t in parts)
+        super().__init__([("red", "".join(c for c in clean(words) if c not in EMOJI))])
+
+
 def compose(parts):
     """[(color name, text)] -> [(rgb, rows)], ready for the sign to butt
     together. One space is a word gap, two or more a section gap."""
     out, shape, spaces = [], None, 0
+    draw = _small_rows if isinstance(parts, Dim) else _rows
     for name, text in parts:
         rgb = rgb_of(name)
         for ch in clean(text):
@@ -155,7 +172,7 @@ def compose(parts):
                     out += _spacer(max(gap, EMOJI_GAP))
                 out += EMOJI[ch]
                 continue
-            rows = _trim(_rows(ch))
+            rows = _trim(draw(ch))
             if not shape and out:             # just after an emoji
                 gap = max(gap, EMOJI_GAP)
             if shape and shape[0] == rgb and \
@@ -186,12 +203,6 @@ def two_lines(top, bottom):
         cells = [bytes.fromhex(SMALL[c]) for c in text.ljust(n)]
         out.append(["0".join(format(c[y], "05b") for c in cells) for y in range(7)])
     return _trim(out[0] + ["0" * len(out[0][0])] * 2 + out[1])
-
-
-def small(text):
-    """One row of small text as seven rows of dots, a dot between characters."""
-    cells = [_trim([format(b, "05b") for b in bytes.fromhex(SMALL[c])]) for c in text]
-    return ["0".join(c[y] for c in cells) for y in range(7)]
 
 
 class Picture(list):
@@ -233,6 +244,7 @@ def centered(columns, total=WIDTH):
 def typeset(parts, letter=LETTER, word=WORD):
     """[(color name, text)] -> columns, spaced exactly as asked."""
     out, spaces, last = [], 0, ""
+    draw = _small_rows if isinstance(parts, Dim) else _rows
     for name, text in parts:
         for ch in clean(text):
             if ch == " ":
@@ -245,7 +257,7 @@ def typeset(parts, letter=LETTER, word=WORD):
                 palette, rows = COLOR[ch]
                 out += ink(rows, palette)
             else:
-                out += ink(_trim(_rows(ch)), rgb_of(name))
+                out += ink(_trim(draw(ch)), rgb_of(name))
             spaces, last = 0, ch
     return out
 
@@ -386,7 +398,11 @@ class Link:
 
 def arrange(parts, still=False):
     """(columns, None) for a still picture or (None, shapes) for scrolling text."""
-    columns = getattr(parts, "columns", None) or (layout(parts) if still else None)
+    if isinstance(parts, Dim):                # still whenever it can be
+        columns = typeset(parts)
+        columns = centered(columns) if len(columns) <= WIDTH else None
+    else:
+        columns = getattr(parts, "columns", None) or (layout(parts) if still else None)
     return (columns, None) if columns else (None, compose(parts)[:MAX_SHAPES])
 
 

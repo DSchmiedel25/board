@@ -222,6 +222,7 @@ def _handle(form, do):
             new["split"] = {k: "h_" + k in form for k in signsplit.CAN}
         if "has_blink" in form:
             new["blink"] = "blink" in form
+            new["clock_icon"] = "clock_icon" in form
         for key in ("from", "to"):
             if form.get(key):
                 new[key] = form[key][:5]
@@ -647,7 +648,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <p class="hint">At night it's just the clock, plus what's playing, messages, timers and alerts. Rain can wait for morning.</p></details></section>
 <section><details id="d_cards"><summary><h2>What's on the sign</h2></summary>
 <p class="hint">The clock is always there. These take turns with it.</p>
-<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><input type="hidden" name="has_blink" value="1"><label class="tog"><span>Blinking colon</span><input type="checkbox" name="blink"{{BLINK}}></label><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div>
+<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><input type="hidden" name="has_blink" value="1"><label class="tog"><span>Blinking colon</span><input type="checkbox" name="blink"{{BLINK}}></label><label class="tog"><span>Moving weather icon</span><input type="checkbox" name="clock_icon"{{CLOCKICON}}></label><p class="hint">The sign goes dark for a moment to load each new minute: under a second for a still clock, about a second and a half with the colon, and three with the icon moving too. The icon also needs Animate the weather icons, below.</p><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div>
 <div class="card"><strong>Split screen</strong>
 <p class="hint">Less important cards can share the sign, two at a time. If only one has something to show, it gets the whole sign.</p>
 <canvas width="768" height="128" data-card="split" role="img" aria-label="Split screen preview"></canvas>
@@ -779,7 +780,7 @@ def _settings(d):
             ("PPS", "%g" % conf["pps"]),
             ("SCROLLS", _slider("scrolls", "Times through, at least", conf["scrolls"], 1, 4, " ")), ("SPLIT", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="h_%s"%s></label>' % (
                 dict((k, words) for k, words, _ in ticker.CARDS)[k], k, " checked" if on else "")
-                for k, on in conf["split"].items())), ("BLINK", " checked" if conf["blink"] else ""), ("ANIMATE", " checked" if conf["animate"] else ""))
+                for k, on in conf["split"].items())), ("CLOCKICON", " checked" if conf["clock_icon"] else ""), ("BLINK", " checked" if conf["blink"] else ""), ("ANIMATE", " checked" if conf["animate"] else ""))
 
 
 GAPS = ((0, "No wait"), (60, "1 min"), (300, "5 min"), (900, "15 min"), (1800, "30 min"),

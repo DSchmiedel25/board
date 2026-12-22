@@ -244,12 +244,12 @@ class Extras(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, patch.object(signpage, "DATA_DIR", d), \
                 patch.object(signpage, "SIGN", os.path.join(d, "sign.json")):
             self.assertEqual(signpage.handle({"do": "message", "stay": "0", "color": "red",
-                                              "text": "Don\u2019t forget \U0001f355 <b>"}), "")
+                                              "text": "Don\u2019t forget \U0001f996 <b>"}), "")
             m = signpage.load()["message"]
             self.assertEqual((m["text"], m["color"]), ("DON'T FORGET <B>", "red"))
             self.assertGreater(m["until"], time.time() + 1e8)
             self.assertIn("DON&#x27;T FORGET &lt;B&gt;", signpage.page())
-            self.assertIn("Emoji", signpage.handle({"do": "message", "text": "\U0001f355"}))
+            self.assertIn("emoji", signpage.handle({"do": "message", "text": "\U0001f996"}))
             self.assertEqual(signpage.handle({"do": "clear"}), "")
             self.assertIsNone(signpage.load()["message"])
             day = (dt.date.today() + dt.timedelta(days=3)).isoformat()
@@ -352,7 +352,7 @@ class Guests(unittest.TestCase):
             drawn = [i for i in items if any(i[1])]
             self.assertEqual([signlink._cell(s["rows"]) for s in pv["shapes"]],
                              [i[2] for i in drawn])
-        self.assertEqual(json.loads(signpage.preview({"text": "\U0001f355"})), {"shapes": []})
+        self.assertEqual(json.loads(signpage.preview({"text": "\U0001f996"})), {"shapes": []})
         self.assertEqual(json.loads(signpage.preview({"do": "countdown", "name": "x", "date": ""})),
                          {"shapes": []})
 
@@ -417,6 +417,21 @@ class Protocol(unittest.TestCase):
                     parts = ticker.clock_parts(temp, NOW.replace(hour=h, minute=m))
                     for _, rows in signlink.layout(parts):
                         self.assertLessEqual(len(rows[0]), 16)
+
+    def test_emoji(self):
+        for c, art in signlink.EMOJI.items():
+            for rgb, rows in art:
+                self.assertEqual((len(rows), len({len(r) for r in rows})), (16, 1), c)
+                self.assertLessEqual(len(rows[0]), 16, c)
+                self.assertTrue(any(r[0] == "1" for r in rows) and any(r[-1] == "1" for r in rows), c)
+            self.assertEqual(signpage.tidy("a" + c + "\ufe0f", 9), "A" + c)
+        self.assertEqual(signpage.tidy("\U0001f44d\U0001f3fd", 9), "\U0001f44d")   # skin tone
+        heart = signlink.EMOJI["\u2764"]
+        self.assertEqual(signlink.compose([("white", "\u2764")]), heart)
+        both = signlink.compose([("white", "A\u2764B")])
+        self.assertEqual([len(r[0]) for _, r in both], [6, 1, 15, 1, 6])
+        self.assertEqual(both[2], heart[0])
+        self.assertTrue(signlink.arrange([("white", "HI \u2764    ")], True)[1])
 
     def test_long_still_text_does_not_fit(self):
         self.assertIsNone(signlink.layout([("red", "THIS IS TOO LONG")]))

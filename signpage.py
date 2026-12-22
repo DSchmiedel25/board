@@ -13,6 +13,7 @@ import os
 import time
 
 from config import DATA_DIR
+from signemoji import EMOJI, PICK
 from signfont import GLYPHS
 
 SIGN = os.path.join(DATA_DIR, "sign.json")
@@ -40,11 +41,12 @@ def save(d):
 
 
 def tidy(text, limit):
-    """What the sign can draw: phone punctuation made plain, emoji dropped."""
+    """What the sign can draw: phone punctuation made plain, emoji we
+    haven't drawn dropped."""
     for a, b in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"'),
                  ("\u2014", "-"), ("\u2013", "-"), ("\u2026", "...")):
         text = text.replace(a, b)
-    text = "".join(c if c in GLYPHS else " " if c.isspace() else ""
+    text = "".join(c if c in GLYPHS or c in EMOJI else " " if c.isspace() else ""
                    for c in text.upper())
     return " ".join(text.split())[:limit].strip()
 
@@ -68,7 +70,7 @@ def handle(form):
     if do == "message":
         text = tidy(form.get("text", ""), MAX_TEXT)
         if not text:
-            return "Type a message first. Emoji can't be shown."
+            return "Type a message first. The sign can only show the emoji offered here."
         stay = form.get("stay") if form.get("stay") in dict(STAY) else "5"
         return post(text, form.get("color"), int(stay) or FOREVER)
     elif do == "clear":
@@ -169,11 +171,20 @@ document.querySelectorAll("form[data-preview]").forEach(form => {
       }
     } catch (e) { box.hidden = true; }
   }
+  form.querySelectorAll(".emo button").forEach(b => b.addEventListener("click", () => {
+    const t = form.querySelector("input[name=text]"), a = t.selectionStart, z = t.selectionEnd;
+    if (t.value.length - (z - a) + b.textContent.length > t.maxLength) return;
+    t.setRangeText(b.textContent, a, z, "end");
+    form.dispatchEvent(new Event("input"));
+  }));
   form.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(ask, 150); });
   if (!calm) requestAnimationFrame(frame);
   ask();
 });
 """
+PICKER = '<div class="emo" role="group" aria-label="Add an emoji">%s</div>' % "".join(
+    '<button type="button">%s</button>' % (c + ("\ufe0f" if c in "\u2764\u2b50\u2615" else ""))
+    for c in PICK)
 PREVIEW = ('<div class="pv" hidden><canvas width="768" height="128" role="img" '
            'aria-label="Preview of the sign"></canvas><p class="hint" role="status"></p></div>')
 
@@ -214,6 +225,8 @@ button.quiet{width:auto;min-height:44px;margin:0;padding:0 14px;font-weight:600;
 .item{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--rail)}
 .item div{flex:1;min-width:0;overflow-wrap:anywhere}
 .item small{display:block;color:var(--slate);font-size:15px}
+.emo{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin-top:10px}
+.emo button{width:auto;min-height:44px;margin:0;padding:0;font-size:22px;background:var(--sunk)}
 .pv{margin-top:18px}
 .pv canvas{display:block;width:100%;border-radius:8px;border:1px solid var(--rail)}
 .pv .hint{margin:8px 0 0}
@@ -231,7 +244,7 @@ button.quiet{width:auto;min-height:44px;margin:0;padding:0 14px;font-weight:600;
 <form method="post" action="/sign" data-preview="/sign/preview">
 <input type="hidden" name="do" value="message">
 <label class="f" for="text">Text</label>
-<input type="text" id="text" name="text" maxlength="{{MAX}}" autocomplete="off" required>
+<input type="text" id="text" name="text" maxlength="{{MAX}}" autocomplete="off" required>{{PICKER}}
 <fieldset><legend>Color</legend><div class="chips">{{COLORS}}</div></fieldset>
 <fieldset><legend>Keep it up for</legend><div class="chips">{{STAY}}</div></fieldset>
 {{PREVIEW}}<button>Send to sign</button></form></section>
@@ -317,7 +330,7 @@ def page(err=""):
     for key, value in (
             ("ERR", '<p class="err" role="alert">%s</p>' % html.escape(err) if err else ""),
             ("NOW", up), ("LIST", rows), ("GUESTS", _guests()),
-            ("PREVIEW", PREVIEW), ("SCRIPT", SCRIPT), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
+            ("PREVIEW", PREVIEW), ("PICKER", PICKER), ("SCRIPT", SCRIPT), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
             ("COLORS", _chips("color", [(c, c.capitalize()) for c in COLORS], "white")),
             ("STAY", _chips("stay", STAY, "30")), ("TODAY", today.isoformat())):
         out = out.replace("{{%s}}" % key, value)

@@ -116,7 +116,7 @@ def send(token, form, now=None):
     now = now or time.time()
     text = signpage.tidy(form.get("text", ""), MAX_TEXT)
     if not text:
-        return "Type a message first. Emoji can't be shown."
+        return "Type a message first. The sign can only show the emoji offered here."
     from config import NIGHT_END, NIGHT_START
     hour = time.localtime(now).tm_hour
     g = find(token)
@@ -143,12 +143,12 @@ def page(token, nonce, err="", sent=False):
             '<h1>Send to the sign</h1>' + note + '<section>'
             '<form method="post" action="/%s" data-preview="/%s/preview">'
             '<label class="f" for="text">Message</label>'
-            '<input type="text" id="text" name="text" maxlength="%d" autocomplete="off" required>'
+            '<input type="text" id="text" name="text" maxlength="%d" autocomplete="off" required>%s'
             '<fieldset><legend>Color</legend><div class="chips">%s</div></fieldset>'
             '<fieldset><legend>Keep it up for</legend><div class="chips">%s</div></fieldset>'
             '%s<button>Send to sign</button></form></section>'
             '<script nonce="%s">%s</script></body></html>' % (
-                token, token, MAX_TEXT, signpage._chips("color", [(c, c.capitalize())
+                token, token, MAX_TEXT, signpage.PICKER, signpage._chips("color", [(c, c.capitalize())
                                                     for c in signpage.COLORS], "white"),
                 signpage._chips("stay", STAY, "5"), signpage.PREVIEW, nonce,
                 signpage.SCRIPT))

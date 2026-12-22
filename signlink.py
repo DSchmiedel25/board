@@ -32,6 +32,7 @@ import struct
 import sys
 import time
 
+from signemoji import EMOJI
 from signfont import GLYPHS, NARROW, SMALL
 
 CTL, DAT = 77, 80                     # characteristic handles on this sign
@@ -118,7 +119,7 @@ def encode(items, still=False, speed=50):
 
 
 def clean(text):
-    return "".join(c if c in GLYPHS else "?" for c in str(text).upper())
+    return "".join(c if c in GLYPHS or c in EMOJI else "?" for c in str(text).upper())
 
 
 def _spacer(gap):
@@ -143,18 +144,29 @@ def compose(parts, slim=True, letter=LETTER, word=WORD):
             if ch == " ":
                 spaces += 1
                 continue
-            rows = _slim(ch) if slim else _trim(_rows(ch))
             gap = (letter, word)[spaces] if spaces < 2 else SECTION
             spaces = 0
+            if ch in EMOJI:                   # its own shapes, its own colors
+                if shape:
+                    out += [shape] + _spacer(max(gap, LETTER))
+                    shape = None
+                elif out:
+                    out += _spacer(max(gap, LETTER))
+                out += EMOJI[ch]
+                continue
+            rows = _slim(ch) if slim else _trim(_rows(ch))
             if shape and shape[0] == rgb and \
                     len(shape[1][0]) + gap + len(rows[0]) <= 16:
                 shape = (rgb, [a + "0" * gap + b for a, b in zip(shape[1], rows)])
                 continue
             if shape:
-                out += [shape] + _spacer(gap)
+                out.append(shape)
+            if out:
+                out += _spacer(gap)
             shape = (rgb, rows)
     if shape:
         out.append(shape)
+    if out:
         if spaces > 1:
             out += _spacer(SECTION)           # before it comes round again
     return out
@@ -219,6 +231,8 @@ def pairs(part):
     for words of one or two characters, like the clock's. None otherwise.
     """
     name, text = part
+    if any(c in EMOJI for c in text):
+        return None
     words = []
     for word in clean(text).split():
         runs = [""]

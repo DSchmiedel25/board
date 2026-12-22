@@ -9,6 +9,7 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 import control
+import fetch
 import signpage
 import ticker
 from test_ticker import NOW, live
@@ -70,6 +71,24 @@ class Panel(unittest.TestCase):
         self.assertEqual(show(), "")
         with patch.object(ticker, "level_at", return_value=0):
             self.assertIn("0%", show())
+
+    def test_revised_alerts_still_count(self):
+        def feature(event, kind):
+            return {"properties": {"event": event, "messageType": kind, "severity": "Moderate",
+                                   "ends": (NOW + dt.timedelta(hours=9)).isoformat()}}
+
+        class Reply:
+            raise_for_status = staticmethod(lambda: None)
+            json = staticmethod(lambda: {"features": [
+                feature("Flood Watch", "Update"), feature("Wind Advisory", "Alert"),
+                feature("Heat Advisory", "Cancel")]})
+        with patch.object(fetch.requests, "get", return_value=Reply) as get:
+            got = fetch.alerts()
+        self.assertNotIn("message_type", get.call_args[0][0])
+        self.assertEqual({a["event"] for a in got}, {"Flood Watch", "Wind Advisory"})
+        doc = {"ts": NOW.timestamp(), "alerts": got}
+        self.assertEqual(ticker.warning_parts(doc, NOW)[0][1].strip(), "WIND ADVISORY")
+        self.assertEqual([c[0] for c in ticker.watch_cards(doc, NOW)], ["watch 1"])
 
     def test_a_missed_poll_doesnt_end_the_race(self):
         now, clock = NOW.replace(hour=14), [1000.]

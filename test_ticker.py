@@ -159,6 +159,26 @@ class Cards(Base):
         parts = ticker.watch_parts("SOME VERY LONG KIND OF THING WATCH", None, NOW)
         self.assertGreater(signlink.travel(parts), 96)            # scrolls instead
 
+    def test_news(self):
+        def one(title, now=NOW, age=0, more=(), source="AP"):
+            doc = {"ts": NOW.timestamp() - age, "items": [{"source": source, "title": title}, *more]}
+            return ticker.news_parts(doc, now)
+        self.assertEqual(text(one("Mayor\u2019s plan \u2014 it\u2019s \u201cdone\u201d")),
+                         "AP: MAYOR'S PLAN - IT'S \"DONE\"    ")
+        long = text(one("Word " * 60))
+        self.assertLessEqual(len(long), 100)
+        self.assertTrue(long.strip().endswith("WORD..."))
+        self.assertLessEqual(len(signlink.arrange(one("W" * 300))[1]), signlink.MAX_SHAPES)
+        self.assertEqual(one("Old", age=4 * 3600), [])
+        for bad in (None, {}, {"items": []}, {"ts": NOW.timestamp(), "items": [{}]}):
+            self.assertEqual(ticker.news_parts(bad, NOW), [])
+        more = [{"source": "B", "title": "Two"}, {"source": "C", "title": "Three"}]
+        seen = {text(one("One", NOW + dt.timedelta(minutes=m), more=more)) for m in range(3)}
+        self.assertEqual(len(seen), 3)
+        got = ticker.cards(state(), FORECAST, None, NOW, conf=ALL,
+                           news={"ts": NOW.timestamp(), "items": more})
+        self.assertIn(("news", None), [(n, news) for n, _, news in got])      # never interrupts
+
     def test_missing_everything(self):
         self.assertEqual([c[0] for c in ticker.cards(None, None, None, NOW, conf=ALL)], ["stale"])
 
@@ -296,7 +316,7 @@ class Settings(Base):
     def test_defaults_and_nonsense(self):
         s = ticker.settings(None)
         self.assertEqual([k for k, on in s["cards"].items() if on],
-                         ["now", "weather", "soon", "freeze", "warning", "watch", "playing", "stocks", "countdown", "outage"])
+                         ["now", "weather", "soon", "freeze", "warning", "watch", "playing", "stocks", "news", "countdown", "outage"])
         bad = ticker.settings({"settings": {"day": 900, "night": "x", "clock": 0, "cards": None,
                                             "secs": {"now": 9999, "stocks": "x"}}})
         self.assertEqual((bad["day"], bad["night"], bad["clock"]), (100, 10, 10))

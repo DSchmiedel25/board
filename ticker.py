@@ -66,6 +66,7 @@ SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
+NEWS_OLD, NEWS_LONG = 3 * 3600, 90     # seconds; characters of a headline
 DIM = 5                               # % brightness and under: small red letters
 SEND_TIME = 3                         # seconds before the sign starts showing it
 SCROLL_TEST = [("white", "SCROLL TEST 1 2 3 4 5")]
@@ -89,6 +90,7 @@ SLOTS = {
     "weather.day": ("Days", "white"), "weather.high": ("Highs", "#ff6e00"),
     "weather.low": ("Lows", "#008cff"),
     "soon.text": ("Minutes", None), "freeze.text": ("Low", "cyan"),
+    "news.source": ("Source", "cyan"), "news.text": ("Headline", "white"),
     "warning.text": ("Alert", None), "watch.text": ("Words", "yellow"),
     "playing.label": ("Label", "purple"), "playing.title": ("Title", "white"),
     "playing.sub": ("Episode or year", "cyan"),
@@ -278,6 +280,20 @@ def forecast_parts(doc, now, ink=INK):
     return out
 
 
+def news_parts(doc, now, ink=INK):
+    """One headline from the wall's list, a different one each minute."""
+    items = (doc or {}).get("items") or []
+    if not items or now.timestamp() - (doc.get("ts") or 0) > NEWS_OLD:
+        return []
+    it = items[int(now.timestamp() // 60) % len(items)]
+    title = signpage.tidy(str(it.get("title") or ""), 400)
+    if len(title) > NEWS_LONG:            # end on a whole word
+        title = title[:NEWS_LONG - 3].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
+    source = signpage.tidy(str(it.get("source") or ""), 12)
+    return ([(ink("news.source"), source + ": ")] if source else []) + [
+        (ink("news.text"), title + GAP)] if title else []
+
+
 def countdown_parts(name, date, now, ink=INK):
     """A big number beside "DAYS TO / CHRISTMAS", or scrolling if it's long."""
     days = (dt.date.fromisoformat(date) - now.date()).days
@@ -427,6 +443,7 @@ CARDS = [
     ("watch", "Watches and advisories", True),
     ("playing", "Now playing on Jellyfin", True),
     ("stocks", "Biggest stock movers", True),
+    ("news", "News headlines", True),
     ("countdown", "Countdowns", True),
     ("outage", "Outages at home", True),
     ("race", "Live NASCAR race", False),
@@ -487,7 +504,7 @@ def settings(sign):
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
 
 
-def all_cards(state, forecast, alerts, now, sign=None, stocks=None):
+def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None):
     """[(key, parts, news)] for everything with something to say, wanted or not.
     news identifies something worth interrupting for, or is None."""
     ink = Ink(settings(sign)["colors"])
@@ -513,6 +530,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None):
         ("weather 2", week[1], None),
         ("stocks", signstocks.parts(
             stocks, now, GAP, tuple(ink("stocks." + k) for k in ("label", "up", "down"))), None),
+        ("news", news_parts(news, now, ink), None),
         *countdown_cards(sign, now, ink),
         ("dirt", dirt_parts(state.get("dirt"), ink), None),
         ("nascar", nascar_parts(state.get("nascar"), now, ink), None),
@@ -522,7 +540,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None):
     return [c for c in out if c[1]]
 
 
-def halves(state, forecast, alerts, now, sign=None, stocks=None):
+def halves(state, forecast, alerts, now, sign=None, stocks=None, news=None):
     """{card name: a short version, or None if it won't go in half the sign}."""
     ink, state, small = Ink(settings(sign)["colors"]), state or {}, signsplit.small
     out = {"watch %d" % (i + 1): signsplit.watch(n, ink("watch.text")) for i, (n, _) in enumerate(
@@ -580,6 +598,7 @@ def samples(now, ink=INK):
         "stocks": signstocks.parts({"at": now.timestamp(), "up": [["ABC", 9.4], ["XYZ", 7.1]],
                                     "down": [["DEF", -8.2], ["QRS", -6.5]]}, now, GAP,
                                    tuple(ink("stocks." + k) for k in ("label", "up", "down"))),
+        "news": [(ink("news.source"), "SOURCE: "), (ink("news.text"), "HEADLINES SCROLL BY LIKE THIS    ")],
         "countdown": countdown_parts("Christmas", "%d-12-25" % (
             now.year + (now.month == 12 and now.day > 25)), now, ink),
         "outage": [(ink("outage.text"), "DOWN: SERVICE NAME    ")],
@@ -815,7 +834,7 @@ class Sources:
         if conf["cards"]["playing"]:
             state = with_jellyfin(state)
         args = (state, self.forecast, _file("alerts.json"), now)
-        kw = {"sign": sign, "stocks": self.stocks.data}
+        kw = {"sign": sign, "stocks": self.stocks.data, "news": _file("news.json")}
         show = sign.get("show")
         if show and 0 <= now.timestamp() - show["at"] < 600:
             real = {c[0]: c[1] for c in reversed(all_cards(*args, **kw))}

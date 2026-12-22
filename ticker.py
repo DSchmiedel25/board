@@ -89,7 +89,7 @@ SLOTS = {
     "weather.day": ("Days", "white"), "weather.high": ("Highs", "#ff6e00"),
     "weather.low": ("Lows", "#008cff"),
     "soon.text": ("Minutes", None), "freeze.text": ("Low", "cyan"),
-    "warning.text": ("Alert", None), "watch.text": ("Watch", "yellow"),
+    "warning.text": ("Alert", None), "watch.text": ("Words", "yellow"),
     "playing.label": ("Label", "purple"), "playing.title": ("Title", "white"),
     "playing.sub": ("Episode or year", "cyan"),
     "stocks.label": ("Label", "white"), "stocks.up": ("Up", "green"),
@@ -331,27 +331,30 @@ def _alerts(doc, now):
     return list(out.items())
 
 
-def _is_watch(name):
-    """A watch means maybe, so it gets the small card. Not for tornadoes."""
-    return name.endswith(" WATCH") and "TORNADO" not in name
+def _minor(name):
+    """Worth knowing, not worth interrupting for. Warnings and anything
+    unfamiliar are the big ones, and so is a tornado watch."""
+    return name.split()[-1] in ("WATCH", "ADVISORY", "STATEMENT", "OUTLOOK") and \
+        "TORNADO" not in name or name == "AIR QUALITY ALERT"
 
 
 def warning_parts(doc, now, ink=INK):
-    names = [n for n, _ in _alerts(doc, now) if not _is_watch(n)]
+    names = [n for n, _ in _alerts(doc, now) if not _minor(n)]
     return [(ink("warning.text", "red" if "WARNING" in n else "orange"), n + GAP)
             for n in names[:3]]
 
 
 def watch_parts(name, ends, now, ink=INK):
-    """"WINTER STORM" over "WATCH TO 6 PM WED", small and standing still."""
-    what = name[:-len(" WATCH")].replace("THUNDERSTORM", "T-STORM")
-    until = ""
+    """"WINTER STORM" over "WATCH TO WED 6PM", small and standing still."""
+    what, kind = name.replace("THUNDERSTORM", "T-STORM").rsplit(" ", 1)
+    times = [""]
     if ends:
         ends = ends.astimezone(now.tzinfo)
-        until = " TO " + ends.strftime("%-I %p" if ends.date() == now.date() else "%a %-I%p").upper()
+        times = [" TO " + ends.strftime(f).upper() for f in (
+            ("%-I %p", "%-I%p") if ends.date() == now.date() else ("%a %-I%p", "%a"))] + times
     color = ink("watch.text")
-    parts = [(color, "%s WATCH%s%s" % (what, until, GAP))]
-    for bottom in ("WATCH" + until, "WATCH" + until[:7], "WATCH"):    # or just the day
+    parts = [(color, "%s %s%s%s" % (what, kind, times[0], GAP))]
+    for bottom in (kind + t for t in times):
         rows = signlink.two_lines(what.center(len(bottom)), bottom.center(len(what)))
         columns = signlink.ink(rows, signlink.rgb_of(color)) if rows else []
         if 0 < len(columns) <= signlink.WIDTH:
@@ -360,7 +363,7 @@ def watch_parts(name, ends, now, ink=INK):
 
 
 def watch_cards(doc, now, ink=INK):
-    got = [(n, ends) for n, ends in _alerts(doc, now) if _is_watch(n)][:2]
+    got = [(n, ends) for n, ends in _alerts(doc, now) if _minor(n)][:3]
     return [("watch %d" % (i + 1), watch_parts(n, ends, now, ink), None)
             for i, (n, ends) in enumerate(got)]
 
@@ -420,8 +423,8 @@ CARDS = [
     ("weather 2", "The 3 days after that", False),
     ("soon", "Rain or snow soon", True),
     ("freeze", "Freeze tonight", True),
-    ("warning", "Weather alerts", True),
-    ("watch", "Weather watches", True),
+    ("warning", "Weather warnings", True),
+    ("watch", "Watches and advisories", True),
     ("playing", "Now playing on Jellyfin", True),
     ("stocks", "Biggest stock movers", True),
     ("countdown", "Countdowns", True),
@@ -523,7 +526,7 @@ def halves(state, forecast, alerts, now, sign=None, stocks=None):
     """{card name: a short version, or None if it won't go in half the sign}."""
     ink, state, small = Ink(settings(sign)["colors"]), state or {}, signsplit.small
     out = {"watch %d" % (i + 1): signsplit.watch(n, ink("watch.text")) for i, (n, _) in enumerate(
-        x for x in _alerts(alerts, now) if _is_watch(x[0]))}
+        x for x in _alerts(alerts, now) if _minor(x[0]))}
     low = signrain.freezing(forecast, now)
     if low is not None:
         out["freeze"] = small("FREEZE", "%d\u00b0" % low, ink("freeze.text"))
@@ -930,7 +933,7 @@ def label(key):
     if kind in ("card", "news", "show"):
         known = {**{k: words for k, words, _ in CARDS}, "test": "Scroll test",
                  "stale": "Board not updating"}
-        return " and ".join(known.get(base(n), n) for n in key[1].split("+"))
+        return " and ".join(dict.fromkeys(known.get(base(n), n) for n in key[1].split("+")))
     if kind == "message":
         who = key[1][0]
         return "Message from %s" % who if who else "Your message"

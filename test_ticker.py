@@ -141,18 +141,21 @@ class Cards(Base):
             doc = {"ts": NOW.timestamp(), "alerts": [{"event": e, "ends": end} for e in events]}
             return {n: (p, news) for n, p, news in ticker.cards(state(), FORECAST, doc, NOW,
                                                                 conf={**ALL, "split": {}})}
-        got = cards("Winter Storm Watch", "Flood Watch", "High Wind Watch", "Wind Advisory")
-        self.assertEqual(text(got["warning"][0]), "WIND ADVISORY    ")
-        self.assertEqual([k for k in got if k.startswith("watch")], ["watch 1", "watch 2"])
+        got = cards("Winter Storm Watch", "Flood Watch", "Wind Advisory", "High Wind Warning")
+        self.assertEqual(text(got["warning"][0]), "HIGH WIND WARNING    ")
+        self.assertEqual([k for k in got if k.startswith("watch")], ["watch 1", "watch 2", "watch 3"])
         self.assertIsNone(got["watch 1"][1])                      # doesn't interrupt
-        self.assertEqual(ticker.label(("card", "watch 2")), "Weather watches")
+        self.assertEqual(ticker.label(("card", "watch 2")), "Watches and advisories")
+        for big in ("Flash Flood Warning", "Extreme Fire Danger", "Civil Emergency Message"):
+            self.assertIn("warning", cards(big))
         self.assertIn("warning", cards("Tornado Watch"))          # too serious to be small
         self.assertNotIn("watch 1", cards("Tornado Watch"))
         for name in ("Winter Storm", "Flood", "Severe Thunderstorm", "Extreme Cold", "High Wind",
                      "Lake Effect Snow", "Lakeshore Flood", "Fire Weather", "Tropical Storm"):
             for hours in (1, 30, 40):
-                parts = cards(name + " Watch", hours=hours)["watch 1"][0]
-                self.assertPicture(signlink.arrange(parts)[0])
+                for kind in (" Watch", " Advisory"):
+                    parts = cards(name + kind, hours=hours)["watch 1"][0]
+                    self.assertPicture(signlink.arrange(parts)[0])
         parts = ticker.watch_parts("SOME VERY LONG KIND OF THING WATCH", None, NOW)
         self.assertGreater(signlink.travel(parts), 96)            # scrolls instead
 
@@ -1044,21 +1047,33 @@ class Split(Base):
 
     def deck(self, *watches, split=None, sign=None, **kw):
         end = (NOW + dt.timedelta(hours=30)).isoformat()
-        doc = {"ts": NOW.timestamp(), "alerts": [{"event": w + " Watch", "ends": end} for w in watches]}
+        doc = {"ts": NOW.timestamp(), "alerts": [{"event": w if " " in w and w.split()[-1] in ("Watch", "Advisory") else w + " Watch",
+                                                   "ends": end} for w in watches]}
         conf = {**ALL, "split": {**ALL["split"], **(split or {})}}
         return ticker.cards(state(**kw), FORECAST, doc, NOW, sign=sign, conf=conf)
 
     def test_forecast_and_watch_share(self):
-        for name in ("Winter Storm", "Severe Thunderstorm", "Flood", "Freeze", "Something New"):
+        for name in ("Winter Storm", "Severe Thunderstorm", "Flood", "Freeze"):
             deck = {n: p for n, p, _ in self.deck(name)}
             self.assertNotIn("weather", deck)
             self.assertNotIn("watch 1", deck)
             both = deck["weather+watch 1"]
             for f in [both.columns] + both.frames:
                 self.assertPicture(f)
-        self.assertEqual(ticker.label(("card", "weather+watch 1", 0)), "3-day forecast and Weather watches")
+        self.assertEqual(ticker.label(("card", "weather+watch 1", 0)), "3-day forecast and Watches and advisories")
         self.assertEqual(ticker.base("weather+watch 1"), "weather")
-        self.assertIn("watch 2", {n for n, _, _ in self.deck("Flood", "High Wind")})
+
+    def test_watch_and_advisory_go_together(self):
+        deck = {n: p for n, p, _ in self.deck("Flood Watch", "Wind Advisory")}
+        self.assertPicture(deck["watch 1+watch 2"].columns)
+        self.assertIn("weather", deck)                            # keeps its three days
+        self.assertEqual(ticker.label(("card", "watch 1+watch 2", 0)), "Watches and advisories")
+        three = [n for n, _, _ in self.deck("Flood Watch", "Wind Advisory", "Heat Watch")]
+        self.assertIn("watch 1+watch 2", three)
+        self.assertIn("weather+watch 3", three)
+        alone = [n for n, _, _ in self.deck("Wind Advisory")]     # no room for two days
+        self.assertIn("weather", alone)
+        self.assertIn("watch 1", alone)
 
     def test_alone_or_off_gets_the_whole_sign(self):
         self.assertIn("weather", [n for n, _, _ in self.deck()])

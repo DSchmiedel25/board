@@ -1,6 +1,7 @@
 """Offline checks for the LED sign ticker.  python3 -m unittest test_ticker"""
 import datetime as dt
 import http.client
+import json
 import os
 import socket
 import tempfile
@@ -336,7 +337,26 @@ class Guests(unittest.TestCase):
         self.assertEqual(ask("POST", ok, "text=love+you"), (303, "", ok + "?sent"))
         self.assertEqual(signpage.load()["message"]["text"], "LOVE YOU")
         self.assertIn("Sent!", ask("GET", ok + "?sent")[1])
-        self.assertNotIn(self.token, ask("GET", ok)[1])
+        pv = json.loads(ask("GET", ok + "/preview?text=hi&do=countdown&name=x&date=2030-01-01")[1])
+        self.assertEqual((pv["still"], pv["width"] <= 96), (True, True))
+        self.assertEqual(ask("GET", "/" + "A" * 32 + "/preview?text=hi")[0], 404)
+        self.assertEqual(ask("POST", ok + "/preview", "text=hi")[0], 404)
+
+    def test_preview_is_what_gets_sent(self):
+        for words in ("Dinner!", "Pick up milk on the way home please", "It\u2019s 5:30"):
+            pv = json.loads(signpage.preview({"do": "message", "text": words, "color": "red"}))
+            parts = [("red", signpage.tidy(words, 90) + ticker.GAP)]
+            sent = []
+            with patch.object(signlink, "_send", side_effect=lambda *a: sent.append(a)):
+                signlink.show(ADDR, parts, still=True)
+            _, items, still, _, _ = sent[0]
+            self.assertEqual(pv["still"], still)
+            drawn = [i for i in items if any(i[1])]
+            self.assertEqual([signlink._cell(s["rows"]) for s in pv["shapes"]],
+                             [i[2] for i in drawn])
+        self.assertEqual(json.loads(signpage.preview({"text": "\U0001f355"})), {"shapes": []})
+        self.assertEqual(json.loads(signpage.preview({"do": "countdown", "name": "x", "date": ""})),
+                         {"shapes": []})
 
     def test_owner_page(self):
         with patch.object(guest, "address", return_value="https://pi.example.ts.net"):

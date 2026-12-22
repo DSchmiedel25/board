@@ -108,6 +108,75 @@ def handle(form):
     return ""
 
 
+def preview(form, limit=MAX_TEXT):
+    """What a form would put on the sign, as JSON for the page to draw."""
+    import signlink
+    if form.get("do") == "countdown":
+        import ticker
+        try:
+            parts = ticker.countdown_parts(tidy(form.get("name", ""), MAX_NAME),
+                                           form.get("date", ""), dt.datetime.now())
+        except ValueError:
+            parts = []
+        still = False
+    else:
+        text = tidy(form.get("text", ""), limit)
+        color = form.get("color") if form.get("color") in COLORS else "white"
+        parts, still = [(color, text + "    ")] if text else [], True
+    return json.dumps(signlink.preview(parts, still) if parts else {"shapes": []})
+
+
+# Draws the preview. Shared with guest.py, whose page allows only this script.
+SCRIPT = r"""
+document.querySelectorAll("form[data-preview]").forEach(form => {
+  const box = form.querySelector(".pv"), cv = box.querySelector("canvas"),
+        say = box.querySelector("p"), g = cv.getContext("2d"), S = 8;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let pic = null, began = 0, timer = 0, asked = 0;
+  function draw(offset){
+    g.fillStyle = "#000"; g.fillRect(0, 0, cv.width, cv.height);
+    g.fillStyle = "#1d1d1d";
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 96; x++) dot(x, y);
+    if (!pic) return;
+    for (const s of pic.shapes){
+      g.fillStyle = s.color;
+      s.rows.forEach((row, y) => { for (let i = 0; i < row.length; i++){
+        const x = s.x + i + offset;
+        if (row[i] === "1" && x >= 0 && x < 96) dot(x, y);
+      }});
+    }
+  }
+  function dot(x, y){ g.beginPath(); g.arc(x*S + S/2, y*S + S/2, S*.4, 0, 7); g.fill(); }
+  function frame(t){
+    if (pic && !pic.still && !calm){
+      if (!began) began = t;
+      draw(96 - Math.floor((t - began) / 30) % (pic.width + 96));
+    }
+    requestAnimationFrame(frame);
+  }
+  async function ask(){
+    const n = ++asked;
+    try {
+      const r = await fetch(form.dataset.preview + "?" + new URLSearchParams(new FormData(form)));
+      const p = await r.json();
+      if (n !== asked) return;               // a newer keystroke won
+      pic = p.shapes.length ? p : null; began = 0;
+      box.hidden = !pic;
+      if (pic){
+        draw(0);
+        say.textContent = pic.still ? "Fits, so it will stand still."
+          : "Too long to stand still, so it will scroll. The real speed may differ.";
+      }
+    } catch (e) { box.hidden = true; }
+  }
+  form.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(ask, 150); });
+  if (!calm) requestAnimationFrame(frame);
+  ask();
+});
+"""
+PREVIEW = ('<div class="pv" hidden><canvas width="768" height="128" role="img" '
+           'aria-label="Preview of the sign"></canvas><p class="hint" role="status"></p></div>')
+
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -145,6 +214,9 @@ button.quiet{width:auto;min-height:44px;margin:0;padding:0 14px;font-weight:600;
 .item{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--rail)}
 .item div{flex:1;min-width:0;overflow-wrap:anywhere}
 .item small{display:block;color:var(--slate);font-size:15px}
+.pv{margin-top:18px}
+.pv canvas{display:block;width:100%;border-radius:8px;border:1px solid var(--rail)}
+.pv .hint{margin:8px 0 0}
 .hint{color:var(--slate);font-size:15px;margin-bottom:8px}
 .guest{padding:12px 0;border-bottom:1px solid var(--rail)}
 .guest .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
@@ -156,21 +228,21 @@ button.quiet{width:auto;min-height:44px;margin:0;padding:0 14px;font-weight:600;
 <h1>LED sign</h1>
 {{ERR}}
 <section><h2>Message</h2>{{NOW}}
-<form method="post" action="/sign">
+<form method="post" action="/sign" data-preview="/sign/preview">
 <input type="hidden" name="do" value="message">
 <label class="f" for="text">Text</label>
 <input type="text" id="text" name="text" maxlength="{{MAX}}" autocomplete="off" required>
 <fieldset><legend>Color</legend><div class="chips">{{COLORS}}</div></fieldset>
 <fieldset><legend>Keep it up for</legend><div class="chips">{{STAY}}</div></fieldset>
-<button>Send to sign</button></form></section>
+{{PREVIEW}}<button>Send to sign</button></form></section>
 <section><h2>Countdowns</h2>{{LIST}}
-<form method="post" action="/sign">
+<form method="post" action="/sign" data-preview="/sign/preview">
 <input type="hidden" name="do" value="countdown">
 <label class="f" for="name">Name</label>
 <input type="text" id="name" name="name" maxlength="{{MAXNAME}}" autocomplete="off" placeholder="Christmas" required>
 <label class="f" for="date">Date</label>
 <input type="date" id="date" name="date" min="{{TODAY}}" required>
-<button>Add countdown</button></form></section>
+{{PREVIEW}}<button>Add countdown</button></form></section>
 <section><h2>Guest links</h2>
 <p class="hint">Lets someone send messages from anywhere, and nothing else. Anyone who has the link can use it.</p>{{GUESTS}}
 <form method="post" action="/sign">
@@ -178,7 +250,7 @@ button.quiet{width:auto;min-height:44px;margin:0;padding:0 14px;font-weight:600;
 <label class="f" for="guest">Their name</label>
 <input type="text" id="guest" name="name" maxlength="30" autocomplete="off" required>
 <button>Make a link</button></form></section>
-</body></html>"""
+<script>{{SCRIPT}}</script></body></html>"""
 
 SWATCH = {"white": "#fff", "red": "#f00", "orange": "#ff7a1a", "yellow": "#ffd21f",
           "green": "#0f0", "cyan": "#0ff", "blue": "#4a6bff", "purple": "#a64dff"}
@@ -244,7 +316,8 @@ def page(err=""):
     out = PAGE
     for key, value in (
             ("ERR", '<p class="err" role="alert">%s</p>' % html.escape(err) if err else ""),
-            ("NOW", up), ("LIST", rows), ("GUESTS", _guests()), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
+            ("NOW", up), ("LIST", rows), ("GUESTS", _guests()),
+            ("PREVIEW", PREVIEW), ("SCRIPT", SCRIPT), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
             ("COLORS", _chips("color", [(c, c.capitalize()) for c in COLORS], "white")),
             ("STAY", _chips("stay", STAY, "30")), ("TODAY", today.isoformat())):
         out = out.replace("{{%s}}" % key, value)

@@ -368,15 +368,33 @@ class Link:
             self.upload(packet(self.serial, content))
 
 
-def show(address, parts, still=False, speed=50, brightness=None, tries=4):
-    """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
+def arrange(parts, still=False):
+    """(shapes, still) as they'll go to the sign."""
     shapes = getattr(parts, "shapes", None)
     if shapes:
-        still = True
-    elif still:
+        return shapes, True
+    if still:
         shapes = layout(parts)
-    if not shapes:                       # too long to stand still
-        shapes, still = compose(parts), False
+        if shapes:
+            return shapes, True
+    return compose(parts), False              # too long to stand still
+
+
+def preview(parts, still=False):
+    """The same arrangement as plain data, placed the way the sign places it:
+    one blank column between shapes. Black shapes are only gaps."""
+    shapes, still = arrange(parts, still)
+    out, x = [], 0
+    for rgb, rows in shapes[:MAX_SHAPES]:
+        if any(rgb):
+            out.append({"x": x, "color": "#%02x%02x%02x" % tuple(rgb), "rows": rows})
+        x += len(rows[0]) + 1
+    return {"still": still, "width": max(0, x - 1), "shapes": out}
+
+
+def show(address, parts, still=False, speed=50, brightness=None, tries=4):
+    """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
+    shapes, still = arrange(parts, still)
     items = _items(shapes)
     if not items:
         raise ValueError("nothing to show")

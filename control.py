@@ -980,6 +980,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/sign":
             self._send(_signpage.page().encode())
             return
+        if path == "/sign/preview":
+            form = dict(parse_qsl(self.path.partition("?")[2]))
+            self._send(_signpage.preview(form).encode(), "application/json")
+            return
         if path == "/homekit/reading":
             # Same URL as the POST, GET instead — lets you confirm a
             # Shortcut actually landed without digging into the Pi's

@@ -32,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GUESTS = os.path.join(HERE, "guests.json")
 MAX_BODY, MAX_TEXT, PER_HOUR, MAX_GUESTS = 4096, 60, 10, 10
 STAY = (("5", "5 min"), ("30", "30 min"))
-TOKEN = re.compile(r"/([A-Za-z0-9_-]{22,64})/?")
+TOKEN = re.compile(r"/([A-Za-z0-9_-]{22,64})(/preview)?")
 
 
 # ---------------------------------------------------------------- the list
@@ -136,7 +136,7 @@ def send(token, form, now=None):
 
 # ---------------------------------------------------------------- the page
 
-def page(err="", sent=False):
+def page(token, nonce, err="", sent=False):
     style = signpage.PAGE[signpage.PAGE.index("<style>"):signpage.PAGE.index("</style>") + 8]
     note = ('<p class="err" role="alert">%s</p>' % html.escape(err) if err else
             '<p class="ok" role="status">Sent! It should be up in about 15 seconds.</p>'
@@ -146,33 +146,38 @@ def page(err="", sent=False):
             '<meta name="robots" content="noindex,nofollow">'
             '<meta name="apple-mobile-web-app-title" content="Sign">'
             '<title>Send to the sign</title>' + style + '</head><body>'
-            '<h1>Send to the sign</h1>' + note + '<section><form method="post">'
+            '<h1>Send to the sign</h1>' + note + '<section>'
+            '<form method="post" action="/%s" data-preview="/%s/preview">'
             '<label class="f" for="text">Message</label>'
             '<input type="text" id="text" name="text" maxlength="%d" autocomplete="off" required>'
             '<fieldset><legend>Color</legend><div class="chips">%s</div></fieldset>'
             '<fieldset><legend>Keep it up for</legend><div class="chips">%s</div></fieldset>'
-            '<button>Send to sign</button></form></section></body></html>' % (
-                MAX_TEXT, signpage._chips("color", [(c, c.capitalize())
+            '%s<button>Send to sign</button></form></section>'
+            '<script nonce="%s">%s</script></body></html>' % (
+                token, token, MAX_TEXT, signpage._chips("color", [(c, c.capitalize())
                                                     for c in signpage.COLORS], "white"),
-                signpage._chips("stay", STAY, "5")))
+                signpage._chips("stay", STAY, "5"), signpage.PREVIEW, nonce,
+                signpage.SCRIPT))
 
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 10                          # a stalled visitor can't hold a thread
     server_version, sys_version = "sign", ""
 
-    def _reply(self, code, body="", location=None):
+    def _reply(self, code, body="", location=None, nonce="", kind="text/html"):
         raw = body.encode()
         self.send_response(code)
         if location:
             self.send_header("Location", location)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
                          "default-src 'none'; style-src 'unsafe-inline'; "
+                         + ("script-src 'nonce-%s'; connect-src 'self'; " % nonce
+                            if nonce else "") +
                          "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
         if self.command != "HEAD":
@@ -180,15 +185,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def _guest(self):
         m = TOKEN.fullmatch(self.path.split("?")[0])
-        if m and find(m.group(1)):
+        if m and find(m.group(1)) and (self.command != "POST" or not m.group(2)):
             return m.group(1)
         self.close_connection = True
         self._reply(404, "Not found")
         return None
 
     def do_GET(self):
-        if self._guest():
-            self._reply(200, page(sent=self.path.endswith("?sent")))
+        token = self._guest()
+        path, _, query = self.path.partition("?")
+        if token and path.endswith("/preview"):
+            self._reply(200, signpage.preview({**dict(parse_qsl(query[:2000])), "do": "message"},
+                                              MAX_TEXT), kind="application/json")
+        elif token:
+            self._page(200, token, sent=query == "sent")
+
+    def _page(self, code, token, **kw):
+        nonce = secrets.token_urlsafe(16)
+        self._reply(code, page(token, nonce, **kw), nonce=nonce)
 
     do_HEAD = do_GET
 
@@ -203,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
         form = dict(parse_qsl(self.rfile.read(int(n)).decode("utf-8", "replace")))
         err = send(token, form)
         if err:
-            return self._reply(400, page(err))
+            return self._page(400, token, err=err)
         self._reply(303, location="/%s?sent" % token)
 
     def log_message(self, *a):

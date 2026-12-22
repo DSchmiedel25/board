@@ -181,12 +181,11 @@ def forecast_parts(doc, now):
         color, word, wet = sky(code)
         name = dt.date.fromisoformat(date).strftime("%a").upper()
         hi, lo = round(hi), round(lo)
-        drawn.append((name, word, signlink.COLORS[color], hi, lo,
-                      signlink.COLORS[warmth(hi)]))
+        drawn.append((name, word, hi, lo))
         words.append((color, "%s %d/%d %s%s" % (
             name, hi, lo, word + (" %d%%" % pct if wet and pct else ""), GAP)))
-    return [signlink.Picture(words[i:i + 3], signweather.draw(
-        drawn[i:i + 3], signlink._spacer, signlink.WIDTH)) for i in (0, 3)]
+    return [signlink.Picture(words[i:i + 3], signweather.draw(drawn[i:i + 3]))
+            for i in (0, 3)]
 
 
 def countdown_parts(name, date, now):
@@ -201,12 +200,10 @@ def countdown_parts(name, date, now):
     parts = [("orange", "%d " % days), ("white", "%s %s%s" % (unit, name, GAP))]
     small = signlink.two_lines(unit, name)
     if small:
-        number = signlink.compose([("orange", str(days))], slim=False)
-        shapes = number + signlink._spacer(5) + signlink.cut(small, signlink.COLORS["white"])
-        side = (signlink.WIDTH - signlink.width(shapes)) // 2
-        if side >= 0:
-            lead = signlink._spacer(side + 1) if side > 1 else []
-            return signlink.Picture(parts, lead + shapes)
+        columns = (signlink.typeset([("orange", str(days))]) + signlink.blank(5)
+                   + signlink.ink(small, signlink.COLORS["white"]))
+        if len(columns) <= signlink.WIDTH:
+            return signlink.Picture(parts, signlink.centered(columns))
     return parts
 
 

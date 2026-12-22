@@ -13,6 +13,7 @@ from unittest.mock import patch
 import guest
 import signlink
 import signpage
+import signweather
 import ticker
 
 NOW = dt.datetime(2026, 12, 21, 22, 0).astimezone()
@@ -69,7 +70,13 @@ def live(**kw):
     return {**f, **kw}
 
 
-class Cards(unittest.TestCase):
+class Base(unittest.TestCase):
+    def assertPicture(self, columns):
+        self.assertEqual((len(columns), {len(c) for c in columns}), (96, {16}))
+        self.assertTrue(any(d != signlink.DARK for c in columns for d in c))
+
+
+class Cards(Base):
     def deck(self, now=NOW, forecast=FORECAST, alerts=None, **kw):
         return {n: text(p) for n, p, _ in
                 ticker.cards(state(**kw), forecast, alerts, now)}
@@ -79,10 +86,7 @@ class Cards(unittest.TestCase):
             for m in range(60):
                 for temp in (None, -18, -5, 0, 31, 101):
                     parts = ticker.clock_parts(temp, NOW.replace(hour=h, minute=m))
-                    got = signlink.layout(parts)
-                    if temp is not None:
-                        self.assertEqual(signlink.width(got), 96, parts)
-                    self.assertLessEqual(signlink.width(got), 96)
+                    self.assertPicture(signlink.layout(parts))
         self.assertEqual(ticker.clock_parts(31, NOW),
                          [("white", "10:00 PM"), ("cyan", "31\u00b0")])
 
@@ -103,12 +107,9 @@ class Cards(unittest.TestCase):
                                  "temperature_2m_max": [hi] * 7,
                                  "temperature_2m_min": [lo] * 7}}
                 for page in ticker.forecast_parts(doc, NOW):
-                    self.assertEqual(signlink.width(page.shapes), 96, (hi, lo))
-                    for _, rows in page.shapes:
-                        self.assertEqual((len(rows), len({len(r) for r in rows})), (16, 1))
-                        self.assertLessEqual(len(rows[0]), 16)
-                        self.assertTrue(any(r[0] == "1" for r in rows)
-                                        and any(r[-1] == "1" for r in rows))
+                    self.assertPicture(page.columns)
+                    self.assertIn(signweather.LOW, page.columns[-2] + page.columns[-3]
+                                  + page.columns[-1])
 
     def test_other_cards(self):
         d = self.deck(jellyfin=SHOW)
@@ -189,7 +190,7 @@ class Directing(unittest.TestCase):
         self.assertNotEqual(k1, k2)
 
 
-class Extras(unittest.TestCase):
+class Extras(Base):
     NOON = NOW.replace(hour=12, minute=0)
 
     def test_countdowns(self):
@@ -206,26 +207,11 @@ class Extras(unittest.TestCase):
         got = [text(c[1]).strip() for c in ticker.countdown_cards(sign, NOW)]
         self.assertEqual(got, ["4 DAYS TO A", "42 DAYS TO B"])
 
-    def test_countdown_pictures_come_back_together(self):
-        for name in ("CHRISTMAS", "FINALS", "MIAMI TRIP", "DAYTONA 500", "I", "IT'S ILL"):
-            small = signlink.two_lines("DAYS TO", name)
-            dots = [""] * 16
-            for i, (rgb, rows) in enumerate(signlink.cut(small, (1, 1, 1))):
-                self.assertLessEqual(len(rows[0]), 16)
-                self.assertTrue(any(r[0] == "1" for r in rows) and any(r[-1] == "1" for r in rows))
-                dots = [d + ("0" if i else "") + (r if any(rgb) else "0" * len(r))
-                        for d, r in zip(dots, rows)]
-            # A gap of two comes out as three, so compare the letters and
-            # allow a dot or two of stretch.
-            def ink(rows):
-                columns = ["".join(c) for c in zip(*rows)]
-                return [c for c in columns if "1" in c]
-            self.assertEqual(ink(dots), ink(small), name)
-            self.assertIn(len(dots[0]) - len(small[0]), (0, 1, 2), name)
-        self.assertLessEqual(signlink.width(ticker.countdown_parts(
-            "Christmas", "2027-12-25", NOW).shapes), 96)
+    def test_countdown_pictures(self):
+        for name in ("Christmas", "Finals", "Miami trip", "I"):
+            self.assertPicture(ticker.countdown_parts(name, "2027-02-25", NOW).columns)
         long = ticker.countdown_parts("My very long vacation", "2027-12-25", NOW)
-        self.assertFalse(hasattr(long, "shapes"))
+        self.assertFalse(hasattr(long, "columns"))
 
     def test_message_shows_at_any_hour_and_ends(self):
         for start in (self.NOON, NOW):
@@ -344,14 +330,19 @@ class Guests(unittest.TestCase):
         for words in ("Dinner!", "Pick up milk on the way home please", "It\u2019s 5:30"):
             pv = json.loads(signpage.preview({"do": "message", "text": words, "color": "red"}))
             parts = [("red", signpage.tidy(words, 90) + ticker.GAP)]
-            sent = []
-            with patch.object(signlink, "_send", side_effect=lambda *a: sent.append(a)):
-                signlink.show(ADDR, parts, still=True)
-            _, items, still, _, _ = sent[0]
-            self.assertEqual(pv["still"], still)
-            drawn = [i for i in items if any(i[1])]
-            self.assertEqual([signlink._cell(s["rows"]) for s in pv["shapes"]],
-                             [i[2] for i in drawn])
+            columns, shapes = signlink.arrange(parts, True)
+            self.assertEqual(pv["still"], bool(columns))
+            if columns:
+                seen = [[signlink.DARK] * 16 for _ in range(96)]
+                for s in pv["shapes"]:
+                    for y, row in enumerate(s["rows"]):
+                        for x, d in enumerate(row):
+                            if d == "1":
+                                seen[x][y] = tuple(bytes.fromhex(s["color"][1:]))
+                self.assertEqual(seen, columns)
+            else:
+                self.assertEqual([s["rows"] for s in pv["shapes"]],
+                                 [r for rgb, r in shapes if any(rgb)])
         self.assertEqual(json.loads(signpage.preview({"text": "\U0001f996"})), {"shapes": []})
         self.assertEqual(json.loads(signpage.preview({"do": "countdown", "name": "x", "date": ""})),
                          {"shapes": []})
@@ -365,7 +356,7 @@ class Guests(unittest.TestCase):
         self.assertEqual(guest.guests(), [])
 
 
-class Protocol(unittest.TestCase):
+class Protocol(Base):
     def test_matches_the_app(self):
         items = [(ord(c), (255, 0, 0), bytes(32)) for c in "HELLO"]
         shapes, body = signlink.encode(items, still=True)
@@ -407,17 +398,6 @@ class Protocol(unittest.TestCase):
             for body in signlink.encode(items):
                 self.assertLess(len(signlink.packet(1, body)), 7280)
 
-    def test_clock_is_kerned_in_pairs(self):
-        shapes = signlink.pairs(("white", "11:10 PM"))
-        self.assertEqual([len(r[0]) for _, r in shapes], [14, 2, 15, 3, 16])
-        self.assertIsNone(signlink.pairs(("white", "101\u00b0")))
-        for h in range(24):
-            for m in range(60):
-                for temp in (-18, 7, 32, 101):
-                    parts = ticker.clock_parts(temp, NOW.replace(hour=h, minute=m))
-                    for _, rows in signlink.layout(parts):
-                        self.assertLessEqual(len(rows[0]), 16)
-
     def test_emoji(self):
         for c, art in signlink.EMOJI.items():
             for rgb, rows in art:
@@ -431,7 +411,13 @@ class Protocol(unittest.TestCase):
         both = signlink.compose([("white", "A\u2764B")])
         self.assertEqual([len(r[0]) for _, r in both], [6, 1, 15, 1, 6])
         self.assertEqual(both[2], heart[0])
-        self.assertTrue(signlink.arrange([("white", "HI \u2764    ")], True)[1])
+        still = signlink.arrange([("white", "HI \u2764    ")], True)[0]
+        self.assertPicture(still)
+        self.assertGreater(len({d for c in still for d in c}), 3)       # shaded
+        self.assertEqual(set(signlink.COLOR), set(signlink.EMOJI))
+        for c, (palette, rows) in signlink.COLOR.items():
+            self.assertEqual((len(rows), len({len(r) for r in rows})), (16, 1), c)
+            self.assertLessEqual(set("".join(rows)) - {"."}, set(palette), c)
 
     def test_long_still_text_does_not_fit(self):
         self.assertIsNone(signlink.layout([("red", "THIS IS TOO LONG")]))
@@ -477,6 +463,37 @@ class Protocol(unittest.TestCase):
         t.join(5)
         self.assertEqual(got[3][15:], bytes.fromhex("00000008000e0a20"))
         self.assertEqual(len(got), 6)
+
+    def test_picture_format(self):
+        """The bytes behind the picture that was photographed working."""
+        body = signlink.program([signlink.blank(95) + [[(1, 2, 3)] * 16]])
+        self.assertEqual(body[:9].hex(), "00000009000b000115")
+        self.assertEqual(body[9:20].hex(), "0000120c00600060001018")
+        self.assertEqual(len(body), 9 + 4620 + 10 + 8)
+        self.assertEqual(body[20 + 95 * 3:20 + 96 * 3], b"\x01\x02\x03")
+
+    def test_long_uploads_wait_for_the_buffer(self):
+        ours, sign = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        data = signlink.packet(4, bytes(range(256)) * 100)
+        got = bytearray()
+
+        def run():
+            while p := sign.recv(1024):
+                if p[1] == 80:
+                    got.extend(p[3:])
+                    if len(got) % 7280 == 0:
+                        sign.send(b"\x1b\x4d\x00\x0a\xff" + bytes(4)
+                                  + len(got).to_bytes(4, "big"))
+                else:
+                    sign.send(b"\x1b\x4d\x00\x07" + bytes([{1: 2, 3: 4}[p[4]]])
+                              + p[5:7] + b"\0" + p[7:9])
+            sign.close()
+        t = threading.Thread(target=run)
+        t.start()
+        signlink.Link(ours).upload(data)
+        ours.close()
+        t.join(5)
+        self.assertEqual(bytes(got), data)
 
     def test_refusal_is_an_error(self):
         ours, _, t = self.fake(refuse=True)

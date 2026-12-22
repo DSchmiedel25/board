@@ -5,17 +5,19 @@ signlink.py — text on the VEVOR S1696 / SpotLED 96x16 Bluetooth sign.
     python3 signlink.py --still "green:HELLO"
 
 Standard library only. The protocol was worked out from a recording of the
-phone app, and four things about it are easy to break:
+phone app, and a few things about it are easy to break:
 
   - It speaks plain ATT over an L2CAP socket instead of going through BlueZ
     and bleak, because the connection has to ask for a 185-byte MTU like the
     phone does. Through bleak the sign accepted every upload, reported no
     error, and played none of them.
-  - The sign does its own spacing: it trims the blank columns off both sides
+  - Text mode does its own spacing: it trims the blank columns off both sides
     of every shape and puts exactly one between shapes. Wider gaps have to be
     shapes themselves, lit in black. See compose().
   - Letter shapes are matched to the text by position. A repeated letter must
     be sent again each time, or everything after the repeat comes out wrong.
+  - Picture mode has none of those rules: 96x16 dots, any color each. Anything
+    that stands still is sent that way. Scrolling text still uses text mode.
   - The greeting and the two short requests after connecting are what the app
     sends, byte for byte. What they mean is unknown.
 
@@ -32,15 +34,16 @@ import struct
 import sys
 import time
 
-from signemoji import EMOJI
+from signemoji import COLOR, EMOJI
 from signfont import GLYPHS, NARROW, SMALL
 
 CTL, DAT = 77, 80                     # characteristic handles on this sign
 MTU = 185
 MAX_SHAPES = 150                      # what fits the sign's 7280-byte buffer
 STATIC, SCROLL_LEFT = 0, 3
-WIDTH = 96
-LETTER, WORD, SECTION = 3, 6, 14      # gaps, in dots. 2 can't be made.
+WIDTH, HEIGHT, BUFFER = 96, 16, 7280
+LETTER, WORD, SECTION = 3, 6, 14      # gaps in scrolling text. 2 can't be made.
+TIGHT = ((2, 5), (1, 4))              # letter and word gaps in still text
 ADDRESS = re.compile(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
 
 COLORS = {
@@ -123,7 +126,7 @@ def clean(text):
 
 
 def _spacer(gap):
-    """Black shapes that leave this many dark dots between their neighbours."""
+    """For text mode. Black shapes that leave this many dark dots between their neighbours."""
     if gap <= 1:
         return []                             # the sign leaves one by itself
     count = 1
@@ -185,105 +188,93 @@ def two_lines(top, bottom):
     return _trim(out[0] + ["0" * len(out[0][0])] * 2 + out[1])
 
 
-def cut(rows, rgb):
-    """Split a wide drawing into shapes the sign will put back together: only
-    at blank columns, and never at a gap of two, which it can't leave."""
-    lit = [any(r[x] == "1" for r in rows) for x in range(len(rows[0]))]
-    best = {len(lit): (0, [])}                # start -> (twos, [(end, blanks)])
-    for a in reversed(range(len(lit))):
-        if not lit[a]:
-            continue
-        for end in range(a + 1, min(a + 16, len(lit)) + 1):
-            if not lit[end - 1] or (end < len(lit) and lit[end]):
-                continue
-            b = next((x for x in range(end, len(lit)) if lit[x]), len(lit))
-            if b in best:
-                twos = best[b][0] + (b - end == 2)
-                plan = [(end, b - end)] + best[b][1]
-                if a not in best or (twos, len(plan)) < (best[a][0], len(best[a][1])):
-                    best[a] = twos, plan
-    if 0 not in best:
-        raise ValueError("nowhere to cut")
-    out, a = [], 0
-    for end, blank in best[0][1]:
-        out.append((rgb, [r[a:end] for r in rows]))
-        a = end + blank
-        if a < len(lit):
-            out += _spacer(blank)
-    return out
-
-
 class Picture(list):
     """Parts, for anything that wants words, that already know how to look."""
 
-    def __init__(self, parts, shapes):
+    def __init__(self, parts, columns):
         super().__init__(parts)
-        self.shapes = shapes
-
-
-MARKS = ":-.,'!\u00b0"
-
-
-def pairs(part):
-    """Tighter still text: letters two dots apart, one either side of a mark.
-
-    The sign can't leave two dots between shapes, only inside one, so this is
-    for words of one or two characters, like the clock's. None otherwise.
-    """
-    name, text = part
-    if any(c in EMOJI for c in text):
-        return None
-    words = []
-    for word in clean(text).split():
-        runs = [""]
-        for ch in word:
-            if ch in MARKS:
-                runs += [ch, ""]
-            else:
-                runs[-1] += ch
-        words.append([r for r in runs if r])
-    if any(len(r) > 2 for w in words for r in w):
-        return None
-    out = []
-    for word in words:
-        out += _spacer(5) if out else []
-        for run in word:
-            rows = [_trim(_rows(ch)) for ch in run]
-            out.append((COLORS[name], ["00".join(r) for r in zip(*rows)]))
-    return out
+        self.columns = columns
 
 
 def width(shapes):
     return sum(len(rows[0]) for _, rows in shapes) + max(0, len(shapes) - 1)
 
 
+# ---------------------------------------------------------------- pictures
+#
+# A picture is a list of columns, each of sixteen (r, g, b) dots.
+
+DARK = (0, 0, 0)
+MARKS = ":.,'!\u00b0"
+
+
+def blank(n):
+    return [[DARK] * HEIGHT for _ in range(n)]
+
+
+def ink(rows, color):
+    """Rows of dots -> columns. color is one (r, g, b), or a dict by letter."""
+    if not isinstance(color, dict):
+        color = {"1": color}
+    return [[color.get(r[x], DARK) for r in rows] for x in range(len(rows[0]))]
+
+
+def centered(columns, total=WIDTH):
+    left = (total - len(columns)) // 2
+    return blank(left) + columns + blank(total - len(columns) - left)
+
+
+def typeset(parts, letter=2, word=5):
+    """[(color name, text)] -> columns, spaced exactly as asked."""
+    out, spaces, last = [], 0, ""
+    for name, text in parts:
+        for ch in clean(text):
+            if ch == " ":
+                spaces += 1
+                continue
+            if out:
+                out += blank(word if spaces == 1 else SECTION if spaces else
+                             3 if ch in COLOR or last in COLOR else
+                             1 if ch in MARKS or last in MARKS else letter)
+            if ch in COLOR:
+                palette, rows = COLOR[ch]
+                out += ink(rows, palette)
+            else:
+                out += ink(_trim(_rows(ch)), COLORS[name])
+            spaces, last = 0, ch
+    return out
+
+
 def layout(parts):
-    """Still text: the first part at the left edge, the last at the right, a
-    lone one in the middle. None if it can't fit."""
+    """Still text as a full picture: a lone part in the middle, or the first at
+    the left edge and the last at the right. None if it can't fit."""
     parts = [(n, t.strip()) for n, t in parts if clean(t).strip()]
-    if parts:
-        tight = [pairs(p) or compose([p], False, LETTER, 5) for p in parts]
-        if len(parts) == 1 and pairs(parts[0]):
-            side = (WIDTH - width(tight[0])) // 2
-            if side >= 0:
-                return (_spacer(side + 1) if side > 1 else []) + tight[0]
-        if len(parts) == 2:
-            room = WIDTH - width(tight[0]) - width(tight[1])
-            if room > 3:
-                return tight[0] + _spacer(room) + tight[1]
-    for letter, word in ((LETTER, 5), (1, 4)):
-        left = compose(parts[:-1] or parts, False, letter, word)
+    for letter, word in TIGHT if parts else ():
+        left = typeset(parts[:-1] or parts, letter, word)
         if len(parts) == 1:
-            side = (WIDTH - width(left)) // 2
-            if side >= 0:
-                return (_spacer(side + 1) if side > 1 else []) + left
+            if len(left) <= WIDTH:
+                return centered(left)
             continue
-        right = compose(parts[-1:], False, letter, word)
-        room = WIDTH - width(left) - width(right)
-        if parts and room > 3:
-            return left + _spacer(room) + right
+        right = typeset(parts[-1:], letter, word)
+        room = WIDTH - len(left) - len(right)
+        if room > 3:
+            return left + blank(room) + right
     return None
 
+
+def program(frames, scroll=False, speed=50):
+    """Pictures as one upload."""
+    out = _block(11, struct.pack(">H", len(frames)))
+    for columns in frames:
+        dots = b"".join(bytes(c[y]) for y in range(HEIGHT) for c in columns)
+        out += _block(96, struct.pack(">HHB", WIDTH, HEIGHT, 24) + dots)
+    out += _block(7, struct.pack(">BH", 0, 1000))
+    if scroll:
+        out += _block(9, bytes([speed]))
+    return out + _block(8, bytes([SCROLL_LEFT if scroll else STATIC]))
+
+
+# ---------------------------------------------------------------- choosing
 
 def _items(shapes):
     # Any codes will do as long as they're wide characters.
@@ -366,8 +357,14 @@ class Link:
         head = struct.pack(">H", self.cmd) + data[4:6] + struct.pack(">I", len(data))
         self._put(CTL, b"\x0a\x01" + head)
         self._reply(2, "upload")
-        for i in range(0, len(data), MTU - 3):
-            self._put(DAT, data[i:i + MTU - 3])
+        at = room = 0
+        while at < len(data):
+            self._put(DAT, data[at:at + MTU - 3])
+            at, room = at + MTU - 3, room + MTU - 3
+            if room >= BUFFER and at < len(data):      # full: wait to be told
+                p = self._until(lambda p: p[0] == 0x1B and len(p) == 13
+                                and p[4] == 0xFF, "buffer")
+                at, room = int.from_bytes(p[9:13], "big"), 0
         self._put(CTL, b"\x0a\x03" + head)
         self._reply(4, "finish")
 
@@ -376,47 +373,49 @@ class Link:
         self.serial += 1
         self.upload(packet(self.serial, _block(14, bytes([level]))))
 
-    def show(self, items, **kw):
-        for content in encode(items, **kw):
+    def show(self, contents):
+        for content in contents:
             self.serial += 1
             self.upload(packet(self.serial, content))
 
 
 def arrange(parts, still=False):
-    """(shapes, still) as they'll go to the sign."""
-    shapes = getattr(parts, "shapes", None)
-    if shapes:
-        return shapes, True
-    if still:
-        shapes = layout(parts)
-        if shapes:
-            return shapes, True
-    return compose(parts), False              # too long to stand still
+    """(columns, None) for a still picture or (None, shapes) for scrolling text."""
+    columns = getattr(parts, "columns", None) or (layout(parts) if still else None)
+    return (columns, None) if columns else (None, compose(parts)[:MAX_SHAPES])
 
 
 def preview(parts, still=False):
-    """The same arrangement as plain data, placed the way the sign places it:
-    one blank column between shapes. Black shapes are only gaps."""
-    shapes, still = arrange(parts, still)
-    out, x = [], 0
-    for rgb, rows in shapes[:MAX_SHAPES]:
-        if any(rgb):
-            out.append({"x": x, "color": "#%02x%02x%02x" % tuple(rgb), "rows": rows})
-        x += len(rows[0]) + 1
-    return {"still": still, "width": max(0, x - 1), "shapes": out}
+    """The same arrangement as plain data for a web page to draw."""
+    columns, shapes = arrange(parts, still)
+    out = []
+    if columns:
+        for color in sorted({dot for c in columns for dot in c} - {DARK}):
+            out.append((0, color, ["".join("1" if c[y] == color else "0" for c in columns)
+                                   for y in range(HEIGHT)]))
+        wide = WIDTH
+    else:
+        x = 0
+        for rgb, rows in shapes:
+            if any(rgb):                      # black ones are only gaps
+                out.append((x, rgb, rows))
+            x += len(rows[0]) + 1
+        wide = max(0, x - 1)
+    return {"still": bool(columns), "width": wide, "shapes": [
+        {"x": x, "color": "#%02x%02x%02x" % tuple(rgb), "rows": rows} for x, rgb, rows in out]}
 
 
 def show(address, parts, still=False, speed=50, brightness=None, tries=4):
     """parts = [(color name, text), ...]. Raises OSError if it didn't land."""
-    shapes, still = arrange(parts, still)
-    items = _items(shapes)
-    if not items:
+    columns, shapes = arrange(parts, still)
+    if not columns and not shapes:
         raise ValueError("nothing to show")
     if not ADDRESS.fullmatch(address or ""):
         raise SignError("SIGN_ADDR is not a Bluetooth address: %r" % address)
+    contents = [program([columns])] if columns else encode(_items(shapes), speed=speed)
     for left in reversed(range(tries)):
         try:
-            return _send(address, items, still, speed, brightness)
+            return _send(address, contents, brightness)
         except OSError:
             # A connection often fails to take the first time. Linux reports
             # that as "Function not implemented", which it isn't.
@@ -425,7 +424,7 @@ def show(address, parts, still=False, speed=50, brightness=None, tries=4):
             time.sleep(2)
 
 
-def _send(address, items, still, speed, brightness):
+def _send(address, contents, brightness=None):
     sock = _dial(address)
     try:
         link = Link(sock)
@@ -435,7 +434,7 @@ def _send(address, items, still, speed, brightness):
                 link.brightness(max(0, min(100, brightness)))
             except SignError as e:       # a bright sign beats a blank one
                 print("brightness: %s" % e, file=sys.stderr)
-        link.show(items, still=still, speed=speed)
+        link.show(contents)
     finally:
         sock.close()
 

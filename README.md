@@ -139,7 +139,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signpage.py` | The panel's `/sign` page: messages and countdowns |
 | `guest.py` | Message-only page for people with a private link, reachable from outside |
 | `signemoji.py` | Pixel emoji for messages |
-| `pictest.py` | Checks whether the sign's full-color picture mode works |
+| `pictest.py` | Checks whether the sign can scroll in full color |
 | `signweather.py` | Draws three days of weather for the sign |
 | `nextevent.py` | Expands recurring events from a published .ics (Pi) |
 | `nextevent-mac.py` | Reads Calendar.app directly via EventKit (Mac) |

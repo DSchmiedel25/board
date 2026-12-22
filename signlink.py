@@ -69,7 +69,7 @@ def packet(serial, content):
 
 
 def _rows(ch, table=GLYPHS):
-    """Fourteen strings of seven, '1' for lit."""
+    """Sixteen strings of seven, '1' for lit."""
     return [format(b, "08b")[:7] for b in bytes.fromhex(table[ch])]
 
 
@@ -80,9 +80,9 @@ def _trim(rows):
 
 
 def _cell(rows, left):
-    """Rows of dots -> 32 bytes, a 16x16 cell with a blank row top and bottom."""
+    """Rows of dots -> 32 bytes, a 16x16 cell."""
     bits = [("0" * left + r).ljust(16, "0")[:16] for r in rows]
-    return bytes(2) + b"".join(int(r, 2).to_bytes(2, "big") for r in bits) + bytes(2)
+    return b"".join(int(r, 2).to_bytes(2, "big") for r in bits)
 
 
 def glyph(ch):
@@ -115,7 +115,7 @@ def encode(items, still=False, speed=50):
 
 def line(text, gap=2, space=4):
     """Text drawn dot by dot, each letter only as wide as it is."""
-    out = [""] * 14
+    out = [""] * 16
     for ch in text:
         if ch == " ":
             out = [r + "0" * space for r in out]

@@ -35,6 +35,7 @@ except ImportError:
 # markup out of here stops one page's bug from taking the other down.
 import layout as _layout
 import signpage as _signpage
+import together
 import wallmedia as _wall
 import wallpage as _wallpage
 
@@ -70,17 +71,7 @@ MAX_UPLOAD = 200 * 1024 * 1024
 MAX_SMALL_BODY = 4 * 1024 * 1024
 MAX_PHOTOS = 40
 
-SCREENS = [
-    ("flag",     "DirtCheck",   "Albany-Saratoga, Lebanon Valley, Fonda"),
-    ("weather",  "Weather",     "Now and the three-day forecast"),
-    ("nascar",   "NASCAR",      "Next race for Cup, Xfinity and Trucks"),
-    ("podium",   "Race field",  "Cup, Xfinity and Trucks — live order, grids and finishes"),
-    ("radar",    "Radar",       "Rain tracking \u2014 home pinned"),
-    ("starlink", "Starlink",    "Every Starlink satellite overhead, moving"),
-    ("photo",    "Photos",      "Your uploads, one per turn"),
-    ("services", "Services",    "Uptime Kuma \u2014 red when something's down"),
-    ("jellyfin", "Now playing", "Only while something is streaming"),
-]
+SCREENS = together.SCREENS
 KEYS = [k for k, _l, _d in SCREENS]
 
 DWELL_MIN, DWELL_MAX = 4, 90
@@ -113,6 +104,7 @@ def load():
     speed = saved.get("race_scroll_speed", 5)
     if isinstance(speed, int) and not isinstance(speed, bool):
         out["race_scroll_speed"] = max(2, min(12, speed))
+    out["order"] = together.in_order(saved.get("order"), KEYS)
     out["command_id"] = saved.get("command_id") or 0
     return out
 
@@ -404,10 +396,10 @@ def gallery():
     if not shots:
         return '<div class="empty">No photos yet.</div>'
     return "".join(
-        '<div class="shot"><img src="photo/%s" alt="">'
-        '<form method="post" action="/delete" style="display:inline">'
+        '<div class="shot"><img src="/photo/%s" alt="" loading="lazy">'
+        '<form method="post" action="/delete" data-sure="Delete this photo from the Pixoo?">'
         '<input type="hidden" name="f" value="%s">'
-        '<button type="submit" title="delete">&times;</button></form></div>'
+        '<button type="submit" aria-label="Delete photo"><span>&times;</span></button></form></div>'
         % (f, f) for f in shots)
 
 
@@ -429,120 +421,20 @@ def health_rows():
     return "".join(rows) or '<div class="hrow"><span class="hname">no data yet</span></div>'
 
 
-PAGE = r"""<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Board control</title>
-<style>
-:root{--loam:#100f0d;--panel:#1b1917;--sunk:#232120;--rail:#37342f;
-      --dust:#f0ebe0;--slate:#8a8378;--sodium:#e8b93f;--green:#5fbf5a;
-      --red:#d9534a}
-*{box-sizing:border-box;margin:0;padding:0}
-body{background:var(--loam);color:var(--dust);padding:20px 18px 60px;
-     font-family:"Barlow Condensed","Arial Narrow",Helvetica,Arial,sans-serif;
-     font-size:18px;max-width:560px;margin:0 auto}
-
-/* One column on a phone. On anything wider the three groups sit side by
-   side rather than stretching a 560px ribbon down the middle of a monitor. */
-.wrap{display:grid;gap:0 26px}
-.col{min-width:0}
-/* Blocks are placed rather than flowed: the controls column is much taller
-   than the rest, so letting them stack in source order leaves a column of
-   dead space beside it. */
-@media (min-width:900px){
-  body{max-width:1500px;padding:28px 30px 60px;font-size:17px}
-  h1{font-size:34px}
-  .wrap{align-items:start;
-        grid-template-columns:minmax(280px,360px) minmax(320px,1fr);
-        grid-template-areas:"mir ctl" "pho ctl" "src ctl"}
-  .c-mir{grid-area:mir} .c-ctl{grid-area:ctl}
-  .c-pho{grid-area:pho} .c-src{grid-area:src}
-  .c-mir h2:first-child,.c-ctl h2:first-child{margin-top:0}
-  .mirwrap{position:sticky;top:20px}   /* board stays in view while scrolling */
-  #mirror{width:290px;height:290px}
-}
-@media (min-width:1280px){
-  .wrap{grid-template-columns:minmax(300px,380px) minmax(320px,1fr) minmax(300px,26rem);
-        grid-template-areas:"mir ctl pho" "src ctl pho"}
-  .c-pho h2:first-child{margin-top:0}
-  .gal{grid-template-columns:repeat(5,1fr)}
-}
-@media (hover:hover){
-  .card{transition:background .15s}
-  .row:hover{cursor:default}
-  button:hover{filter:brightness(1.08)}
-  .chip span:hover{background:var(--rail);color:var(--dust)}
-  .chip input:checked + span:hover{background:var(--sodium);color:#12100c}
-  .filebtn:hover{background:var(--rail)}
-  .shot button{opacity:0;transition:opacity .15s}
-  .shot:hover button{opacity:1}
-}
-/* Touch has no hover, so the delete buttons must always be visible there */
-@media (hover:none){.shot button{opacity:1}}
-h1{font-size:30px;letter-spacing:.06em;text-transform:uppercase}
-h2{font-size:15px;letter-spacing:.2em;text-transform:uppercase;color:var(--slate);
-   margin:26px 0 10px;font-family:ui-monospace,Menlo,monospace;font-weight:400}
-.sub{color:var(--slate);font-size:14px;letter-spacing:.14em;
-     text-transform:uppercase;font-family:ui-monospace,Menlo,monospace}
-.card{background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:10px}
-.row{display:flex;align-items:center;gap:14px}
-.txt{flex:1;min-width:0}
-.name{font-size:23px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
-.desc{color:var(--slate);font-size:13px;margin-top:2px}
-
-/* Live mirror of the panel on the wall. */
-#mirror{display:block;width:230px;height:230px;margin:0 auto;border-radius:12px;
+PIXOO_CSS = r"""
+#mirror{display:block;width:192px;height:192px;margin:12px auto;border-radius:10px;
         image-rendering:pixelated;background:var(--sunk)}
-.mirwrap{text-align:center;padding:16px}
-
-/* A real checkbox underneath, so it works without JS and keeps keyboard
-   and screen-reader behaviour. */
-.sw{position:relative;flex:none;width:62px;height:34px}
-.sw input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;z-index:2}
-.trk{position:absolute;inset:0;background:var(--rail);border-radius:17px;
-     transition:background .18s}
-.knob{position:absolute;top:4px;left:4px;width:26px;height:26px;background:var(--dust);
-      border-radius:50%;transition:transform .18s}
-.sw input:checked ~ .trk{background:var(--green)}
-.sw input:checked ~ .knob{transform:translateX(28px)}
-.sw input:disabled ~ .trk{opacity:.4}
-
-.chips{display:flex;flex-wrap:wrap;gap:8px}
-.chip{position:relative}
-.chip input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
-.chip span{display:block;padding:10px 14px;border-radius:10px;background:var(--sunk);
-           color:var(--slate);font-size:16px;letter-spacing:.08em;
-           text-transform:uppercase;font-weight:700}
-.chip input:checked + span{background:var(--sodium);color:#12100c}
-
 .hrow{display:flex;align-items:center;gap:10px;padding:7px 0;
       border-bottom:1px solid var(--rail);font-size:15px}
 .hrow:last-child{border-bottom:0}
 .dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--slate)}
 .dot.ok{background:var(--green)} .dot.bad{background:var(--red)}
-.hname{flex:1;font-family:ui-monospace,Menlo,monospace;color:var(--dust)}
-.hval{color:var(--slate);font-family:ui-monospace,Menlo,monospace;font-size:13px}
-
-button{width:100%;padding:15px;font-size:19px;font-weight:700;letter-spacing:.1em;
-       text-transform:uppercase;color:#12100c;background:var(--sodium);border:0;
-       border-radius:13px;cursor:pointer;font-family:inherit;margin-top:14px}
-button.ghost{background:var(--sunk);color:var(--dust)}
-.pair{display:flex;gap:10px}
-.pair button{margin-top:0}
-.note{color:var(--slate);font-size:13px;margin-top:18px;line-height:1.55}
-.flag{color:var(--sodium);font-size:12px;letter-spacing:.16em}
-
-/* Dwell slider, one per screen */
-.dwell{display:flex;align-items:center;gap:12px;margin-top:10px;
-       padding-top:10px;border-top:1px solid var(--rail)}
-.dwell input{flex:1;accent-color:var(--sodium);height:22px}
-.dval{font-family:ui-monospace,Menlo,monospace;font-size:13px;color:var(--slate);
-      min-width:3.4em;text-align:right;letter-spacing:.06em}
-.card:has(input[type=checkbox]:not(:checked)) .dwell{opacity:.35}
-
+.hname{flex:1;color:var(--dust)}
+.hval{color:var(--slate);font-size:13px}
 /* Photo editor */
 .edhead{display:flex;gap:10px;align-items:baseline;margin:14px 0 8px;
-        font-family:ui-monospace,Menlo,monospace;font-size:12px;
-        letter-spacing:.14em;color:var(--slate);text-transform:uppercase}
+        font-family:inherit;font-size:12px;
+        color:var(--slate);}
 #edname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .edstage{position:relative;width:300px;max-width:100%;margin:0 auto;
          aspect-ratio:1;background:#000;border-radius:12px;overflow:hidden;
@@ -567,117 +459,26 @@ button.ghost{background:var(--sunk);color:var(--dust)}
 #pick{position:absolute;opacity:0;width:0;height:0}
 .filebtn{display:block;text-align:center;padding:15px;border-radius:13px;
   background:var(--sunk);color:var(--dust);font-size:19px;font-weight:700;
-  letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
+  cursor:pointer}
 .gal{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
 .shot{position:relative;aspect-ratio:1}
 .shot img{width:100%;height:100%;border-radius:9px;image-rendering:pixelated;
           display:block}
-.shot button{position:absolute;top:-6px;right:-6px;width:26px;height:26px;
-  margin:0;padding:0;border-radius:50%;background:var(--red);color:#fff;
-  font-size:16px;line-height:1;letter-spacing:0}
+.shot button{position:absolute;top:-8px;right:-8px;width:44px;min-height:44px;
+  margin:0;padding:0;background:none;color:#fff;font-size:18px;line-height:1}
+.shot button span{display:block;width:26px;margin:0 2px 14px auto;line-height:26px;
+  border-radius:50%;background:#b3392f}
+.pair{display:flex;gap:10px}.pair button{margin-top:0}
+.ghost{background:var(--sunk);color:var(--dust)}
+.sub{color:var(--slate);font-size:15px}
 .empty{color:var(--slate);font-size:14px;padding:10px 0}
-</style></head><body>
-<h1>Board control</h1>
-<div class="sub">{{STATUS}} <span id="saveflag" class="flag"></span></div>
-<!-- This page controls the Pixoo rotation. The wall board's grid is a
-     different thing entirely, so it gets its own page rather than a section
-     wedged into this one. -->
-<div class="sub"><a href="/layout" style="color:var(--sodium)">Wall layout &rarr;</a>
-  &nbsp;&middot;&nbsp;
-  <a href="/sign" style="color:var(--sodium)">LED sign &rarr;</a>
-  &nbsp;&middot;&nbsp;
-  <a href="/gallery" style="color:var(--sodium)">Gallery &amp; framing &rarr;</a></div>
+"""
 
-<div class="wrap">
-<div class="col c-mir">
-<div class="card mirwrap">
-  <img id="mirror" src="frame.png" alt="live board">
-  <div class="sub" style="margin-top:10px">Live &middot; refreshes every 2s</div>
-</div>
-
-</div>
-
-<form method="post" class="col c-ctl">
-<h2>Screens</h2>
-{{ROWS}}
-
-<h2>Hold one screen</h2>
-<div class="card"><div class="chips">{{PINS}}</div></div>
-
-<h2>Brightness</h2>
-<div class="card"><div class="chips">{{BRIGHT}}</div></div>
-
-<button class="savebtn" type="submit" name="do" value="save">Save</button>
-<div class="pair">
-  <button class="ghost" type="submit" name="do" value="refresh">Refresh data</button>
-  <button class="ghost" type="submit" name="do" value="restart">Restart board</button>
-</div>
-
-</form>
-
-<div class="col c-pho">
-<h2>Photos &amp; clips</h2>
-<div class="card">
-  <div class="sub" style="margin-bottom:8px">Adds to both the Pixoo and the
-    wall. For wall-only items and per-photo framing, use
-    <a href="/gallery" style="color:var(--sodium)">Gallery</a>.</div>
-  <form method="post" enctype="multipart/form-data" action="/upload">
-    <!-- image/* alone hides video in the phone picker, so clips could be
-         processed but never selected. HEIC needs naming explicitly on iOS. -->
-    <input type="file" name="pic" multiple id="pick"
-           accept="image/*,video/*,.gif,.heic,.heif,.mov,.mp4,.m4v,.webm">
-    <label for="pick" class="filebtn">Choose photos</label>
-    <button type="submit" class="plainup">Upload</button>
-  </form>
-  <div class="sub" id="upstat"></div>
-
-  <div id="editor" hidden>
-    <div class="edhead"><span id="edcount"></span><span id="edname"></span></div>
-    <div class="edstage">
-      <canvas id="edcanvas" width="300" height="300"></canvas>
-      <div class="edframe"></div>
-    </div>
-    <div class="edmodes">
-      <button type="button" class="mode on" data-mode="fill">Crop to fill</button>
-      <button type="button" class="mode" data-mode="fit">Whole photo</button>
-    </div>
-    <input type="range" id="edzoom" min="100" max="400" value="100">
-    <div class="edprev">
-      <canvas id="edout" width="64" height="64"></canvas>
-      <span class="sub">Board preview</span>
-    </div>
-    <div class="pair">
-      <button type="button" class="ghost" id="edskip">Skip</button>
-      <button type="button" id="edadd">Add to board</button>
-    </div>
-  </div>
-  <div class="gal">{{GALLERY}}</div>
-</div>
-</div>
-
-<div class="col c-src">
-<h2>Sources</h2>
-<div class="card">{{HEALTH}}</div>
-
-<p class="note">Changes land within one screen. Holding a screen ignores the
-rotation and the on/off switches until you set it back to Off. Turning every
-screen off leaves DirtCheck on — a blank board looks broken rather than off.</p>
-</div>
-</div>
-
-<script>
-/* Cache-bust the mirror; the file is rewritten in place every couple of
-   seconds and the browser would otherwise sit on the first copy. */
-setInterval(() => {
-  document.getElementById("mirror").src = "frame.png?t=" + Date.now();
-}, 2000);
-
-/* Flipping a switch and then having to find a Save button is a trap — it
-   looks like the toggle reverted when really nothing was ever submitted.
-   Every control posts itself. The Save button stays for the no-JS case. */
-/* Photo editor. Crops in the browser and posts a finished 64x64 PNG, so the
-   Pi never handles a 12-megapixel JPEG and you see the exact pixels that will
-   land on the board before committing. */
+# Crops in the browser and posts a finished 64x64 PNG, so the Pi never handles
+# a 12-megapixel JPEG and you see the exact pixels before adding them.
+PIXOO_JS = r"""
+setInterval(() => { if (!document.hidden)
+  document.getElementById("mirror").src = "/frame.png?t=" + Date.now(); }, 2000);
 (function editor(){
   const pick = document.getElementById("pick");
   const box = document.getElementById("editor");
@@ -775,7 +576,7 @@ setInterval(() => {
       if (!queue.length){ location.reload(); return; }
     }
     if (!queue.length) return;
-    document.querySelector(".plainup").style.display = "none";
+    document.querySelector(".plainup").hidden = true;
     next();
   });
 
@@ -826,85 +627,68 @@ setInterval(() => {
     if (current){
       const fd = new FormData();
       fd.append("pic", current);
-      fetch("/wall/add", {method: "POST", body: fd}).catch(() => {});
+      try { await fetch("/wall/add", {method: "POST", body: fd}); } catch (e) {}
     }
     if (queue.length) next(); else location.reload();
   });
 })();
+"""
 
-(function autosave(){
-  const form = document.querySelector("form.c-ctl");
-  if (!form) return;
-  const flag = document.getElementById("saveflag");
+EDITOR = r"""
+  <div id="editor" hidden>
+    <div class="edhead"><span id="edcount"></span><span id="edname"></span></div>
+    <div class="edstage">
+      <canvas id="edcanvas" width="300" height="300"></canvas>
+      <div class="edframe"></div>
+    </div>
+    <div class="edmodes">
+      <button type="button" class="mode on" data-mode="fill">Crop to fill</button>
+      <button type="button" class="mode" data-mode="fit">Whole photo</button>
+    </div>
+    <input type="range" id="edzoom" min="100" max="400" value="100">
+    <div class="edprev">
+      <canvas id="edout" width="64" height="64"></canvas>
+      <span class="sub">Board preview</span>
+    </div>
+    <div class="pair">
+      <button type="button" class="ghost" id="edskip">Skip</button>
+      <button type="button" id="edadd">Add to board</button>
+    </div>
+  </div>"""
 
-  let timer = null;
-  function send(){
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      const body = new URLSearchParams(new FormData(form));
-      body.set("do", "save");
-      flag.textContent = "saving";
-      try {
-        const r = await fetch("/", {method: "POST", body,
-          headers: {"Content-Type": "application/x-www-form-urlencoded"}});
-        flag.textContent = r.ok ? "saved" : "save failed";
-      } catch (e) {
-        flag.textContent = "save failed";
-      }
-      setTimeout(() => { flag.textContent = ""; }, 1600);
-    }, 220);          // coalesce rapid taps into one write
-  }
-
-  form.addEventListener("change", e => {
-    if (e.target.matches("input[type=checkbox],input[type=radio],input[type=range]"))
-      send();
-  });
-
-  /* The number tracks the thumb while dragging; the save waits for release,
-     so one drag is one write rather than fifty. */
-  form.addEventListener("input", e => {
-    if (!e.target.matches("input[type=range][data-for]")) return;
-    const lab = document.getElementById("dv_" + e.target.dataset.for);
-    if (lab) lab.textContent = e.target.value + "s";
-  });
-
-  /* Pinning disables the on/off switches server-side; mirror that here so
-     the page doesn't need a round trip to look right. */
-  form.addEventListener("change", e => {
-    if (e.target.name !== "pin") return;
-    const pinned = !!e.target.value;
-    form.querySelectorAll("input[type=checkbox]").forEach(c => {
-      c.disabled = pinned;
-    });
-  });
-
-  document.querySelector(".savebtn").style.display = "none";
-})();
-</script>
-</body></html>"""
-
-ROW = """<div class="card"><div class="row">
-  <div class="txt"><div class="name">{{LABEL}}</div><div class="desc">{{DESC}}</div></div>
-  <label class="sw"><input type="checkbox" name="{{KEY}}" {{ON}} {{DIS}}>
-    <span class="trk"></span><span class="knob"></span></label>
-</div>
-<div class="dwell">
-  <input type="range" name="d_{{KEY}}" min="{{DMIN}}" max="{{DMAX}}"
-         value="{{DVAL}}" data-for="{{KEY}}">
-  <span class="dval" id="dv_{{KEY}}">{{DVAL}}s</span>
-</div>{{SPEED}}</div>"""
-
-CHIP = """<label class="chip"><input type="radio" name="{{GROUP}}" value="{{VAL}}" {{ON}}>
-  <span>{{LABEL}}</span></label>"""
+PHOTOS = """<form method="post" enctype="multipart/form-data" action="/upload">
+<!-- image/* alone hides video in the phone picker. HEIC needs naming on iOS. -->
+<input type="file" name="pic" multiple id="pick"
+  accept="image/*,video/*,.gif,.heic,.heif,.mov,.mp4,.m4v,.webm">
+<label for="pick" class="filebtn">Choose photos</label>
+<button type="submit" class="plainup">Upload</button></form>
+<p class="hint" id="upstat" role="status"></p>"""
 
 
-def chips(group, options, current):
-    out = []
-    for val, label in options:
-        out.append(CHIP.replace("{{GROUP}}", group).replace("{{VAL}}", str(val))
-                   .replace("{{LABEL}}", label)
-                   .replace("{{ON}}", "checked" if str(val) == str(current) else ""))
-    return "".join(out)
+def pixoo_parts():
+    """The Pixoo's share of the page: {placeholder: HTML}."""
+    cfg = load()
+    speed = "".join(
+        '<label><input type="radio" name="race_scroll_speed" value="%d"%s><span>%s</span></label>' % (
+            v, " checked" if v == cfg["race_scroll_speed"] else "", words)
+        for v, words in ((2, "Slow"), (5, "Normal"), (8, "Fast"), (12, "Fastest")))
+    about = {k: (label, more) for k, label, more in SCREENS}
+    rows = "".join(_signpage.row(
+        k, about[k][0], k, cfg["screens"][k], cfg["dwell"].get(k, DWELL_HINT.get(k, 12)), "d_" + k,
+        '<p class="hint">%s</p>' % about[k][1]
+        + _signpage.slider("d_" + k, "Stays up for", cfg["dwell"].get(k, DWELL_HINT.get(k, 12)),
+                           DWELL_MIN, DWELL_MAX)
+        + ('<fieldset><legend>Scroll speed</legend><div class="chips">%s</div></fieldset>' % speed
+           if k == "podium" else "")) for k in cfg["order"])
+    bright = [("auto", "Automatic")] + [(v, "%d%%" % v) for v in (10, 20, 30, 45, 60, 80, 100)]
+    if cfg["brightness"] not in [v for v, _ in bright]:
+        bright.append((cfg["brightness"], "%s%%" % cfg["brightness"]))
+    return {"PIXOOROWS": rows, "PIXOOORDER": ",".join(cfg["order"]),
+            "PIN": _signpage.select("pin", "Hold one screen", [("", "Off")] + [
+                (k, label) for k, label, _ in SCREENS], cfg["pin"] or ""),
+            "BRIGHT": _signpage.select("brightness", "Brightness", bright, cfg["brightness"]),
+            "PHOTOS": PHOTOS + EDITOR + '<div class="gal">%s</div>' % gallery(),
+            "HEALTH": health_rows(), "PIXOOCSS": PIXOO_CSS, "PIXOOJS": PIXOO_JS}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -916,40 +700,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _page(self, status):
-        cfg = load()
-        pinned = cfg["pin"]
-        rows = "".join(
-            ROW.replace("{{KEY}}", k).replace("{{LABEL}}", l).replace("{{DESC}}", d)
-               .replace("{{ON}}", "checked" if cfg["screens"][k] else "")
-               .replace("{{DIS}}", "disabled" if pinned else "")
-               .replace("{{DMIN}}", str(DWELL_MIN)).replace("{{DMAX}}", str(DWELL_MAX))
-               .replace("{{DVAL}}", str(cfg["dwell"].get(k, DWELL_HINT.get(k, 12))))
-               .replace("{{SPEED}}", ('<div class="desc" style="margin-top:12px">Scroll speed</div>'
-                        '<div class="chips">' + chips("race_scroll_speed",
-                        [(2, "Slow"), (5, "Normal"), (8, "Fast"), (12, "Fastest")],
-                        cfg["race_scroll_speed"]) + '</div>') if k == "podium" else "")
-            for k, l, d in SCREENS)
-
-        body = (PAGE.replace("{{ROWS}}", rows)
-                    .replace("{{STATUS}}", status)
-                    .replace("{{PINS}}", chips("pin", [("", "Off")] +
-                             [(k, l) for k, l, _d in SCREENS], pinned or ""))
-                    .replace("{{BRIGHT}}", chips("brightness",
-                             [("auto", "Auto"), (10, "10%"), (30, "30%"),
-                              (60, "60%"), (100, "100%")], cfg["brightness"]))
-                    .replace("{{HEALTH}}", health_rows())
-                    .replace("{{GALLERY}}", gallery()))
-        self._send(body.encode())
+    def _page(self, note="", err="", code=200):
+        self._send(_signpage.page(err, note, pixoo_parts()).encode(), code=code)
 
     def do_GET(self):
         path = self.path.split("?")[0]
-        if path in ("/", "/index.html"):
-            cfg = load()
-            on = sum(cfg["screens"].values())
-            note = ("holding %s" % cfg["pin"]) if cfg["pin"] else \
-                   ("%d of %d screens on" % (on, len(SCREENS)))
-            self._page(note)
+        if path in ("/", "/index.html", "/sign"):
+            self._page()
             return
         if path.startswith("/photo/"):
             name = os.path.basename(path[len("/photo/"):])
@@ -976,9 +733,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/layout":
             self._send(_layout.page().encode())
-            return
-        if path == "/sign":
-            self._send(_signpage.page().encode())
             return
         if path == "/sign/cards":
             self._send(_signpage.cards_now().encode(), "application/json")
@@ -1030,7 +784,7 @@ class Handler(BaseHTTPRequestHandler):
             form = dict(parse_qsl(self.rfile.read(n).decode("utf-8", "replace")))
             err = _signpage.handle(form)
             if err:
-                self._send(_signpage.page(err).encode(), code=400)
+                self._page(err=err, code=400)
                 return
             # Redirect, so reloading the page can't send the message again.
             self.send_response(303)
@@ -1244,9 +998,11 @@ class Handler(BaseHTTPRequestHandler):
             speed = form.get("race_scroll_speed", str(cfg["race_scroll_speed"]))
             if speed.isdigit():
                 cfg["race_scroll_speed"] = max(2, min(12, int(speed)))
-            cfg["pin"] = form.get("pin") or None
+            if form.get("order"):
+                cfg["order"] = together.in_order(form["order"].split(","), KEYS)
+            cfg["pin"] = form.get("pin") if form.get("pin") in KEYS else None
             b = form.get("brightness", "auto")
-            cfg["brightness"] = b if b == "auto" else int(b)
+            cfg["brightness"] = max(0, min(100, int(b))) if b.isdigit() else "auto"
             msg = "Saved"
         else:
             cfg["command"] = action
@@ -1254,7 +1010,9 @@ class Handler(BaseHTTPRequestHandler):
             msg = "Refreshing" if action == "refresh" else "Restarting board"
 
         err = save(cfg)
-        self._page(("Could not save &mdash; " + err) if err else msg)
+        if err:
+            return self._page(err="Could not save. " + err, code=500)
+        self._page(msg)
 
     def log_message(self, *a):
         pass

@@ -262,7 +262,7 @@ def page(token, nonce, err="", sent=False):
             '<script nonce="%s">%s</script></body></html>' % (
                 token, token, MAX_TEXT, signpage.PICKER, signpage._chips("color", [(c, c.capitalize())
                                                     for c in signpage.COLORS], "white"), signpage.CUSTOM,
-                signpage._slider("stay", "Erase it after", min(30, can["most"]), 5, can["most"], " min", step=5)
+                signpage.slider("stay", "Erase it after", min(30, can["most"]), 5, can["most"], " min", step=5)
                 if can["most"] > 5 else '<p class="hint">It stays up for 5 min.</p>', signpage.PREVIEW,
                 '<p class="hint">%s</p>' % limits if limits else "", nonce,
                 signpage.SCRIPT))

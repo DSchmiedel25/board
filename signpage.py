@@ -19,6 +19,7 @@ from urllib.parse import quote
 from contextlib import contextmanager
 
 import safefile
+import together
 from config import DATA_DIR
 from signemoji import EMOJI, PICK
 from signfont import GLYPHS
@@ -219,6 +220,13 @@ def _handle(form, do):
         if "has_split" in form:
             import signsplit
             new["split"] = {k: "h_" + k in form for k in signsplit.CAN}
+        if form.get("pixoo"):
+            new["pixoo"] = form["pixoo"]
+        if form.get("order"):
+            new["order"] = form["order"].split(",")
+        new["match"] = {**ticker.settings(load())["match"], **{
+            k: [form["m_" + k], int(form["ms_" + k])] for k, _, _ in ticker.CARDS
+            if "m_" + k in form and form.get("ms_" + k, "").isdigit()}}
         for key in ("from", "to"):
             if form.get(key):
                 new[key] = form[key][:5]
@@ -426,7 +434,7 @@ document.querySelectorAll("form[data-preview]").forEach(form => {
 OWNER_SCRIPT = r"""
 { const form = document.getElementById("settings"), say = document.getElementById("saved"), shown = {};
   let hide = 0;
-  function tell(text){ say.textContent = text; clearTimeout(hide); hide = setTimeout(() => say.textContent = "", 4000); }
+  function tell(text){ say.textContent = text; clearTimeout(hide); hide = setTimeout(() => say.textContent = "", text === "Saved" ? 1500 : 4000); }
   async function send(data, done){
     if (data.do === "show" && !document.getElementById("power").checked){ tell("The sign is off. Turn it on first."); return false; }
     try { const r = await fetch("/sign", {method: "POST", body: new URLSearchParams(data)});
@@ -441,13 +449,14 @@ OWNER_SCRIPT = r"""
       if (!n || !c) continue; n.hidden = least[k] <= +c.value;
       n.textContent = "It needs about " + clockish(least[k]) + " to show it all, so it gets that long."; } }
   const least = {};
+  function label(c){ const w = document.getElementById("w_" + c.name.replaceAll(" ", "_")); if (w) w.textContent = clockish(+c.value); }
   async function look(){ try { const all = await (await fetch("/sign/cards")).json(); pps = all.pps;
       for (const k in shown){ const p = all[k]; if (!p) continue; const note = document.getElementById("n_" + k);
         if (note) note.hidden = !p.sample; least[k] = p.least || 0; delete p.sample; delete p.least; shown[k].set(p); } floors(); } catch (e) {} }
   form.querySelector(".save").hidden = true;
   form.addEventListener("input", e => { const o = document.getElementById("v_" + e.target.name.replaceAll(" ", "_"));
     if (!o) return; const v = +e.target.value;
-    o.textContent = o.dataset.unit ? v + o.dataset.unit : clockish(v); floors(); });
+    o.textContent = o.dataset.unit ? v + o.dataset.unit : clockish(v); floors(); label(e.target); });
   form.addEventListener("change", async () => { if (await send(new FormData(form), "Saved")) look(); });
   let soon = 0;
   form.querySelectorAll("input[data-slot]").forEach(c => {
@@ -459,6 +468,62 @@ OWNER_SCRIPT = r"""
       if (await send(new FormData(form), "Back to the usual color")) look(); });
   });
   form.addEventListener("submit", e => e.preventDefault());
+  // The Pixoo's own settings.
+  const pix = document.getElementById("pixoo"), hint = document.getElementById("porder"),
+        pairs = document.getElementById("pairs"), mode = form.elements.pixoo;
+  async function board(data, done){
+    try { const r = await fetch("/", {method: "POST", body: new URLSearchParams(data)});
+          tell(r.ok ? done : "That didn't save. Try again."); } catch (e) { tell("Can't reach the Pi."); } }
+  pix.querySelector(".save").hidden = true;
+  pix.addEventListener("submit", e => e.preventDefault());
+  pix.addEventListener("input", e => { if (e.target.type !== "range") return; label(e.target);
+    document.getElementById("v_" + e.target.name).textContent = clockish(+e.target.value); });
+  pix.addEventListener("change", () => board(new FormData(pix), "Saved"));
+  document.querySelectorAll("[data-board]").forEach(b => b.addEventListener("click", () =>
+    board({do: b.dataset.board}, b.dataset.board === "refresh" ? "Getting fresh data" : "Restarting the Pixoo")));
+  function modes(){ const v = mode.value; pairs.classList.toggle("pairs-off", v === "off");
+    hint.textContent = (v === "photos" ? "Right now the Pixoo shows photos between matches, so this order is only for when the sign is off or there's a race at your tracks. To use it all the time, change the Match tab."
+      : v === "mix" ? "Between matches, these go top to bottom." : "These go top to bottom.")
+      + " Drag the dots to move one. Tap a name for its time."; }
+  mode.addEventListener("change", modes); modes();
+  // Dragging things into order, or the arrow keys.
+  document.querySelectorAll(".order").forEach(ul => {
+    const f = ul.closest("form"), box = f.querySelector("input[name=order]");
+    const save = () => { const v = [...ul.children].map(li => li.dataset.key).join(",");
+      if (v === box.value) return; box.value = v; f.dispatchEvent(new Event("change")); };
+    ul.querySelectorAll(".nm").forEach(b => b.addEventListener("click", () => {
+      const more = document.getElementById(b.getAttribute("aria-controls"));
+      more.hidden = !more.hidden; b.setAttribute("aria-expanded", !more.hidden); }));
+    ul.querySelectorAll(".grip").forEach(g => {
+      const li = g.closest("li"); let on = false, y = 0, roll = 0;
+      function place(){
+        for (let p; (p = li.previousElementSibling) && y < p.getBoundingClientRect().top + p.offsetHeight / 2;) p.before(li);
+        for (let n; (n = li.nextElementSibling) && y > n.getBoundingClientRect().top + n.offsetHeight / 2;) n.after(li); }
+      function edge(){ if (!on) return; const d = y < 110 ? -9 : y > innerHeight - 70 ? 9 : 0;
+        if (d){ scrollBy(0, d); place(); } roll = requestAnimationFrame(edge); }
+      g.addEventListener("pointerdown", e => { e.preventDefault(); on = true; y = e.clientY;
+        ul.querySelectorAll(".more").forEach(m => m.hidden = true);
+        ul.querySelectorAll(".nm").forEach(b => b.setAttribute("aria-expanded", "false"));
+        li.classList.add("held"); edge(); });
+      // On the window: moving the row in the page would drop a captured finger.
+      addEventListener("pointermove", e => { if (on){ y = e.clientY; place(); } });
+      for (const t of ["pointerup", "pointercancel"]) addEventListener(t, () => { if (!on) return;
+        on = false; cancelAnimationFrame(roll); li.classList.remove("held"); save(); });
+      g.addEventListener("keydown", e => {
+        const to = e.key === "ArrowUp" ? li.previousElementSibling : e.key === "ArrowDown" ? li.nextElementSibling : null;
+        if (!to) return; e.preventDefault(); e.key === "ArrowUp" ? to.before(li) : to.after(li); g.focus(); save(); });
+    }); });
+  // Tabs. Stays on the one last used.
+  const tabs = [...document.querySelectorAll("[role=tab]")];
+  function tab(name, keep){ if (!tabs.some(t => t.dataset.tab === name)) name = "now";
+    tabs.forEach(t => { const me = t.dataset.tab === name; t.setAttribute("aria-selected", me); t.tabIndex = me ? 0 : -1; });
+    document.querySelectorAll(".tp").forEach(p => p.hidden = p.id !== "p_" + name && p.dataset.with !== name);
+    if (keep){ scrollTo(0, 0); try { localStorage.setItem("tab", name); } catch (e) {} } }
+  tabs.forEach((t, i) => { t.addEventListener("click", () => tab(t.dataset.tab, true));
+    t.addEventListener("keydown", e => { const d = {ArrowRight: 1, ArrowLeft: -1}[e.key]; if (!d) return;
+      const to = tabs[(i + d + tabs.length) % tabs.length]; to.focus(); tab(to.dataset.tab, true); }); });
+  let was = ""; try { was = localStorage.getItem("tab"); } catch (e) {}
+  tab(was);
   document.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () =>
     send({do: "show", card: b.dataset.show}, "On the sign in about 15 seconds")));
   const live = new Sign(document.getElementById("live")), what = document.getElementById("what"),
@@ -543,11 +608,11 @@ PREVIEW = ('<div class="pv" hidden><canvas width="768" height="128" role="img" '
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="apple-mobile-web-app-title" content="Sign">
-<title>LED sign</title>
+<meta name="apple-mobile-web-app-title" content="Displays">
+<title>Displays</title>
 <style>
 :root{--bg:#100f0d;--panel:#1b1917;--sunk:#232120;--rail:#37342f;
-      --dust:#f0ebe0;--slate:#a39b8e;--sodium:#e8b93f;--red:#e8756c}
+      --dust:#f0ebe0;--slate:#a39b8e;--sodium:#e8b93f;--red:#e8756c;--green:#5fbf5a}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--bg);color:var(--dust);font:17px/1.45 system-ui,-apple-system,sans-serif;
      max-width:560px;margin:0 auto;padding:18px 16px 60px}
@@ -589,14 +654,14 @@ summary h2{margin:0}section>details[open]>summary{margin-bottom:10px}
 .quick button{width:auto;padding:0 4px;font-size:15px}
 .own-time{display:flex;gap:8px;margin-top:12px}.own-time button{margin:0;width:auto;padding:0 22px}
 .card{padding:14px 0;border-bottom:1px solid var(--rail)}
-.card canvas{display:block;width:100%;margin-top:10px;border-radius:8px;border:1px solid var(--rail)}
+canvas[data-card]{display:block;width:100%;margin-top:10px;border-radius:8px;border:1px solid var(--rail)}
 .tog{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:44px;font-weight:600}
 .tog small{display:block;font-weight:400;font-size:15px;color:var(--slate)}
 .tog input{appearance:none;-webkit-appearance:none;flex:none;width:54px;height:32px;border-radius:16px;background:var(--rail);position:relative;cursor:pointer}
 .tog input::after{content:"";position:absolute;left:4px;top:4px;width:24px;height:24px;border-radius:50%;background:var(--dust)}
 .tog input:checked{background:#3f9a3b}.tog input:checked::after{left:26px}
-.card .under{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}
-.card .under .hint{margin:0}.card .under button{margin-left:auto}
+.under{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}
+.under .hint{margin:0}.under button{margin-left:auto}
 .inks{margin-top:10px}
 .ink{display:flex;align-items:center;gap:10px;min-height:48px}
 .ink label{flex:1;display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
@@ -607,8 +672,9 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 .hours{display:flex;gap:12px;margin:8px 0 12px}.hours label{flex:1;min-width:0;color:var(--slate);font-size:15px}.hours input{margin-top:6px;-webkit-appearance:none;appearance:none}
 .sl{margin-bottom:14px}.card .sl{margin:12px 0 0}.sl div{display:flex;justify-content:space-between;gap:12px}
 .sl input{width:100%;height:44px;accent-color:var(--sodium)}
-#saved{position:sticky;bottom:12px;z-index:5;text-align:center;font-weight:600;color:#12100c;background:#7ddc78;border-radius:11px;margin-bottom:16px}
-#saved:not(:empty){padding:12px}
+#saved{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:7;width:max-content;max-width:88vw;
+  text-align:center;font-weight:600;font-size:15px;color:#12100c;background:#7ddc78;border-radius:22px;pointer-events:none}
+#saved:not(:empty){padding:9px 18px}
 .emo{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin-top:10px}
 .emo button{width:auto;min-height:44px;margin:0;padding:0;font-size:22px;background:var(--sunk)}
 .pv{margin-top:18px}
@@ -618,27 +684,49 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 .guest{padding:12px 0;border-bottom:1px solid var(--rail)}
 .guest .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .pick{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}
-.pick select{min-height:44px;max-width:55%;padding:0 10px;border-radius:10px;border:1px solid var(--rail);background:var(--asphalt);color:inherit;font:inherit}
+.pick select{min-height:44px;max-width:55%;padding:0 10px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);color:inherit;font:inherit}
 .rules .tog{padding:8px 0}.rules .sl{margin-top:12px}
 .guest .share{margin:8px 0 4px}.guest .share>*{flex:1;margin:0;min-height:48px;box-sizing:border-box}a.btn{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:12px;font-weight:600;text-decoration:none;color:inherit;background:var(--rail)}
 .state{color:var(--slate);font-size:15px;margin-left:10px}.guest summary{font-weight:400;font-size:15px;color:var(--slate)}
 .guest input[readonly]{margin-top:8px;font-size:15px}
+.tabs{position:sticky;top:0;z-index:6;display:flex;gap:2px;margin:0 -16px 16px;padding:8px 10px;background:var(--bg);border-bottom:1px solid var(--rail)}
+.tabs button{flex:1 1 auto;width:auto;min-width:0;min-height:44px;margin:0;padding:0 5px;font-size:15px;font-weight:600;color:var(--slate);background:none;border-radius:9px}
+.tabs button[aria-selected=true]{color:#12100c;background:var(--sodium)}
+[hidden]{display:none!important}
+.order{list-style:none}.order li{border-bottom:1px solid var(--rail);background:var(--panel)}
+.order li.held{position:relative;z-index:2;background:var(--sunk);border-radius:10px}
+.top{display:flex;align-items:center;gap:4px;min-height:60px}
+.grip{flex:none;width:44px;min-height:52px;margin:0 0 0 -12px;background:none;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
+.grip i{display:block;width:14px;height:22px;margin:auto;background:radial-gradient(circle,var(--slate) 2px,transparent 2.5px) 0 0/7px 7.33px}
+.nm{flex:1;min-width:0;width:auto;margin:0;min-height:52px;background:none;color:inherit;text-align:left;font-weight:600}
+.nm small{display:block;font-weight:400;font-size:15px;color:var(--slate)}
+.top .tog{flex:none}
+.more{padding:2px 0 16px}
+.more .sl{margin:12px 0 0}.pair2{padding:12px 0;border-bottom:1px solid var(--rail)}.pair2 div{display:flex;gap:8px;margin-top:8px}.pair2+.hint{margin-top:12px}
+.pair2 select{min-height:46px;min-width:0;padding:0 10px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);color:inherit;font:inherit}
+.pair2 select:first-child{flex:1}.pair2 select:last-child{flex:none;width:7.2em}
+.whole .pick{margin:0}.whole .pick span{display:none}.whole .pick select{width:100%;max-width:none}a.btn{text-align:center}
+.pairs-off{opacity:.45}
+.acts{display:flex;gap:8px;margin-top:12px}.acts>button,.acts>a.btn{flex:1}
 .ok{color:#7ddc78;background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
 .err{color:var(--red);background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
-</style></head><body data-pps="{{PPS}}">
-<a href="/">&larr; Board</a>
-<h1>LED sign</h1>
+{{PIXOOCSS}}</style></head><body data-pps="{{PPS}}">
+<h1>Displays</h1>
+<div class="tabs" role="tablist" aria-label="Sections"><button type="button" role="tab" id="tab_now" aria-controls="p_now" aria-selected="true" data-tab="now">Now</button><button type="button" role="tab" id="tab_message" aria-controls="p_message" aria-selected="false" data-tab="message">Message</button><button type="button" role="tab" id="tab_sign" aria-controls="p_sign" aria-selected="false" data-tab="sign">Sign</button><button type="button" role="tab" id="tab_pixoo" aria-controls="p_pixoo" aria-selected="false" data-tab="pixoo">Pixoo</button><button type="button" role="tab" id="tab_match" aria-controls="p_match" aria-selected="false" data-tab="match">Match</button><button type="button" role="tab" id="tab_more" aria-controls="p_more" aria-selected="false" data-tab="more">More</button></div>
 {{ERR}}
+<div class="tp" id="p_now" role="tabpanel" aria-labelledby="tab_now">
 <section><label class="tog"><span>Sign<small id="onoff" role="status">{{ONOFF}}</small></span><input type="checkbox" id="power"{{POWER}}></label>
 <canvas id="live" width="768" height="128" role="img" aria-label="What the sign shows now"></canvas>
 <p class="hint">Showing: <span id="what" role="status"></span></p>
 <div class="quick">{{QUICK}}</div></section>
+<section><h2>Pixoo</h2><img id="mirror" src="/frame.png" alt="What the Pixoo shows now"></section>
 <section><details id="d_timer" open><summary><h2>Timer</h2></summary><div id="timers"></div>
 <label class="f" for="tname">Name (optional)</label>
 <input type="text" id="tname" maxlength="9" autocomplete="off" placeholder="PIZZA">
 <div class="quick five">{{PRESETS}}</div>
 <div class="own-time"><input type="number" id="tmin" min="1" max="600" inputmode="numeric" placeholder="Other minutes" aria-label="Other minutes"><button type="button" id="tgo">Start</button></div>
-</details></section>
+</details></section></div>
+<div class="tp" id="p_message" role="tabpanel" aria-labelledby="tab_message" hidden>
 <section><details id="d_message" open><summary><h2>Message</h2></summary>{{NOW}}
 <form method="post" action="/sign" data-preview="/sign/preview">
 <input type="hidden" name="do" value="message">
@@ -647,30 +735,45 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <fieldset><legend>Color</legend><div class="chips">{{COLORS}}{{CUSTOM}}</div></fieldset>
 <fieldset><legend>Erase it after</legend><div class="chips">{{STAY}}</div></fieldset>
 {{PREVIEW}}<button>Send to sign</button></form></details></section>
+<section><details id="d_guests"><summary><h2>Guest links</h2></summary>
+<p class="hint">Lets someone send messages from anywhere, and nothing else. Anyone who has the link can use it.</p>{{GUESTS}}
+<form method="post" action="/sign">
+<input type="hidden" name="do" value="guest">
+<label class="f" for="guest">Their name</label>
+<input type="text" id="guest" name="name" maxlength="30" autocomplete="off" required>
+<button>Make a link</button></form></details></section></div>
 <form id="settings" method="post" action="/sign">
-<input type="hidden" name="do" value="settings">
-<section><details id="d_bright"><summary><h2>Brightness and night</h2></summary>{{SLIDERS}}<p class="hint">At 5% and under, everything turns small and red, the dimmest it can go. 0% is completely dark.</p><div class="hours">{{NIGHT}}</div>
-<p class="hint">At night it's just the clock, plus what's playing, messages, timers and alerts. Rain can wait for morning.</p></details></section>
-<section><details id="d_cards"><summary><h2>What's on the sign</h2></summary>
-<p class="hint">The clock is always there. These take turns with it.</p>
-<div class="card"><strong>Clock</strong><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div>
-<div class="card"><strong>Split screen</strong>
+<input type="hidden" name="do" value="settings"><input type="hidden" name="order" value="{{ORDER}}">
+<div class="tp" id="p_sign" role="tabpanel" aria-labelledby="tab_sign" hidden>
+<section><h2>Clock</h2><div><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div></section>
+<section><h2>Cards</h2>
+<p class="hint">These take turns with the clock, top to bottom. Drag the dots to move one. Tap a name for its time, colors and preview.</p>
+<ul class="order">{{CARDS}}</ul></section>
+<section><div><h2>Split screen</h2>
 <p class="hint">Less important cards can share the sign, two at a time. If only one has something to show, it gets the whole sign.</p>
 <canvas width="768" height="128" data-card="split" role="img" aria-label="Split screen preview"></canvas>
 <span class="hint" id="n_split" hidden>Example. Nothing is sharing right now.</span>
 <details id="d_c_split"><summary>Cards that can share</summary><input type="hidden" name="has_split" value="1">{{SPLIT}}
-<p class="hint">Stocks show just the biggest mover. Two together stay up for the first one's time.</p></details></div>
-{{CARDS}}
-<div class="card"><strong>Messages</strong><p class="hint">A new one shows right away, then keeps coming back until it's erased. If several people send one, they take turns.</p>{{MSGTIMES}}
+<p class="hint">Stocks show just the biggest mover. Two together stay up for the first one's time.</p></details></div></section>
+<section><div><h2>Messages</h2><p class="hint">A new one shows right away, then keeps coming back until it's erased. If several people send one, they take turns.</p>{{MSGTIMES}}
 <label class="tog"><span>Messages from guests<small>The switch for everyone. Each person has their own under Guest links.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label></div>
 <label class="tog"><span>Animate the weather icons<small>The sign stays dark for about 3 seconds while they load.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
-</details></section>
-<section><details id="d_scroll"><summary><h2>Scrolling</h2></summary>
+</section></div>
+<div class="tp" id="p_match" role="tabpanel" aria-labelledby="tab_match" hidden>
+<section class="whole"><h2>What the Pixoo shows</h2>{{PIXOO}}</section>
+<section id="pairs"><h2>When the sign shows this</h2>
+<p class="hint">Pick what the Pixoo shows with it, and for how long. After that, what's in between comes back.</p>
+{{PAIRS}}
+<p class="hint">Screens switched off on the Pixoo tab are skipped, and so is anything with nothing to show. Warnings, outages, race flags and timers cut in. The rest wait for a photo to finish.</p></section></div>
+<div class="tp" id="p_more" role="tabpanel" aria-labelledby="tab_more" hidden>
+<section><details id="d_bright"><summary><h2>Sign brightness and night</h2></summary>{{SLIDERS}}<p class="hint">At 5% and under, everything turns small and red, the dimmest it can go. 0% is completely dark.</p><div class="hours">{{NIGHT}}</div>
+<p class="hint">At night it's just the clock, plus what's playing, messages, timers and alerts. Rain can wait for morning.</p></details></section>
+<section><details id="d_scroll"><summary><h2>Sign scrolling</h2></summary>
 {{SCROLLS}}
 <p class="hint" id="how">Time your sign once so the scrolls come out right.</p>
-<button type="button" id="timer">Time it</button></details></section>
+<button type="button" id="timer">Time it</button></details></section></div>
 <button class="save">Save settings</button></form>
-<p id="saved" role="status"></p>
+<div class="tp" data-with="sign" hidden>
 <section><details id="d_count"><summary><h2>Countdowns</h2></summary>{{LIST}}
 <form method="post" action="/sign" data-preview="/sign/preview">
 <input type="hidden" name="do" value="countdown">
@@ -688,15 +791,24 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <label class="f" for="fname">Short name (optional)</label>
 <input type="text" id="fname" name="name" maxlength="12" autocomplete="off">
 <p class="hint">A site's main page often works too. Checking it takes a few seconds.</p>
-<button>Add feed</button></form></details></section>
-<section><details id="d_guests"><summary><h2>Guest links</h2></summary>
-<p class="hint">Lets someone send messages from anywhere, and nothing else. Anyone who has the link can use it.</p>{{GUESTS}}
-<form method="post" action="/sign">
-<input type="hidden" name="do" value="guest">
-<label class="f" for="guest">Their name</label>
-<input type="text" id="guest" name="name" maxlength="30" autocomplete="off" required>
-<button>Make a link</button></form></details></section>
-<script>{{SCRIPT}}{{OWNER}}</script></body></html>"""
+<button>Add feed</button></form></details></section></div>
+<div class="tp" id="p_pixoo" role="tabpanel" aria-labelledby="tab_pixoo" hidden>
+<form id="pixoo" method="post" action="/"><input type="hidden" name="do" value="save">
+<input type="hidden" name="order" value="{{PIXOOORDER}}">
+<section>{{PIN}}{{BRIGHT}}<p class="hint">Holding a screen keeps it up until you set this back to Off. Only a weather warning can interrupt it.</p></section>
+<section><h2>Screens</h2>
+<p class="hint" id="porder"></p>
+<ul class="order">{{PIXOOROWS}}</ul></section>
+<button class="save">Save</button></form>
+<section><h2>Photos and clips</h2>
+<p class="hint">These go to the Pixoo and the wall board.</p>{{PHOTOS}}</section></div>
+<div class="tp" data-with="more" hidden>
+<section><h2>Sources</h2>{{HEALTH}}<div class="acts">
+<button type="button" class="quiet" data-board="refresh">Refresh data</button>
+<button type="button" class="quiet" data-board="restart">Restart Pixoo</button></div></section>
+<section><h2>Wall board</h2><div class="acts"><a class="btn" href="/layout">Layout</a><a class="btn" href="/gallery">Gallery and framing</a></div></section></div>
+<p id="saved" role="status"></p>
+<script>{{SCRIPT}}{{OWNER}}{{PIXOOJS}}</script></body></html>"""
 
 SWATCH = {"white": "#fff", "red": "#f00", "orange": "#ff7a1a", "yellow": "#ffd21f",
           "green": "#0f0", "cyan": "#0ff", "blue": "#4a6bff", "purple": "#a64dff"}
@@ -732,13 +844,27 @@ def _time(secs):
     return " ".join(x for x in ("%d min" % m if m else "", "%d sec" % s if s else "") if x)
 
 
-def _slider(name, label, value, low, high, unit="", step=1):
+def slider(name, label, value, low, high, unit="", step=1):
     """unit "" means seconds, shown as minutes and seconds."""
     key = name.replace(" ", "_")
     return ('<div class="sl"><div><label for="s_%s">%s</label><output id="v_%s" data-unit="%s">%s'
             '</output></div><input type="range" id="s_%s" name="%s" min="%d" max="%d" step="%d" value="%d"></div>'
             % (key, label, key, unit, "%d%s" % (value, unit) if unit else _time(value),
                key, name, low, high, step, value))
+
+
+def row(key, label, slug, on, secs, name, inside):
+    """One line of a list that can be dragged into order: tap it for the rest."""
+    slug, e = slug.replace(" ", "_"), html.escape
+    return ('<li data-key="%s"><div class="top"><button type="button" class="grip" '
+            'aria-label="Move %s. Use the arrow keys, or drag."><i></i></button>'
+            '<button type="button" class="nm" aria-expanded="false" aria-controls="x_%s">'
+            '<span>%s<small id="w_%s">%s</small></span></button>'
+            '<label class="tog"><input type="checkbox" name="%s"%s aria-label="Show %s"></label></div>'
+            '<div class="more" id="x_%s" hidden>%s</div></li>' % (
+                key, e(label), slug + name[0], e(label), name.replace(" ", "_"), _time(secs),
+                ("c_" if name[0] == "t" else "") + key, " checked" if on else "", e(label),
+                slug + name[0], inside))
 
 
 def _settings(d):
@@ -761,29 +887,39 @@ def _settings(d):
                         "" if usual else "<small>Automatic until you pick one</small>",
                         "" if picked else " hidden", slot, slot, picked))
         return '<div class="inks">%s</div>' % out if out else ""
-    rows = "".join(
-        '<div class="card"><label class="tog"><span>%s</span><input type="checkbox" name="c_%s"%s></label>'
+    words = {k: label for k, label, _ in ticker.CARDS}
+    rows = "".join(row(
+        key, words[key], key, conf["cards"][key], conf["secs"][key], "t_" + key,
         '<canvas width="768" height="128" data-card="%s" role="img" aria-label="%s preview"></canvas>'
         '<div class="under"><span class="hint" id="n_%s" hidden>%s</span>'
-        '<button type="button" class="quiet" data-show="%s">Show it now</button></div>'
-        '<details id="d_c_%s"><summary>Timing and colors</summary>%s%s</details></div>' % (
-            label, key, " checked" if conf["cards"][key] else "", key, label, key,
-            QUIET[key], key, key.replace(" ", "_"),
-            (_select("p_" + key, "Long text", (("scroll", "Scrolls"), ("pages", "Pages")),
-                     "pages" if conf["pages"][key] else "scroll") if key in conf["pages"] else "")
-            + _slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10)
-            + '<p class="hint" id="l_%s" hidden></p>' % key, inks(key))
-        for key, label, _ in ticker.CARDS)
-    return (("SLIDERS", _slider("day", "Daytime", conf["day"], 0, 100, "%")
-             + _slider("night", "Night", conf["night"], 0, 100, "%")),
+        '<button type="button" class="quiet" data-show="%s">Show it now</button></div>' % (
+            key, words[key], key, QUIET[key], key)
+        + slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10)
+        + '<p class="hint" id="l_%s" hidden></p>' % key
+        + (select("p_" + key, "Long text", (("scroll", "Scrolls"), ("pages", "Pages")),
+                  "pages" if conf["pages"][key] else "scroll") if key in conf["pages"] else "")
+        + inks(key)) for key in conf["order"])
+    screens = [("", "Photos")] + [(k, label) for k, label, _ in together.SCREENS if k != "photo"]
+    pairs = "".join(
+        '<div class="pair2"><strong id="m_%s">%s</strong><div>'
+        '<select name="m_%s" aria-labelledby="m_%s">%s</select>'
+        '<select name="ms_%s" aria-label="How long, for %s">%s</select></div></div>' % (
+            key.replace(" ", "_"), words[key], key, key.replace(" ", "_"),
+            _options(([("alert", "Warning, radar")] if key == "warning" else []) + screens,
+                     conf["match"][key][0]), key, words[key],
+            _options([(n, _time(n)) for n in together.SECONDS], conf["match"][key][1]))
+        for key in conf["order"])
+    return (("SLIDERS", slider("day", "Daytime", conf["day"], 0, 100, "%")
+             + slider("night", "Night", conf["night"], 0, 100, "%")),
             ("NIGHT", "".join('<label>%s<input type="time" name="%s" value="%s" required></label>' % (
                 label, key, conf[key]) for key, label in (("from", "Night starts"), ("to", "Night ends")))),
-            ("CARDS", rows), ("CLOCKINKS", inks("clock")), ("CLOCKTIME", _slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)),
+            ("CARDS", rows), ("ORDER", ",".join(conf["order"])), ("PAIRS", pairs), ("CLOCKINKS", inks("clock")), ("CLOCKTIME", slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)),
             ("GUESTSON", " checked" if conf["guests"] else ""),
-            ("MSGTIMES", _slider("msg_for", "Shows for", conf["msg_for"], 10, 300, step=10)
-             + _slider("msg_gap", "Time between showings", conf["msg_gap"], 10, 1800, step=10)),
+            ("MSGTIMES", slider("msg_for", "Shows for", conf["msg_for"], 10, 300, step=10)
+             + slider("msg_gap", "Time between showings", conf["msg_gap"], 10, 1800, step=10)),
+            ("PIXOO", select("pixoo", "", together.MODES, conf["pixoo"])),
             ("PPS", "%g" % conf["pps"]),
-            ("SCROLLS", _slider("scrolls", "Times through, at least", conf["scrolls"], 1, 4, " ")), ("SPLIT", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="h_%s"%s></label>' % (
+            ("SCROLLS", slider("scrolls", "Times through, at least", conf["scrolls"], 1, 4, " ")), ("SPLIT", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="h_%s"%s></label>' % (
                 dict((k, words) for k, words, _ in ticker.CARDS)[k], k, " checked" if on else "")
                 for k, on in conf["split"].items())), ("ANIMATE", " checked" if conf["animate"] else ""))
 
@@ -795,10 +931,14 @@ ENDS = ((0, "Never"), (3600, "In 1 hour"), (86400, "In 1 day"), (604800, "In 1 w
         (2592000, "In 30 days"))
 
 
-def _select(name, label, choices, current):
-    return '<label class="pick"><span>%s</span><select name="%s">%s</select></label>' % (
-        label, name, "".join('<option value="%s"%s>%s</option>' % (
-            v, " selected" if v == current else "", words) for v, words in choices))
+def _options(choices, current):
+    return "".join('<option value="%s"%s>%s</option>' % (
+        v, " selected" if v == current else "", words) for v, words in choices)
+
+
+def select(name, label, choices, current):
+    return '<label class="pick"><span>%s</span><select name="%s"%s>%s</select></label>' % (
+        label, name, "" if label else ' aria-label="What the Pixoo shows"', _options(choices, current))
 
 
 GUEST_RULES = (("on", "Can send messages", "Turning this off takes theirs down. The link still opens."),
@@ -829,17 +969,17 @@ def _guests():
             '<label class="tog"><span>%s%s</span><input type="checkbox" name="%s"%s></label>' % (
                 label, "<small>%s</small>" % more if more else "", key,
                 " checked" if can[key] else "") for key, label, more in GUEST_RULES)
-        most = _slider("most", "Messages last at most", can["most"], 5, guest.LONGEST, " min", step=5)
+        most = slider("most", "Messages last at most", can["most"], 5, guest.LONGEST, " min", step=5)
         most = most.replace("s_most", "s_most_%d" % n).replace("v_most", "v_most_%d" % n)
         ends, now, choices = can["ends"], time.time(), ENDS
         over = bool(ends) and now >= ends
         if ends:
             when = dt.datetime.fromtimestamp(ends).strftime("%b %-d, %-I:%M %p")
             choices = (("keep", ("Ended " if over else "") + when),) + ENDS
-        limits = (_select("gap", "Wait between messages", GAPS, can["gap"])
-                  + _select("daily", "Most messages", DAILY, can["daily"])
-                  + _select("per", "Counted per", (("hour", "Hour"), ("day", "Day")), can["per"])
-                  + _select("ends", "Link stops working", choices, "keep" if ends else 0)
+        limits = (select("gap", "Wait between messages", GAPS, can["gap"])
+                  + select("daily", "Most messages", DAILY, can["daily"])
+                  + select("per", "Counted per", (("hour", "Hour"), ("day", "Day")), can["per"])
+                  + select("ends", "Link stops working", choices, "keep" if ends else 0)
                   + '<p class="hint">Sent %s: %d</p>' % (
                       "this hour" if can["per"] == "hour" else "today", guest.used(g, now)))
         acts = "".join(
@@ -858,7 +998,8 @@ def _guests():
     return out
 
 
-def page(err=""):
+def page(err="", note="", pixoo=None):
+    """pixoo is the Pixoo's share, from control.py: {placeholder: HTML}."""
     d, now, today = load(), time.time(), dt.date.today()
     up = ""
     for msg in d["messages"]:
@@ -878,8 +1019,12 @@ def page(err=""):
                 0: "today", 1: "tomorrow"}.get(days, "%d days" % days)),
                 "remove", "Remove", c["name"])
     out = PAGE
+    pixoo = {**dict.fromkeys(("PIXOOROWS", "PIXOOORDER", "PIN", "BRIGHT", "PHOTOS", "HEALTH",
+                              "PIXOOCSS", "PIXOOJS"), ""), **(pixoo or {})}
     for key, value in (
-            ("ERR", '<p class="err" role="alert">%s</p>' % html.escape(err) if err else ""),
+            *pixoo.items(),
+            ("ERR", '<p class="err" role="alert">%s</p>' % html.escape(err) if err else
+             '<p class="ok" role="status">%s</p>' % html.escape(note) if note else ""),
             ("POWER", "" if d.get("off") else " checked"), ("ONOFF", "Off" if d.get("off") else "On"),
             ("QUICK", "".join('<button type="button" class="quiet" data-show="%s">%s</button>' % b for b in (
                 ("clock", "Clock"), ("now", "Weather"), ("weather", "Forecast"), ("stocks", "Stocks")))),

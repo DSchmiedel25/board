@@ -32,6 +32,8 @@ import time
 import requests
 from PIL import Image, ImageDraw
 
+import together
+
 from config import (
     PIXOO_IP, LAT, LON, DIRTCHECK_BASE, DATA_DIR,
     PIHOLE_HOST, PIHOLE_PASSWORD, PIHOLE_TOKEN,
@@ -1293,7 +1295,7 @@ def settings():
     as a separate process in the first place.
     """
     d = {"screens": None, "pin": None, "brightness": "auto",
-         "dwell": {}, "race_scroll_speed": 5, "command": None, "command_id": 0}
+         "dwell": {}, "race_scroll_speed": 5, "command": None, "command_id": 0, "order": None}
     try:
         with open(os.path.join(DATA_DIR, SCREENS_FILE)) as f:
             saved = json.load(f)
@@ -1326,6 +1328,8 @@ def settings():
     speed = saved.get("race_scroll_speed", 5)
     if isinstance(speed, int) and not isinstance(speed, bool):
         d["race_scroll_speed"] = max(2, min(12, speed))
+    if isinstance(saved.get("order"), list):
+        d["order"] = [k for k in saved["order"] if k in SCREENS]
     d["command"] = saved.get("command")
     d["command_id"] = saved.get("command_id") or 0
     return d
@@ -1338,7 +1342,7 @@ def enabled_screens():
 DWELL_MIN, DWELL_MAX = 4, 90
 
 
-def rotation(now=None, dwell=None):
+def rotation(now=None, dwell=None, order=None):
     """(screen, seconds) pairs. Race nights hand most of the time to the
     tracks; mornings lead with the sky; otherwise it spreads evenly.
 
@@ -1358,6 +1362,10 @@ def rotation(now=None, dwell=None):
         plan = [("flag", 14), ("weather", 14), ("nascar", 12), ("podium", 10),
                 ("radar", 10), ("starlink", 12), ("photo", 12), ("services", 10),
                 ("jellyfin", 18)]
+
+    if order:
+        order = together.in_order(order, [name for name, _ in plan])
+        plan.sort(key=lambda p: order.index(p[0]))
 
     # Clamped here as well as in settings(): rotation() is called directly
     # from --once and the preview, which never go through the settings file.
@@ -2077,6 +2085,245 @@ def push(dev, img, bright="auto"):
         mirror(img)
 
 
+def alert_picture(words, phase=0):
+    """A weather warning in words, as large as they'll go."""
+    img, d = canvas()
+    draw_bar(d, RED, "WARNING", DUST)
+    lines = []
+    what, _, when = " ".join(words).partition(" FROM ")
+    for word in what.replace(" WARNING", "").split():
+        if lines and text_width(lines[-1] + " " + word, 2) <= 60:
+            lines[-1] += " " + word
+        else:
+            lines.append(word)
+    lines = lines[:2 if when else 3]
+    y = BAR_H + (64 - BAR_H - 14 * len(lines) - 9 * bool(when)) // 2 + 2
+    for line in lines:
+        draw_centered(d, line, y, DUST, fit_scale(line, 2))
+        y += 14
+    if when:
+        draw_centered(d, "FROM " + when, y, SODIUM, 1)
+    d.rectangle([0, 0, 63, 63], outline=RED)
+    return img
+
+
+def timer_picture(timer, now):
+    """A kitchen timer: the ring empties as the time goes."""
+    img, d = canvas()
+    left = timer["ends"] - now
+    if left <= 0:
+        lit = int(now) % 2
+        if lit:
+            d.rectangle([0, 0, 63, 63], fill=RED)
+        for y, line in ((18, "TIME"), (34, "IS UP")):
+            draw_centered(d, line, y, DUST if lit else RED, 2)
+        return img
+    share = min(1, left / max(1, timer.get("secs") or left))
+    d.ellipse([2, 2, 61, 61], outline=RAIL, width=5)
+    d.arc([2, 2, 61, 61], -90, -90 + max(4, 360 * share), fill=RED if left <= 60 else SODIUM, width=5)
+    left = math.ceil(left)
+    words = ("%d:%02d" % divmod(left, 60) if left < 3600
+             else "%dH%02d" % (left // 3600, left % 3600 // 60))
+    draw_centered(d, words, 25, DUST, fit_scale(words, 2, pad=9))
+    draw_centered(d, timer.get("name") or "TIMER", 41, SLATE, 1)
+    return img
+
+
+def run(dev):
+    """Show things forever. The LED sign leads when it's there to (see
+    together.py); otherwise this is a plain rotation."""
+    dirt, bath, wx, cal = fetch()
+    last_fetch, last_state, last_cmd = time.time(), dirt.get("state"), 0
+    race_visits, flag_due, alone = 0, False, None
+    partner = together.Partner(os.path.join(DATA_DIR, together.FILE))
+    queue, plan, matched = [], [], False
+
+    def refresh():
+        nonlocal dirt, wx, cal, last_fetch, last_state, flag_due
+        dirt, _, wx, cal = fetch()
+        last_fetch = time.time()
+        if dirt.get("state") != last_state:       # show it next, whatever is up
+            last_state, flag_due = dirt.get("state"), True
+
+    def can(name):
+        """Whether a screen is switched on and has something to show."""
+        if name in ("alert", "timer"):
+            return True
+        if cfg["screens"] is not None and name not in cfg["screens"]:
+            return False
+        return bool({"jellyfin": lambda: bath.get("playing"),
+                     "podium": lambda: race_candidates(wx.get("nascar") or {}),
+                     "photo": photo_list}.get(name, lambda: True)())
+
+    def cut(rank):
+        return partner.cuts(time.time(), rank, can)
+
+    def nap(seconds, rank):
+        """Sleep, but True as soon as something shouldn't wait."""
+        until = time.monotonic() + seconds
+        while (left := until - time.monotonic()) > .001:
+            if cut(rank) or flag_due and rank >= together.MATCH:
+                return True
+            time.sleep(min(1, left))
+            if time.time() - last_fetch >= poll_secs():
+                refresh()
+        return False
+
+    def choose():
+        """(screen, seconds, rank), or None."""
+        nonlocal queue, plan, matched, flag_due
+        now = time.time()
+        if queue:
+            return queue.pop(0)
+        if cfg["pin"]:                    # only a warning beats a pin
+            queue = partner.take(now, can, together.WARNING)
+            return queue.pop(0) if queue else (
+                cfg["pin"], cfg["dwell"].get(cfg["pin"], 30), together.OUTAGE)
+        queue = partner.take(now, can)
+        if queue:
+            matched = True
+            return queue.pop(0)
+        if flag_due:
+            flag_due = False
+            return "flag", 20, together.MATCH
+        doc, racing = partner.look(now), is_animated("flag", dirt, bath, wx)
+        photo = "photo", dict(rotation(dwell=cfg["dwell"]))["photo"], together.FILL
+        if doc and can("photo") and (matched or doc["mode"] == "photos" and not racing):
+            matched = False
+            return photo
+        for _ in range(2):                # what's left of this round, then a new one
+            while plan:
+                name, secs = plan.pop(0)
+                if can(name):
+                    return name, secs, together.FILL
+            plan = rotation(dwell=cfg["dwell"], order=cfg.get("order"))
+        return None
+
+    def show(name, dwell, rank):
+        nonlocal race_visits, alone
+        if name == "timer":
+            return count_down()
+        if name == "alert":
+            words = (partner.look(time.time()) or {}).get("words") or ["WEATHER"]
+            push(dev, alert_picture(words), cfg["brightness"])
+            return nap(dwell, rank)
+        if name == "podium":
+            _race_at[0] = race_visits
+            race_visits += 1
+        if name == "photo":
+            _photo_at[0] += 1             # next one each time round
+            if len(photo_list()) == 1:    # leave it up rather than send it again
+                if alone:
+                    return nap(dwell, rank)
+                alone = True
+        if name != "photo":
+            alone = None
+
+        # A long title has to move to be read, which means pushing frames
+        # instead of one still. Only when it doesn't fit.
+        if needs_marquee(name, dirt, bath, wx) or is_animated(name, dirt, bath, wx):
+            return animate(name, dwell, rank)
+        img = SCREENS[name](dirt, bath, wx, cal)
+        if name == "radar" and rank == together.WARNING:
+            frames, ms = img if isinstance(img, tuple) else ([img], 1000)
+            frames = [f.copy() for f in frames]
+            for f in frames:
+                ImageDraw.Draw(f).rectangle([0, 0, 63, 63], outline=RED, width=2)
+            img = (frames, ms) if len(frames) > 1 else frames[0]
+        push(dev, img, cfg["brightness"])
+        nap(dwell, rank)
+
+    def count_down():
+        nonlocal alone
+        alone = None
+        dev.set_brightness(brightness_now(cfg["brightness"]))
+        while (timer := partner.timer(time.time())) and not cut(together.TIMER):
+            frame = timer_picture(timer, time.time())
+            dev.push_image(frame)
+            mirror(frame)
+            time.sleep(1)
+            if time.time() - last_fetch >= poll_secs():
+                refresh()
+
+    def animate(name, dwell, rank):
+        got = scrolling_text(name, dirt, bath, wx)
+        length = dwell
+        if got and needs_marquee(name, dirt, bath, wx):
+            # For scrolling text the setting is a floor, not a ceiling:
+            # cutting a title off mid-word to honour a slider is worse than
+            # running a second or two long.
+            length = marquee_seconds(got[0], got[1], dwell)
+        dev.set_brightness(brightness_now(cfg["brightness"]))
+        speed = cfg["race_scroll_speed"]
+        if name == "podium":
+            # Show every position before moving on, even at the default short
+            # dwell. No title-length cap here.
+            length = max(length, order_span(race_order(wx.get("nascar") or {})[0]) / speed)
+        interval = WEATHER_STEP if name == "weather" else MARQUEE_STEP
+        steps = math.ceil(length / interval)
+        started = time.monotonic()
+        scroll_epoch = 0
+        i = -1
+        while i + 1 < steps:
+            i += 1
+            if cut(rank):
+                return
+            if name in ("weather", "podium"):
+                elapsed = time.monotonic() - started
+                if elapsed >= length:
+                    break
+                phase = (int(elapsed / WEATHER_STEP) if name == "weather"
+                         else int((elapsed - scroll_epoch) * speed) * MARQUEE_PX * ORDER_STEP)
+            else:
+                phase = i * MARQUEE_PX
+            if name == "podium" and time.time() - last_fetch >= 60:
+                previous = race_order(wx.get("nascar") or {})[1].get("series")
+                refresh()
+                rows, info = race_order(wx.get("nascar") or {})
+                if info.get("series") != previous:
+                    # A newly live series starts at the leader, and gets
+                    # enough time to show its full field.
+                    scroll_epoch = elapsed
+                    phase = 0
+                    length = max(length, elapsed + order_span(rows) / speed)
+                    steps = math.ceil(length / interval)
+            frame = SCREENS[name](dirt, bath, wx, cal, phase=phase)
+            dev.push_image(frame)
+            mirror(frame)
+            if name == "weather":
+                # Sending the image already takes time. Avoid adding a full
+                # interval on top of that latency.
+                remaining = interval - (time.monotonic() - started) % interval
+                time.sleep(min(remaining, max(0, length - (time.monotonic() - started))))
+            else:
+                time.sleep(interval)
+
+    while True:
+        refresh_after = 60 if (wx.get("nascar") or {}).get("live") else poll_secs()
+        if time.time() - last_fetch >= refresh_after:
+            refresh()
+        cfg = settings()
+
+        # A command is a one-shot: acted on once, then remembered by id so it
+        # doesn't fire again.
+        if cfg["command_id"] and cfg["command_id"] != last_cmd:
+            last_cmd = cfg["command_id"]
+            if cfg["command"] == "refresh":
+                refresh()
+            elif cfg["command"] == "restart":
+                print("restart requested from control panel", file=sys.stderr)
+                return                    # systemd brings it straight back
+
+        # Jellyfin is a LAN call, so ask every step rather than on the remote
+        # poll. Playback shows up within a few seconds.
+        bath = fetch_jellyfin()
+        step = choose()
+        if step:
+            show(*step)
+        else:
+            nap(5, together.FILL)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--preview", metavar="DIR", help="render PNGs, no device")
@@ -2138,140 +2385,7 @@ def main():
         return
 
     if args.loop:
-        dev = connect()
-        dirt, bath, wx, cal = fetch()
-        last_fetch = time.time()
-        last_state = dirt.get("state")
-        last_cmd = [0]
-        race_visits = 0
-
-        while True:
-            # Animated/pinned screens previously bypassed the sliced-sleep
-            # poll below. Live order must keep refreshing in that mode too.
-            refresh_after = 60 if (wx.get("nascar") or {}).get("live") else poll_secs()
-            if time.time() - last_fetch >= refresh_after:
-                dirt, _, wx, cal = fetch()
-                last_fetch = time.time()
-            cfg = settings()
-
-            # A command is a one-shot: acted on once, then remembered by id so
-            # the next rotation doesn't fire it again.
-            if cfg["command_id"] and cfg["command_id"] != last_cmd[0]:
-                last_cmd[0] = cfg["command_id"]
-                if cfg["command"] == "refresh":
-                    last_fetch = 0          # forces a fetch on the next slice
-                elif cfg["command"] == "restart":
-                    print("restart requested from control panel",
-                          file=sys.stderr)
-                    return                  # systemd brings it straight back
-
-            allowed = cfg["screens"]
-            order = ([(cfg["pin"], cfg["dwell"].get(cfg["pin"], 30))]
-                     if cfg["pin"] else rotation(dwell=cfg["dwell"]))
-
-            for name, dwell in order:
-                if allowed is not None and not cfg["pin"] and name not in allowed:
-                    continue
-                # Jellyfin is a LAN call, so refresh it every step rather than
-                # on the remote poll. Playback shows up within a few seconds.
-                bath = fetch_jellyfin()
-
-                # nothing playing means no Jellyfin screen at all
-                if name == "jellyfin" and not bath.get("playing"):
-                    continue
-                if name == "podium":
-                    if not race_candidates(wx.get("nascar") or {}):
-                        continue
-                    _race_at[0] = race_visits
-                    race_visits += 1
-                if name == "photo":
-                    if not photo_list():
-                        continue
-                    _photo_at[0] += 1        # next one each time round
-
-                # A long title has to move to be read, which means pushing
-                # frames instead of one still. Only when it doesn't fit.
-                if needs_marquee(name, dirt, bath, wx) or \
-                        is_animated(name, dirt, bath, wx):
-                    got = scrolling_text(name, dirt, bath, wx)
-                    run = dwell
-                    if got and needs_marquee(name, dirt, bath, wx):
-                        # For scrolling text the setting is a floor, not a
-                        # ceiling: cutting a title off mid-word to honour a
-                        # slider is worse than running a second or two long.
-                        run = marquee_seconds(got[0], got[1], dwell)
-                    dev.set_brightness(brightness_now(cfg["brightness"]))
-                    if name == "podium":
-                        rows, _ = race_order(wx.get("nascar") or {})
-                        # Show every position before rotating away, even at
-                        # the default short dwell. No title-length cap here.
-                        run = max(run, order_span(rows) / cfg["race_scroll_speed"])
-                    interval = WEATHER_STEP if name == "weather" else MARQUEE_STEP
-                    steps = math.ceil(run / interval)
-                    started = time.monotonic()
-                    scroll_epoch = 0
-                    i = -1
-                    while i + 1 < steps:
-                        i += 1
-                        if name in ("weather", "podium"):
-                            elapsed = time.monotonic() - started
-                            if elapsed >= run:
-                                break
-                            phase = (int(elapsed / WEATHER_STEP) if name == "weather"
-                                     else int((elapsed - scroll_epoch) * cfg["race_scroll_speed"]) * MARQUEE_PX * ORDER_STEP)
-                        else:
-                            phase = i * MARQUEE_PX
-                        if name == "podium" and time.time() - last_fetch >= 60:
-                            previous = race_order(wx.get("nascar") or {})[1].get("series")
-                            dirt, _, wx, cal = fetch()
-                            last_fetch = time.time()
-                            rows, info = race_order(wx.get("nascar") or {})
-                            if info.get("series") != previous:
-                                # A newly live series starts at the leader,
-                                # and gets enough time to show its full field.
-                                scroll_epoch = elapsed
-                                phase = 0
-                                run = max(run, elapsed + order_span(rows) / cfg["race_scroll_speed"])
-                                steps = math.ceil(run / interval)
-                        frame = SCREENS[name](dirt, bath, wx, cal, phase=phase)
-                        dev.push_image(frame)
-                        mirror(frame)
-                        if name == "weather":
-                            # Sending the image already takes time. Avoid
-                            # adding a full interval on top of that latency.
-                            remaining = interval - (time.monotonic() - started) % interval
-                            time.sleep(min(remaining, max(0, run - (time.monotonic() - started))))
-                        else:
-                            time.sleep(interval)
-                    continue
-
-                push(dev, SCREENS[name](dirt, bath, wx, cal),
-                     cfg["brightness"])
-
-                # Sleep in slices rather than one long block, so a state
-                # change can cut in instead of waiting out the dwell.
-                waited = 0
-                while waited < dwell:
-                    nap = min(5, dwell - waited)
-                    time.sleep(nap)
-                    waited += nap
-
-                    if time.time() - last_fetch < poll_secs():
-                        continue
-
-                    dirt, _, wx, cal = fetch()
-                    last_fetch = time.time()
-
-                    state = dirt.get("state")
-                    if state == last_state:
-                        continue
-
-                    # something changed — show it now, whatever screen is up
-                    last_state = state
-                    push(dev, SCREENS["flag"](dirt, bath, wx, cal),
-                         cfg["brightness"])
-                    time.sleep(20)
-                    waited = dwell
+        return run(connect())
 
     ap.print_help()
 

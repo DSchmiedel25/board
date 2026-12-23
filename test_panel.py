@@ -3,6 +3,7 @@ import datetime as dt
 import http.client
 import json
 import os
+import stat
 import tempfile
 import threading
 import unittest
@@ -10,6 +11,8 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 import control
+import guest
+import safefile
 import feeds
 import fetch
 import signpage
@@ -174,6 +177,70 @@ class Panel(unittest.TestCase):
         self.assertIs(runs[0], ticker._fetch)
         with patch.object(fetch, "write_alerts", side_effect=OSError("x")):
             ticker._fetch()                                               # never raises
+
+    def test_settings_survive_a_power_cut(self):
+        with signpage.changing() as d:
+            d["countdowns"] = [{"name": "ONE", "date": "2030-01-01"}]
+        with signpage.changing() as d:
+            d["off"] = True
+        for damage in (b"", b'{"countdo', b"\0" * 400):
+            with open(signpage.SIGN, "wb") as f:                          # what one leaves
+                f.write(damage)
+            self.assertEqual([c["name"] for c in signpage.load()["countdowns"]], ["ONE"])
+            self.assertEqual(ticker._file("sign.json")["countdowns"][0]["name"], "ONE")
+        with signpage.changing() as d:                                    # saving over the wreck
+            d["off"] = False
+        self.assertEqual(signpage.load()["countdowns"][0]["name"], "ONE")
+        with open(signpage.SIGN, "w"):
+            pass
+        self.assertEqual(signpage.load()["countdowns"][0]["name"], "ONE")
+        path = os.path.join(os.path.dirname(signpage.SIGN), "g.json")
+        for n in range(3):
+            safefile.write(path, [n], 0o600)
+        for p in (path, path + ".bak"):                                   # links stay private
+            self.assertEqual(stat.S_IMODE(os.stat(p).st_mode), 0o600)
+        with self.assertRaises(OSError):
+            safefile.read(path + ".none")
+
+    def test_waits_for_the_time_after_a_power_cut(self):
+        d = os.path.dirname(signpage.SIGN)
+        slept, shown = [], []
+
+        def sleep(s):
+            slept.append(s)
+            if len(slept) == 3:
+                open(os.path.join(d, "synchronized"), "w").close()
+        with patch.object(ticker.time, "sleep", sleep), \
+                patch.object(ticker.signlink, "show", lambda a, parts, **k: shown.append(parts)):
+            ticker.wait_for_time(d + "/none")                             # another kind of clock
+            self.assertEqual((slept, shown), ([], []))
+            ticker.wait_for_time(d)
+            self.assertEqual((len(slept), len(shown)), (3, 1))
+            ticker.wait_for_time(d)                                       # already knows it
+            self.assertEqual((len(slept), len(shown)), (3, 1))
+            os.remove(os.path.join(d, "synchronized"))
+            slept.extend([0] * 5)
+            ticker.wait_for_time(d, longest=20)                           # no internet: go on
+            self.assertEqual(len(slept), 18)
+
+    def test_a_crowd_at_the_guest_page_is_turned_away(self):
+        srv = guest.Server(("127.0.0.1", 0), guest.Handler)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        import socket
+        import time
+        held = [socket.create_connection(srv.server_address) for _ in range(guest.MOST_AT_ONCE)]
+        time.sleep(.3)
+        extra = socket.create_connection(srv.server_address, timeout=3)
+        self.assertEqual(extra.recv(10), b"")                             # hung up on
+        for s in held + [extra]:
+            s.close()
+        time.sleep(.3)
+        c = http.client.HTTPConnection(*srv.server_address, timeout=3)
+        c.request("GET", "/x")
+        self.assertEqual(c.getresponse().status, 404)                     # and back to normal
+        c.close()
 
     def test_a_missed_poll_doesnt_end_the_race(self):
         now, clock = NOW.replace(hour=14), [1000.]

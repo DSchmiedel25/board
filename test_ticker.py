@@ -1193,6 +1193,55 @@ class Split(Base):
 
 
 class Moving(Base):
+    def test_wind(self):
+        for args, want in (((12, 225), "SW 12 MPH"), ((12, 359), "N 12 MPH"), ((12, 22), "N 12 MPH"),
+                           ((12, 23), "NE 12 MPH"), ((12, None), "12 MPH"), ((0, 90), "CALM")):
+            self.assertEqual(signsky.breeze(*args), want)
+        small, real = [], signlink.two_lines
+        for temp in range(-30, 121):                              # nothing runs off the end
+            for off in (-30, 0, 15):
+                for wind in (0, 8, 25, 104):
+                    for way in (None, 0, 225):
+                        with patch.object(signlink, "two_lines",
+                                          lambda a, b: small.append((a, b)) or real(a, b)):
+                            p = ticker.now_parts({"temp": temp, "feels": temp + off, "wind": wind,
+                                                  "wind_dir": way, "code": 73}, NOW)
+                        self.assertPicture(p.columns)
+                        feels, blows = small[-1]
+                        self.assertTrue(feels.endswith(str(temp + off)))
+                        self.assertTrue(blows == "CALM" or blows.endswith("MPH"))
+                        if way and 0 < wind < 100:
+                            self.assertIn("SW", blows)
+
+    def test_alerts_that_havent_begun(self):
+        def cards(event, start, end):
+            doc = {"ts": NOW.timestamp(), "alerts": [{
+                "event": event, "onset": (NOW + dt.timedelta(hours=start)).isoformat(),
+                "ends": (NOW + dt.timedelta(hours=end)).isoformat()}]}
+            return {n: (text(p).strip(), news) for n, p, news in
+                    ticker.cards(state(), None, doc, NOW, conf={**ALL, "split": {}})}
+        at = lambda h: (NOW + dt.timedelta(hours=h)).strftime("%a %-I%p").upper()
+        self.assertEqual(cards("Flood Watch", 30, 90)["watch 1"][0], "FLOOD WATCH " + at(30))
+        self.assertEqual(cards("Flood Watch", -2, 90)["watch 1"][0], "FLOOD WATCH TO " + at(90))
+        before, during = (cards("High Wind Warning", h, 90)["warning"] for h in (30, -2))
+        self.assertEqual(before[0], "HIGH WIND WARNING FROM " + at(30))
+        self.assertEqual(during[0], "HIGH WIND WARNING")
+        self.assertEqual(before[1], during[1])                    # announced once, not twice
+
+    def test_every_card_gets_a_turn(self):
+        d, noon = ticker.Director(), dt.datetime(2026, 12, 21, 12).astimezone()
+        conf, seen = ticker.settings({"settings": {"clock": 10, "secs": {
+            k: 10 for k, _, _ in ticker.CARDS}}}), []
+        card = lambda n: (n, signlink.Picture([("white", n)], signlink.blank(96)), None)
+        for i in range(120):                                      # one that comes and goes
+            deck = [card(n) for n in ("now", "news", "nascar", "pihole") + (("dirt",) if i % 4 < 2 else ())]
+            key, _, _ = d.pick(noon + dt.timedelta(seconds=10 * i), [("white", "x")], deck, None, conf=conf)
+            if key[0] == "card" and (not seen or seen[-1] != key[1:]):
+                seen.append(key[1:])
+        names = [n for n, _ in seen]
+        for i in range(len(names) - 6):
+            self.assertLessEqual({"now", "news", "nascar", "pihole"}, set(names[i:i + 6]), names)
+
     def test_moon_comes_out_at_sunset(self):
         utc = dt.timezone.utc
         with patch.object(ticker, "LAT", 40.7128), patch.object(ticker, "LON", -74.0060):

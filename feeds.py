@@ -14,6 +14,7 @@ import threading
 from contextlib import contextmanager
 from urllib.parse import urljoin, urlsplit
 
+import safefile
 from config import DATA_DIR, NEWS_FEEDS
 
 MOST, MAX_NAME, MAX_BYTES = 15, 12, 4_000_000
@@ -26,8 +27,7 @@ def _path(name):
 def load():
     """[(name, link)]"""
     try:
-        with open(_path("feeds.json")) as f:
-            return [(str(n), str(u)) for n, u in json.load(f)]
+        return [(str(n), str(u)) for n, u in safefile.read(_path("feeds.json"))]
     except (OSError, ValueError, TypeError):
         return list(NEWS_FEEDS)
 
@@ -138,7 +138,7 @@ def add(link, name=""):
             return "%s is taken. Give this one a different name." % name
         if len(lst) >= MOST:
             return "That's %d feeds already. Remove one first." % MOST
-        write("feeds.json", lst + [(name, link)])
+        safefile.write(_path("feeds.json"), lst + [(name, link)])
     threading.Thread(target=fetch.headlines, daemon=True).start()     # its stories, soon
     return ""
 
@@ -146,7 +146,7 @@ def add(link, name=""):
 def remove(name):
     """Its headlines go now, not at the next fetch."""
     with lock():
-        write("feeds.json", [f for f in load() if f[0] != name])
+        safefile.write(_path("feeds.json"), [f for f in load() if f[0] != name])
         try:
             with open(_path("news.json")) as f:
                 doc = json.load(f)

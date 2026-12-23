@@ -195,6 +195,7 @@ def alerts():
             # headline carries the times in plain words; description is
             # paragraphs and has no place on a wall panel.
             "headline": (p.get("headline") or "").strip()[:180],
+            "onset": p.get("onset") or "",
             "ends": p.get("ends") or p.get("expires") or "",
         })
     out.sort(key=lambda a: rank(a))

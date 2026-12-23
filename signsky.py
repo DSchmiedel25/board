@@ -117,15 +117,27 @@ def plain(word, night=False, f=None):
     return [[rgb if sum(d) > 200 else signlink.DARK for d in c] for c in small(word, night, f)]
 
 
+def breeze(speed, degrees=None):
+    """"SW 12 MPH". Wind goes by where it comes from."""
+    if speed < 1:
+        return "CALM"
+    side = "" if degrees is None else ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[
+        round(degrees / 45) % 8] + " "
+    return "%s%d MPH" % (side, speed)
+
+
 def now_picture(parts, word, night, temp, color, feels, wind, small_print="white"):
-    """Icon, temperature, then two small lines."""
-    lines = signlink.two_lines("FEELS %d" % feels, "WIND %d" % wind)
-    rest = (signlink.typeset([(color, "%d\u00b0" % temp)]) + signlink.blank(4)
-            + signlink.ink(lines, signlink.rgb_of(small_print)))
-    out = []
-    for icon in frames(word, night):
-        columns = icon + signlink.blank(4) + rest
-        if len(columns) > signlink.WIDTH:
-            columns = icon + signlink.blank(2) + rest[:signlink.WIDTH - 18]
-        out.append(signlink.centered(columns))
+    """Icon, temperature, then how it feels over the wind."""
+    big = signlink.typeset([(color, "%d\u00b0" % temp)])
+    room = signlink.WIDTH - 16 - len(big)
+    fits = (room - 5 + 1) // 6            # small letters are 5 wide, 1 apart
+    speed = wind.split(" ", 1)[-1] if wind.count(" ") == 2 else wind
+    lines = [next((w for w in ways if len(w) <= fits), ways[-1]) for ways in (
+        ("FEELS %d" % feels, "FEEL %d" % feels, "%d" % feels),
+        (wind, wind.replace(" MPH", "MPH"), speed, speed.replace(" ", "")))]
+    small = signlink.ink(signlink.two_lines(*lines), signlink.rgb_of(small_print))
+    spare = room - len(small)
+    b = min(4, spare - 2)
+    rest = signlink.blank(min(4, spare - b)) + big + signlink.blank(b) + small
+    out = [signlink.centered(icon + rest) for icon in frames(word, night)]
     return signlink.Picture(parts, out[0], out)

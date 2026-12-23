@@ -21,17 +21,20 @@ import os
 import re
 import secrets
 import subprocess
+import threading
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl
 
+import safefile
 import signpage
 
 PORT = 8082
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUESTS = os.path.join(HERE, "guests.json")
 MAX_BODY, MAX_TEXT, MAX_GUESTS = 4096, 60, 10
+MOST_AT_ONCE = 24                     # visitors
 LONGEST = 120                         # minutes a message can last
 TOKEN = re.compile(r"/([A-Za-z0-9_-]{22,64})(/preview)?")
 
@@ -40,8 +43,7 @@ TOKEN = re.compile(r"/([A-Za-z0-9_-]{22,64})(/preview)?")
 
 def guests():
     try:
-        with open(GUESTS) as f:
-            return json.load(f)
+        return safefile.read(GUESTS)
     except (OSError, ValueError):
         return []
 
@@ -55,10 +57,7 @@ def changing():
         fcntl.flock(fd, fcntl.LOCK_EX)
         lst = guests()
         yield lst
-        tmp = GUESTS + ".tmp"
-        with open(os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w") as f:
-            json.dump(lst, f)
-        os.replace(tmp, GUESTS)
+        safefile.write(GUESTS, lst, 0o600)
     finally:
         os.close(fd)
 
@@ -333,6 +332,28 @@ class Handler(BaseHTTPRequestHandler):
         pass                              # the path is the password
 
 
+class Server(ThreadingHTTPServer):
+    """Anyone on the internet can knock, so only so many at a time. The rest
+    are turned away rather than slowing the Pi down for everything else."""
+    daemon_threads = True
+    room = threading.BoundedSemaphore(MOST_AT_ONCE)
+
+    def process_request(self, request, client_address):
+        if not self.room.acquire(blocking=False):
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.room.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.room.release()
+
+
 if __name__ == "__main__":
     print("guest page on 127.0.0.1:%d" % PORT, flush=True)
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    Server(("127.0.0.1", PORT), Handler).serve_forever()

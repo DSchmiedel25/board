@@ -16,6 +16,7 @@ import signhome
 import signholiday
 import signlink
 import signpage
+import signpower
 import sysnet
 import ticker
 
@@ -287,6 +288,85 @@ class Home(unittest.TestCase):
         self.assertEqual(ticker.choose(n, at(5), ticker.Director())[0][0], "off")
         for left in (60, 9.4, .2):
             self.assertEqual(pixoohome.party_picture(board, "2027", left).size, (64, 64))
+
+    # ---- losing power
+    WIND = ("* WHAT...Southeast winds 20 to 30 mph with gusts up to 50 mph expected.\n\n* IMPACTS...Gusty winds will "
+            "blow around unsecured objects.\nTree limbs could be blown down and a few power outages may result.")
+
+    def outlook(self, gusts=lambda h: 15, rain=lambda h: 0, snow=lambda h: 0, temp=lambda h: 45, code=lambda h: 3):
+        hours = range(-24, 60)                                            # from the top of this hour
+        top = NOW.replace(minute=0, tzinfo=None)
+        return {"hourly": {"time": [(top + dt.timedelta(hours=h)).isoformat(timespec="minutes") for h in hours],
+                           "wind_gusts_10m": [gusts(h) for h in hours], "precipitation": [rain(h) for h in hours],
+                           "snowfall": [snow(h) for h in hours], "temperature_2m": [temp(h) for h in hours],
+                           "weather_code": [code(h) for h in hours]}}
+
+    def risk(self, alerts=(), now=NOW, **k):
+        doc = {"ts": now.timestamp(), "alerts": list(alerts)}
+        return signpower.read(signpower.risk(self.outlook(**k), doc, now), now)
+
+    def test_what_alerts_say(self):
+        for words, level in ((self.WIND, 1), ("", 0), (None, 0), ("Trees may fall. Widespread power outages are expected.", 2),
+                             ("Power\noutages are possible.", 1), ("Prolonged power outages could occur.", 2),
+                             ("Power outages are not expected.", 0), ("Flooding of rivers, creeks, streams.", 0)):
+            self.assertEqual(signpower.mentions(words), level, words)
+
+    def test_outage_risk(self):
+        self.assertIsNone(self.risk())                                    # an ordinary day
+        self.assertIsNone(self.risk(gusts=lambda h: 40 if 5 < h < 9 else 10))
+        self.assertIsNone(self.risk(snow=lambda h: 3 if 5 < h < 12 else 0, temp=lambda h: 15))   # dry powder
+        # Hours 9 to 27 from 4 PM are 1 AM to 7 PM on the 24th.
+        blow = lambda peak: lambda h: peak if 10 <= h <= 27 else 20
+        advisory = {"event": "Wind Advisory", "onset": "2026-12-24T01:00:00-05:00", "ends": "2026-12-24T19:00:00-05:00", "power": 1}
+        flood = {"event": "Flood Watch", "onset": "2026-12-24T01:00:00-05:00", "ends": "2026-12-25T01:00:00-05:00", "power": 0}
+        got = self.risk([advisory, flood], gusts=blow(50))
+        self.assertEqual((got["level"], got["gust"], got["why"]), (1, 50, ["wind", "nws"]))
+        self.assertEqual(signpower.when(got, NOW), "THU 1AM-7PM")
+        self.assertEqual(signpower.when(got, NOW + dt.timedelta(hours=12)), "UNTIL 7PM")
+        self.assertIn("Gusts to 50 mph", signpower.reasons(got))
+        self.assertEqual(self.risk([advisory])["why"], ["nws"])           # its word is enough
+        self.assertEqual(self.risk(gusts=blow(60))["level"], 2)
+        self.assertIsNone(self.risk(gusts=blow(42)))
+        self.assertEqual(self.risk(gusts=blow(42), rain=lambda h: 2)["level"], 1)       # soaked ground
+        self.assertEqual(self.risk([{**advisory, "event": "Ice Storm Warning"}])["level"], 2)
+        ice = dict(code=lambda h: 66 if 6 < h < 12 else 3, temp=lambda h: 30)
+        self.assertEqual([(r and r["level"], r and r["why"]) for r in (
+            self.risk(rain=lambda h, m=m: m if 6 < h < 12 else 0, **ice) for m in (.2, 1, 3))],
+            [(None, None), (1, ["ice"]), (2, ["ice"])])
+        self.assertEqual(self.risk(snow=lambda h: 3 if 5 < h < 12 else 0, temp=lambda h: 32)["why"], ["snow"])
+        self.assertIsNone(self.risk(gusts=lambda h: 60 if h > 45 else 10))                # too far off to say
+        self.assertIsNone(self.risk(gusts=lambda h: 60 if h < 0 else 10))                 # been and gone
+        two = self.risk(gusts=lambda h: 50 if h in (5, 6, 30) else 10)
+        self.assertEqual(two["end"].hour, 22)                             # the next one is another day's
+        for bad in (None, {}, {"hourly": {}}, {"hourly": {"time": ["2026-12-24T01:00"], "wind_gusts_10m": [None]}}):
+            self.assertIsNone(signpower.risk(bad, None, NOW))
+        for bad in (None, {}, [], {"start": "x"}, {"start": NOW.isoformat(), "end": NOW.isoformat(), "level": 1}):
+            self.assertIsNone(signpower.read(bad, NOW))
+
+    def test_outage_risk_shows(self):
+        blow = lambda h: 62 if 10 <= h <= 27 else 20
+        for level, gusts in ((1, lambda h: 47 if 3 <= h <= 40 else 5), (2, blow)):
+            got = self.risk(gusts=gusts)
+            self.assertEqual(got["level"], level)
+            for later in range(0, 30, 3):
+                self.assertFits(signpower.parts(got, NOW + dt.timedelta(hours=later), INK))
+            self.assertEqual(signpower.screen(board, got, NOW).size, (64, 64))
+        self.assertEqual(text(signpower.parts(got, NOW, INK)), "HIGH OUTAGE RISK THU 1AM-7PM")
+        self.assertEqual(signpower.screen(board, None, NOW).size, (64, 64))
+        self.assertEqual(signpower.parts(None, NOW, INK), [])
+        now = dt.datetime.now().astimezone()
+        self.assertNotIn("Power outage risk:", signpage.page())
+        s = ticker.Sources()
+        s.outlook_try = ticker.time.monotonic()                           # don't go and ask
+        alert = {"ts": now.timestamp(), "alerts": [{"event": "High Wind Warning", "power": 2,
+                 "onset": (now + dt.timedelta(hours=3)).isoformat(), "ends": (now + dt.timedelta(hours=9)).isoformat()}]}
+        s._outlook(alert, now)
+        self.assertIn("Power outage risk: high", signpage.page())
+        self.assertTrue(pixoohome.power_now(self.dir, now))
+        names = [n for n, _, _ in ticker.cards({}, None, None, now, home=ticker.home_now(now))]
+        self.assertIn("power", names)
+        s._outlook({"ts": now.timestamp(), "alerts": []}, now)            # called off
+        self.assertNotIn("Power outage risk:", signpage.page())
 
     # ---- together
     def test_on_the_sign_and_the_pixoo(self):

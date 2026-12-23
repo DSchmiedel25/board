@@ -21,6 +21,7 @@ from contextlib import contextmanager
 import safefile
 import signholiday
 import signhome
+import signpower
 import together
 from config import DATA_DIR
 from signemoji import EMOJI, PICK
@@ -353,6 +354,7 @@ QUIET = {
     "dirt": "Example. No dirt races coming up.",
     "pihole": "Example. No Pi-hole data.",
     "agenda": "Example. Add a calendar below.",
+    "power": "Example. The risk is low right now.",
     "chore": "Example. Nothing due right now.",
     "inside": "Example. No readings yet. See the More tab.",
     "pi": "Example. The Pi is fine.",
@@ -766,7 +768,7 @@ fieldset+.hint{margin-top:12px}
 <canvas id="live" width="768" height="128" role="img" aria-label="What the sign shows now"></canvas>
 <p class="hint">Showing: <span id="what" role="status"></span></p>
 <div class="quick">{{QUICK}}</div></section>
-{{DUE}}<section><h2>Pixoo</h2><img id="mirror" src="/frame.png" alt="What the Pixoo shows now"></section>
+{{POWER_RISK}}{{DUE}}<section><h2>Pixoo</h2><img id="mirror" src="/frame.png" alt="What the Pixoo shows now"></section>
 <section><details id="d_timer" open><summary><h2>Timer</h2></summary><div id="timers"></div>
 <label class="f" for="tname">Name (optional)</label>
 <input type="text" id="tname" maxlength="9" autocomplete="off" placeholder="PIZZA">
@@ -906,6 +908,23 @@ def _calendars():
     return "".join(_item(name, "Not loading. The last copy is still used." if name in down else
                          urlsplit(link).hostname or "", "uncalendar", "Remove", name)
                    for name, link in agenda.saved()) or '<p class="hint">No calendars yet.</p>'
+
+
+def _power():
+    """A heads-up on the first tab when the power might go."""
+    import ticker
+    now = dt.datetime.now().astimezone()
+    found = signpower.read(ticker._file("power.json"), now)
+    if not found:
+        return ""
+    day = lambda t: ("today" if t.date() == now.date() else t.strftime("%A")) + t.strftime(" %-I %p")
+    high = found["level"] == signpower.HIGH
+    return ('<section><h2>Power outage risk: %s</h2><p>%s</p><p class="hint">%s This is an estimate from the '
+            'forecast.</p><p class="hint">Charge your phone and battery packs%s.</p></section>' % (
+                "high" if high else "elevated",
+                "Now until %s" % day(found["end"]) if found["start"] <= now else
+                "From %s to %s" % (day(found["start"]), day(found["end"])), html.escape(signpower.reasons(found)),
+                ", find a flashlight, and save your work" if high else " before then" if found["start"] > now else ""))
 
 
 def _due(d):
@@ -1130,7 +1149,7 @@ def page(err="", note="", pixoo=None):
                 ("clock", "Clock"), ("now", "Weather"), ("weather", "Forecast"), ("stocks", "Stocks")))),
             ("PRESETS", "".join('<button type="button" class="quiet" data-min="%d" aria-label="%d minutes">%d</button>' % (
                 m, m, m) for m in (5, 10, 15, 30, 60))),
-            ("NOW", up), ("FEEDS", _feeds()), ("CALENDARS", _calendars()), ("DUE", _due(d)), ("CHORES", _chores(d)),
+            ("NOW", up), ("FEEDS", _feeds()), ("CALENDARS", _calendars()), ("DUE", _due(d)), ("POWER_RISK", _power()), ("CHORES", _chores(d)),
             ("WEEK", "".join('<label><input type="checkbox" name="day%d"><span>%s</span></label>' % x
                              for x in enumerate(signhome.DAYS))), ("LIST", rows), ("GUESTS", _guests()),
             ("PREVIEW", PREVIEW), ("PICKER", PICKER), ("CUSTOM", CUSTOM), ("SCRIPT", SCRIPT), ("OWNER", OWNER_SCRIPT), *_settings(d), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),

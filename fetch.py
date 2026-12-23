@@ -30,6 +30,7 @@ from xml.etree import ElementTree as ET
 import requests
 
 import feeds
+import signpower
 from config import (NEWS_KEEP, NEWS_MAX_AGE_HOURS, DATA_DIR,
                     LAT, LON)
 
@@ -196,6 +197,8 @@ def alerts():
             # paragraphs and has no place on a wall panel.
             "headline": (p.get("headline") or "").strip()[:180],
             "onset": p.get("onset") or "",
+            # Whether it says the power may go out, and how badly.
+            "power": signpower.mentions("%s\n\n%s" % (p.get("description") or "", p.get("instruction") or "")),
             "ends": p.get("ends") or p.get("expires") or "",
         })
     out.sort(key=lambda a: rank(a))

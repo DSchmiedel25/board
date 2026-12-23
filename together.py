@@ -32,6 +32,7 @@ SCREENS = [
     ("agenda",   "Today",       "Reminders and what's on the calendar"),
     ("pi",       "Pi health",   "Temperature, storage and memory"),
     ("holiday",  "Holiday",     "Only on or near one"),
+    ("power",    "Power risk",  "How likely the weather is to knock it out"),
 ]
 RANK = {"warning": WARNING, "outage": OUTAGE, "race": RACE}
 # Sign card -> [Pixoo screen, seconds] until the owner picks others. "" means
@@ -40,7 +41,8 @@ USUAL = {"warning": ["alert", 60], "outage": ["services", 30], "race": ["podium"
          "soon": ["radar", 30], "watch": ["radar", 30], "now": ["weather", 20],
          "weather": ["weather", 20], "weather 2": ["weather", 20], "freeze": ["weather", 20],
          "playing": ["jellyfin", 20], "nascar": ["nascar", 20], "dirt": ["flag", 20], "agenda": ["agenda", 30],
-         "chore": ["agenda", 30], "inside": ["weather", 20], "pi": ["pi", 30], "holiday": ["holiday", 30]}
+         "chore": ["agenda", 30], "inside": ["weather", 20], "pi": ["pi", 30], "holiday": ["holiday", 30],
+         "power": ["power", 30]}
 SECONDS = (10, 20, 30, 45, 60, 90, 120)
 # The sign's cards come and go, so each showing counts as new. A race is one
 # long showing, so it comes back this often, and at once for a new flag.
@@ -59,8 +61,11 @@ def match(saved, card):
 
 def in_order(saved, keys):
     """Every key once: the owner's order first, then any they've not placed."""
-    saved = [k for k in saved if k in keys] if isinstance(saved, list) else []
-    return list(dict.fromkeys(saved + list(keys)))
+    out = list(dict.fromkeys(k for k in saved if k in keys)) if isinstance(saved, list) else []
+    for i, k in enumerate(keys):              # a new one goes in beside its neighbor
+        if k not in out:
+            out.insert(out.index(keys[i - 1]) + 1 if i else len(out), k)
+    return out
 
 
 class Partner:

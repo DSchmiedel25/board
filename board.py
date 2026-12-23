@@ -1267,6 +1267,11 @@ def screen_pi(dirt, bath, wx, cal, phase=0):
     return pixoohome.pi_screen(sys.modules[__name__], wx.get("sysnet"))
 
 
+def screen_power(dirt, bath, wx, cal, phase=0):
+    now = dt.datetime.now().astimezone()
+    return pixoohome.signpower.screen(sys.modules[__name__], pixoohome.power_now(DATA_DIR, now), now)
+
+
 def screen_holiday(dirt, bath, wx, cal, phase=0):
     return pixoohome.holiday_screen(sys.modules[__name__], pixoohome.holiday_now(DATA_DIR, dt.datetime.now()))
 
@@ -1284,6 +1289,7 @@ SCREENS = {
     "agenda": screen_agenda,
     "pi": screen_pi,
     "holiday": screen_holiday,
+    "power": screen_power,
 }
 
 
@@ -1379,7 +1385,7 @@ def rotation(now=None, dwell=None, order=None):
                 ("radar", 10), ("starlink", 12), ("photo", 12), ("services", 10),
                 ("jellyfin", 18)]
 
-    plan += [("agenda", 12), ("holiday", 12), ("pi", 8)]
+    plan += [("agenda", 12), ("holiday", 12), ("power", 12), ("pi", 8)]
     if order:
         order = together.in_order(order, [name for name, _ in plan])
         plan.sort(key=lambda p: order.index(p[0]))
@@ -2173,6 +2179,7 @@ def run(dev):
                      "photo": photo_list,
                      "agenda": lambda: pixoohome.plans(DATA_DIR, dt.datetime.now().astimezone()),
                      "pi": lambda: (wx.get("sysnet") or {}).get("temp_c") or (wx.get("sysnet") or {}).get("disks"),
+                     "power": lambda: pixoohome.power_now(DATA_DIR, dt.datetime.now().astimezone()),
                      "holiday": lambda: pixoohome.holiday_now(DATA_DIR, dt.datetime.now()),
                      }.get(name, lambda: True)())
 

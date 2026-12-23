@@ -15,6 +15,7 @@ import safefile
 import signhome
 import signholiday
 import signlink
+import signpower
 
 NIGHT = (6, 6, 16)
 FRAMES, FRAME_MS = 12, 160
@@ -118,6 +119,13 @@ def pi_screen(b, sysnet):
             d.rectangle([2, y + 6, 2 + round(59 * min(1, share)), y + 7], fill=b.RED if bad else b.GREEN)
         y += 11
     return img
+
+
+def power_now(data_dir, now):
+    try:
+        return signpower.read(safefile.read(os.path.join(data_dir, "power.json")), now)
+    except (OSError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------- holidays

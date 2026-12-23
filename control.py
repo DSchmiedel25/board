@@ -80,7 +80,7 @@ DWELL_MIN, DWELL_MAX = 4, 90
 # writes a value once you move it, so untouched screens keep following the
 # race-night / morning schedules.
 DWELL_HINT = {"flag": 14, "weather": 14, "nascar": 12, "podium": 10,
-              "radar": 10, "starlink": 12, "photo": 12, "services": 10, "jellyfin": 18, "agenda": 12, "pi": 8, "holiday": 12}
+              "radar": 10, "starlink": 12, "photo": 12, "services": 10, "jellyfin": 18, "agenda": 12, "pi": 8, "holiday": 12, "power": 12}
 
 DEFAULTS = {"screens": {k: True for k in KEYS}, "pin": None,
             "brightness": "auto", "dwell": {}, "race_scroll_speed": 5, "command": None,

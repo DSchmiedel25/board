@@ -13,6 +13,7 @@ import control
 import guest
 import pixoohome
 import pixoomodern
+import pixootype
 import signhome
 import signholiday
 import signlink
@@ -368,6 +369,65 @@ class Home(unittest.TestCase):
         self.assertIn("power", names)
         s._outlook({"ts": now.timestamp(), "alerts": []}, now)            # called off
         self.assertNotIn("Power outage risk:", signpage.page())
+
+    # ---- the Pixoo's lettering
+    def test_words_are_crisp_and_fit(self):
+        written, lines, real = [], {}, pixoomodern.write
+
+        def write(img, x, y, text, size=9, fill=(255, 255, 255), bold=False, align="l"):
+            before = img.copy()
+            real(img, x, y, text, size, fill, bold, align)
+            changed = {b for a, b in zip(before.getdata(), img.getdata()) if a != b}
+            self.assertLessEqual(changed, {tuple(fill)}, text)            # every dot fully lit, or untouched
+            w = pixoomodern.wide(text, size, bold)
+            left = x - {"l": 0, "m": w / 2, "r": w}[align]
+            written.append((text, left, left + w, y))
+            lines.setdefault(id(img), (img, []))[1].append(written[-1])      # kept, so ids stay unique
+        m, b, wx = pixoomodern, board, board.DEMO_WX
+        risk = lambda level, hours: {"level": level, "start": NOW + dt.timedelta(hours=hours), "gust": 104, "why": ["wind"],
+                                     "end": NOW + dt.timedelta(hours=hours + 18)}
+        with patch.object(m, "write", write):
+            for temp in (-24, -4, 7, 68, 104):
+                for code in (0, 3, 63, 73, 95):
+                    m.weather(b, {}, {}, {**wx, "temp": temp, "code": code, "high": 104, "low": -24,
+                                          "days": [("WED", 104, -24, 100), ("SAT", 7, -4, 0), ("MON", 71, 55, None)]})
+            for state in ("racing", "rained", "watch", "dark"):
+                m.dirt_tracks(b, {**b.DEMO_DIRT, "rows": [{**r, "state": state, "prob": 100} for r in b.DEMO_DIRT["rows"]]}, {}, wx)
+            m.nascar(b, {}, {}, wx)
+            m.race_field(b, {}, {}, {"nascar": {"field": {"venue": "INDIANAPOLIS ROAD COURSE", "label": "Starting lineup", "rows": [
+                [str(i), "STENHOUSE JR."] for i in range(1, 4)]}}})
+            m.services(b, {}, {}, wx)
+            m.services(b, {}, {}, {})
+            m.jellyfin(b, {}, {"title": "X", "sub": "S12E104 A very long episode name", "pct": 5}, wx)
+            for found in ([], [("chore", "", "Feed the dogs dinner now"), ("today", "12:30", "Parent Teacher Conference"),
+                               ("tomorrow", "10:15", "Orthodontist")], [("tomorrow", "", "Off work")]):
+                m.today(b, NOW, found)
+            for s in ({}, {"temp_c": 104, "disks": [{"mount": "/", "pct": 100}, {"mount": "/mnt/backupdrive", "pct": 100, "missing": True}],
+                           "mem": {"pct": 100}}, {"temp_c": 50, "throttled": {"uv_now": True}},
+                      {"temp_c": 50, "net": {"tailscale": {"up": False}}}, {"temp_c": 50, "net": {"wan": {"loss": 100}}}):
+                m.pi(b, s)
+            for found in (None, risk(1, 9), risk(2, 20), risk(1, -2), {**risk(1, 9), "gust": 0, "why": ["snow"]},
+                          {**risk(1, 9), "gust": 0, "why": ["nws"]}):
+                m.power(b, found, NOW)
+            for words in ("HIGH WIND WARNING FROM THU 1AM", "SEVERE THUNDERSTORM WARNING", "FLOOD WATCH THU 1AM", "WINTER WEATHER ADVISORY TO THU 11PM",
+                          "LAKE EFFECT SNOW WARNING FROM WED 11PM", "RAIN IN 20 MIN", "SNOW IN 5 MIN", "SOMETHING NEW", ""):
+                m.alert(b, [words])
+            for left in (35999, 3600, 600, 9, 0, -1):
+                m.timer(b, {"name": "PEPPERONI", "secs": 36000, "ends": 1000 + left}, 1000)
+            for left in (60, 9.5, .1):
+                m.party(b, "2027", left)
+            for h in signholiday.HOLIDAYS:
+                for _, words in h[6][:2]:
+                    m.holiday(b, (h[0], h[2], h[3], words))
+        self.assertGreater(len(written), 300)
+        self.assertEqual([w for w in dict.fromkeys(written) if w[1] < 0 or w[2] > 64.5 or not 7 <= w[3] <= 63], [])
+        clash = {(a[0], c[0]) for _, screen in lines.values() for i, a in enumerate(screen) for c in screen[i + 1:]
+                 if abs(a[3] - c[3]) < 7 and a[1] < c[2] and c[1] < a[2]}
+        self.assertEqual(clash, set())
+        self.assertEqual(pixootype.wide("Caf\u00e9"), pixootype.wide("Cafe"))
+        self.assertEqual(pixootype.wide("\U0001f600"), 0)
+        shapes = [tuple(map(tuple, pixootype._face("small")[c][1])) for c in "ABCDEFGHIJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0123456789"]
+        self.assertEqual(len(set(shapes)), len(shapes))                   # no two alike, but 0 and O, and I and l
 
     # ---- together
     def test_on_the_sign_and_the_pixoo(self):

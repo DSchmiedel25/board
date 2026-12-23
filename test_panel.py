@@ -153,6 +153,28 @@ class Panel(unittest.TestCase):
         doc = {"ts": NOW.timestamp(), "alerts": got}
         self.assertEqual([c[0] for c in ticker.watch_cards(doc, NOW)], ["watch 1", "watch 2"])
 
+    def test_checks_for_alerts_when_cron_doesnt(self):
+        runs, clock, now = [], [1000.], NOW
+        alerts = {"ts": 0, "alerts": []}
+
+        class Now:
+            def __init__(self, target, daemon):
+                self.start = lambda: runs.append(target)
+        sign = {"settings": {"cards": {"race": False, "stocks": False, "playing": False}}}
+        with patch.object(ticker, "_file", lambda n: {"sign.json": sign, "alerts.json": alerts}.get(n)), \
+                patch.object(ticker, "_web", lambda *a: None), \
+                patch.object(ticker.threading, "Thread", Now), \
+                patch.object(ticker.time, "monotonic", lambda: clock[0]):
+            s = ticker.Sources()
+            for ago, passed, want in ((0, 0, 0), (900, 10, 0), (1300, 10, 1), (1310, 10, 1),
+                                      (2000, 700, 2)):
+                alerts["ts"], clock[0] = now.timestamp() - ago, clock[0] + passed
+                s.look(now)
+                self.assertEqual(len(runs), want, ago)
+        self.assertIs(runs[0], ticker._fetch)
+        with patch.object(fetch, "write_alerts", side_effect=OSError("x")):
+            ticker._fetch()                                               # never raises
+
     def test_a_missed_poll_doesnt_end_the_race(self):
         now, clock = NOW.replace(hour=14), [1000.]
         sign = {"settings": {"cards": {"race": True, "stocks": False, "playing": False}}}

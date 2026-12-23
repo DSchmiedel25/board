@@ -48,6 +48,7 @@ import signsplit
 import signstocks
 import signtimer
 import signweather
+import together
 from config import (DATA_DIR, JELLYFIN_KEY, JELLYFIN_URL, JELLYFIN_USER, LAT, LON, NIGHT_END, NIGHT_START, SIGN_ADDR,
                     SIGN_BRIGHTNESS, SIGN_CARD_EVERY, SIGN_DOTS_A_SECOND, SIGN_NIGHT_BRIGHTNESS,
                     SIGN_SPEED, STOCKS_KEY)
@@ -69,6 +70,7 @@ SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
 URGENT = ("warning", "outage", "soon", "watch", "playing")     # worst first
+BACK_FOR = 120                        # seconds to say something is back up
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
 NEWS_OLD, NEWS_LONG = 3 * 3600, 90     # seconds; characters of a headline
 DIM = 5                               # % brightness and under: small red letters
@@ -531,9 +533,12 @@ def settings(sign):
             "guests": bool(s.get("guests", True)), 
             "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
             "animate": bool(s.get("animate", False)),
+            "pixoo": s["pixoo"] if s.get("pixoo") in dict(together.MODES) else "photos",
             "pages": {k: bool(pages.get(k, False)) for k in signpages.CAN},
             "split": {k: bool(share.get(k, on)) for k, on in signsplit.CAN.items()},
             "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
+            "order": together.in_order(s.get("order"), [k for k, _, _ in CARDS]),
+            "match": {k: together.match(s.get("match"), k) for k, _, _ in CARDS},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
 
 
@@ -550,9 +555,11 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None):
     down = sorted((state.get("services") or {}).get("down") or [])
     warn = warning_parts(alerts, now, ink)
     week = forecast_parts(forecast, now, ink)
+    back = [] if down else (state.get("services") or {}).get("back") or []
     out = [
-        ("outage", [(ink("outage.text"), "DOWN: %s    " % ", ".join(down[:4]))] if down else [],
-         tuple(down)),
+        ("outage", [(ink("outage.text"), "DOWN: %s    " % ", ".join(down[:4]))] if down else
+         [("green", "BACK UP: %s    " % ", ".join(back[:4]))] if back else [],
+         (bool(back), *(back or down))),
         ("warning", warn, tuple(a[0] for a in _alerts(alerts, now) if not _minor(a[0]))[:3]),
         *watch_cards(alerts, now, ink),
         ("soon", soon_parts(forecast, now, ink), "soon"),
@@ -658,7 +665,7 @@ class Director:
     def __init__(self):
         self.seen = {}                # card name -> news last announced
         self.turn = 0
-        self.shown = {}               # card name -> its last turn
+        self.place = (-1, "")         # where in the order the last card was
         self.card = None              # (name, parts, when it went up)
         self.clock_at = None          # when the clock last came back
         self.news, self.until = None, None
@@ -798,10 +805,14 @@ class Director:
         if playing and (self.turn % 2 == 0 or not others):
             card = playing[0]
         else:
-            # Whoever has waited longest, so none is missed as cards come and go.
-            card = min(others, key=lambda c: max(self.shown.get(n, 0) for n in c[0].split("+")))
+            # The next one along from the last, in the owner's order. Going by
+            # place rather than counting, none is missed as cards come and go.
+            rank = {k: i for i, k in enumerate(conf["order"])}
+            place = lambda c: (rank.get(base(c[0].split("+")[0]), len(rank)), c[0])
+            others.sort(key=place)
+            card = next((c for c in others if place(c) > self.place), others[0])
+            self.place = place(card)
         self.turn += 1
-        self.shown.update(dict.fromkeys(card[0].split("+"), ts))
         self.card = (card[0], card[1], ts)
         return ("card", card[0], ts), card[1], False
 
@@ -869,6 +880,17 @@ class Sources:
         self.live, self.live_at, self.racing = None, None, False
         self.live_got = 0
         self.fetch_at = self.stocks_job = None
+        self.down, self.back, self.back_at = [], [], 0
+
+    def _recovered(self, services, ts):
+        """Note what has just come back up, for a couple of minutes."""
+        if services.get("rows") and not services.get("offline"):    # no answer isn't good news
+            down = services.get("down") or []
+            if gone := sorted(set(self.down) - set(down)):
+                self.back, self.back_at = gone, ts
+            self.down = down
+        if not services or ts - self.back_at > BACK_FOR:
+            self.back = []
 
     def look(self, now):
         clock, news = time.monotonic(), False
@@ -909,6 +931,9 @@ class Sources:
         state = _file("state.json") or {}
         if conf["cards"]["playing"]:
             state = with_jellyfin(state)
+        self._recovered(state.get("services") or {}, now.timestamp())
+        if self.back:
+            state = {**state, "services": {**state["services"], "back": self.back}}
         alerts = _file("alerts.json")
         # Cron should keep this fresh. If it isn't there or isn't running, the
         # sign would drop a watch still in effect, so it asks for itself.
@@ -1007,6 +1032,21 @@ def choose(n, now, director):
     return director.pick(now, clock, deck, race, messages, n.conf, show)
 
 
+def companion(pick, n, ts):
+    """What the Pixoo needs to go with what's on the sign."""
+    kind, cards, key = pick[0], [], repr(pick[:3])
+    if kind in ("card", "news", "show"):
+        cards = [base(name) for name in pick[1].split("+")]
+    elif kind == "race":
+        cards, key = ["race"], repr(pick[1])          # the same until the flag changes
+    timer = next(iter(signtimer.live(n.sign, ts)), None)
+    return {"mode": n.conf["pixoo"], "off": kind == "off", "cards": cards, "id": key,
+            "match": {c: n.conf["match"][c] for c in cards if c in n.conf["match"]},
+            "words": [t.strip() for name, parts, _ in n.deck if name == "warning"
+                      for _, t in parts][:1],
+            "timer": timer and {k: timer.get(k) for k in ("name", "secs", "ends")}}
+
+
 def only_degrees(key, sent):
     """Whether the clock is the same but for the temperature. Every load puts
     the sign out for a moment, so that can wait for the minute to turn."""
@@ -1050,6 +1090,7 @@ def wait_for_time(at="/run/systemd/timesync", longest=180):
 def loop():
     wait_for_time()
     sources, director, sent, lit = Sources(), Director(), None, None
+    told, told_at = None, 0
     while True:
         rest = None
         try:
@@ -1057,6 +1098,10 @@ def loop():
             n = sources.look(now)
             pick, parts, still = choose(n, now, director)
             key = pick + (n.conf["animate"],) if getattr(parts, "frames", None) else pick
+            tell = companion(pick, n, time.time())
+            if tell != told or time.time() - told_at >= together.BEAT:
+                told, told_at = tell, time.time()     # before the sign, which takes a while
+                _save(together.FILE, {"at": told_at, **tell})
             level = level_at(n.conf, now)
             if level <= DIM:
                 level = 1

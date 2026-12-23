@@ -122,7 +122,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `local_config.py` | Machine-specific values, never committed |
 | `board.py` | Draws and pushes the Pixoo-64 screens |
 | `index.html` | The wall dashboard |
-| `control.py` | Web panel on :8081 — Pixoo rotation, uploads, and the two editors |
+| `control.py` | Web panel on :8081 — both displays, uploads, and the wall's two editors |
 | `layout.py` | Wall slots, and the drag-and-drop layout editor |
 | `wallmedia.py` | Wall-resolution photo/GIF/video processing |
 | `wallpage.py` | Gallery page — uploads and per-image framing |
@@ -146,6 +146,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signtimer.py` / `signrain.py` | Kitchen timers, and rain or a freeze on the way |
 | `signpages.py` | Long text as screens of two small lines instead of scrolling |
 | `signsplit.py` | Two smaller cards sharing the LED sign |
+| `together.py` | Lets the Pixoo match whatever the sign is showing |
 | `safefile.py` | Saves settings so a power cut can't wipe them |
 | `signstocks.py` | The day's biggest stock movers |
 | `nextevent.py` | Expands recurring events from a published .ics (Pi) |
@@ -287,7 +288,7 @@ Install board.py, nascar.py and control.py together for all-series support.
 `ticker.py` drives a VEVOR S1696 (SpotLED, 96x16) over Bluetooth. It's a clock
 with the weather outside, taking turns with whichever cards are switched on.
 
-Everything is set from a phone at `:8081/sign`: on and off, timers, messages, day and night
+Both displays are set from a phone at `:8081`, in tabs (Now, Message, Sign, Pixoo, Match, More): on and off, timers, messages, day and night
 brightness, which cards show and how often, countdowns, news feeds and guest links. Each
 card has a live preview and a "Show it now" button.
 

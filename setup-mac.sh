@@ -68,7 +68,7 @@ say "Using $($BASE_PY --version) at $BASE_PY"
 "$BASE_PY" -m venv "$VENV"
 "$VENV/bin/pip" install --quiet --upgrade pip
 "$VENV/bin/pip" install --quiet \
-  pillow requests pyobjc-framework-EventKit sgp4 numpy
+  pillow requests pyobjc-framework-EventKit
 
 # ---------------------------------------------------------------- data dir
 

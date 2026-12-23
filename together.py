@@ -24,8 +24,6 @@ SCREENS = [
     ("weather",  "Weather",     "Now and the three-day forecast"),
     ("nascar",   "NASCAR",      "Next race for Cup, Xfinity and Trucks"),
     ("podium",   "Race field",  "Live order, grids and finishes"),
-    ("radar",    "Radar",       "Rain tracking, home pinned"),
-    ("starlink", "Starlink",    "Every satellite overhead, moving"),
     ("photo",    "Photos",      "Your uploads, one per turn"),
     ("services", "Services",    "Red when something's down"),
     ("jellyfin", "Now playing", "Only while something is streaming"),
@@ -36,13 +34,14 @@ SCREENS = [
 ]
 RANK = {"warning": WARNING, "outage": OUTAGE, "race": RACE}
 # Sign card -> [Pixoo screen, seconds] until the owner picks others. "" means
-# no match, so photos. "alert" is the warning in words, then the radar.
+# no match, so photos. "alert" is what the sign is saying, large.
 USUAL = {"warning": ["alert", 60], "outage": ["services", 30], "race": ["podium", 30],
-         "soon": ["radar", 30], "watch": ["radar", 30], "now": ["weather", 20],
+         "soon": ["alert", 30], "watch": ["alert", 30], "now": ["weather", 20],
          "weather": ["weather", 20], "weather 2": ["weather", 20], "freeze": ["weather", 20],
          "playing": ["jellyfin", 20], "nascar": ["nascar", 20], "dirt": ["flag", 20], "agenda": ["agenda", 30],
          "chore": ["agenda", 30], "inside": ["weather", 20], "pi": ["pi", 30], "holiday": ["holiday", 30],
          "power": ["power", 30]}
+ALERTS = ("warning", "watch", "soon")
 SECONDS = (10, 20, 30, 45, 60, 90, 120)
 # The sign's cards come and go, so each showing counts as new. A race is one
 # long showing, so it comes back this often, and at once for a new flag.
@@ -55,7 +54,7 @@ def match(saved, card):
     got = saved.get(card) if isinstance(saved, dict) else None
     if not (isinstance(got, list) and len(got) == 2 and isinstance(got[0], str)):
         return usual
-    known = {k for k, _, _ in SCREENS if k != "photo"} | {""} | ({"alert"} if card == "warning" else set())
+    known = {k for k, _, _ in SCREENS if k != "photo"} | {""} | ({"alert"} if card in ALERTS else set())
     return [got[0] if got[0] in known else usual[0], got[1] if got[1] in SECONDS else usual[1]]
 
 
@@ -96,8 +95,6 @@ class Partner:
             rank, again = RANK.get(card, MATCH), AGAIN.get(card)
             name, secs = (doc.get("match") or {}).get(card) or ("", 0)
             steps = [(name, secs)] if name else []
-            if name == "alert":
-                steps = [("alert", 20), ("radar", max(10, secs - 20))]
             steps = [(name, secs, rank) for name, secs in steps if can(name)]
             key = "%s %s" % (card, doc.get("id"))
             if steps and (key not in self.had or again and ts - self.had[key] >= again):

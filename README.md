@@ -131,7 +131,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `jellyfin.py` | Now-playing state and artwork |
 | `kuma.py` | Uptime Kuma service health |
 | `pihole.py` | Pi-hole v6/v5 stats |
-| `starlink.py` | Starlink orbital elements from CelesTrak, and where each one is in the sky |
+| `pixoomodern.py` | Draws every Pixoo screen |
 | `sysnet.py` | Pi health and network health; run standalone to inspect |
 | `lifx_jf.py` | Drives a LIFX bulb from Jellyfin now-playing art |
 | `ticker.py` | Clock and info ticker on the Bluetooth LED sign |
@@ -150,7 +150,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signhome.py` | Sign cards for the calendar, reminders, Pi health and room temperature |
 | `signholiday.py` | Holiday colors, greetings and the New Year's countdown |
 | `signpower.py` | Estimates the risk of a power outage from the weather |
-| `pixoohome.py` | The Pixoo's Today, Pi health, Power and Holiday screens |
+| `pixoohome.py` | What the Pixoo's house screens show |
 | `together.py` | Lets the Pixoo match whatever the sign is showing |
 | `safefile.py` | Saves settings so a power cut can't wipe them |
 | `signstocks.py` | The day's biggest stock movers |
@@ -188,17 +188,19 @@ Edit at `:8081/layout`. Gallery uploads and per-photo framing at `:8081/gallery`
 
 ## The screens
 
-| Screen | Shows | Bar |
-| --- | --- | --- |
-| `flag` | all three tracks, next date and rain % | flag colour, or `DIRT CHK` when nothing's on |
-| `weather` | high/low, temp, rain and wind | sky condition with a pixel sprite |
-| `traffic` | active users and new users | direction against yesterday |
-| `health` | engagement seconds and bot sessions | error count, or `NO ERRORS` |
-| `pihole` | share of DNS blocked today, queries vs blocked, 24h sparkline | `BLOCKING`, or `PAUSED` when blocking is off |
-| `starlink` | sky plot of every Starlink satellite overhead, looping about a minute of motion at 20x; white is sunlit, blue is in Earth's shadow, dotted ring is 25° | how many are up, or `ISS UP` in yellow when it's overhead |
+Drawn in `pixoomodern.py`: smooth type, soft gradients, and a color that says
+how things are before you've read a word.
 
-Track and weather screens use a warm dark palette; the two BathroomReport
-screens use that project's own navy and teal so they read as a different place.
+| Screen | Shows |
+| --- | --- |
+| `flag` | the three dirt tracks, the next date and the chance of rain |
+| `weather` | now, high and low, and three days ahead |
+| `nascar`, `podium` | the next races; the running order, grid or finish |
+| `photo` | your uploads |
+| `services`, `pi` | whether everything at home is up, and how the Pi is |
+| `jellyfin` | what's playing |
+| `agenda` | reminders and today's calendar |
+| `holiday`, `power` | only on or near a holiday, or when an outage is likelier |
 
 Rotation has three moods: race nights give the tracks 30 seconds, mornings
 lead with weather, and the rest of the day spreads evenly.
@@ -235,33 +237,14 @@ module, not the drawing code.
 ## Notes
 
 - The Pixoo dims to 12% between 10pm and 6am. Adjust in `config.py`.
-- Everything is drawn with a 3x5 pixel font written into `board.py`, plus
-  11x11 weather sprites. No font files, no anti-aliasing. Edit the string art
-  to change a glyph or an icon.
+- The type is Roboto Condensed, in `fonts/` with its license. Shapes are drawn eight
+  times too big and shrunk, which is what makes them smooth.
 - The Pixoo client is `pixoo_client.py` rather than the PyPI `pixoo` package,
   which needs Python 3.10+. The device API is one HTTP POST.
 - The calendar screen was removed from the Pixoo, but `nextevent-mac.py` still
   runs for the wall dashboard's calendar panel.
 - If the kiosk page comes up blank, check `http://localhost/data/next.json`
   loads on the Pi first. A 404 there means the cron job hasn't run yet.
-
-### Starlink sky
-
-North is at the top, the rim is the horizon and the middle is straight up.
-Bottom left, `DISH` counts satellites above 25°, the lowest a Starlink dish
-will use. Bottom right, after dark, `VIS` counts the sunlit ones above 10°,
-which are the ones you could actually spot. `OLD` there means the orbital
-elements haven't refreshed in five days.
-
-Elements come from CelesTrak at most twice a day and are kept in the data
-directory; positions are computed on the Pi with SGP4 each time the screen
-comes up. CelesTrak blocks addresses that re-download within two hours, so
-don't shorten `REFRESH_EVERY` in `starlink.py`. To fetch and check by hand:
-
-```bash
-pip3 install --break-system-packages sgp4 numpy   # if setup.sh predates this
-python3 starlink.py
-```
 
 ### Pixoo scrolling race order
 

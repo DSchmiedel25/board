@@ -116,7 +116,7 @@ class Together(unittest.TestCase):
         self.assertEqual((after[1], after[0] - weather[0]), ("photo", 20))
 
     def test_each_card_has_the_right_screen(self):
-        for card, want in (("weather", "weather"), ("freeze", "weather"), ("soon", "radar"), ("watch", "radar"),
+        for card, want in (("weather", "weather"), ("freeze", "weather"), ("soon", "alert"), ("watch", "alert"),
                            ("outage", "services"), ("race", "podium"), ("nascar", "nascar"), ("dirt", "flag")):
             self.assertEqual(self.names(60, [(0, {"cards": [card]})]), [want, "photo"], card)
         self.assertEqual(self.names(60, [(0, {"cards": ["freeze", "pihole"]})]), ["weather", "photo"])
@@ -124,7 +124,7 @@ class Together(unittest.TestCase):
         self.assertEqual(self.names(60, [(0, {"cards": ["playing"]})], bath={"playing": True, "title": "X"}),
                          ["jellyfin", "photo"])
         # Switched off on the control page stays off.
-        self.assertEqual(self.names(60, [(0, {"cards": ["soon"]})], screens={"photo", "weather"}), ["photo"])
+        self.assertEqual(self.names(60, [(0, {"cards": ["nascar"]})], screens={"photo", "weather"}), ["photo"])
 
     def test_a_warning_cuts_in_at_once(self):
         warn = {"cards": ["warning"], "id": "w", "words": ["HIGH WIND WARNING"]}
@@ -132,14 +132,14 @@ class Together(unittest.TestCase):
                        {"timer": {"name": "", "secs": 900, "ends": T0 + 900}}):
             got = self.play(160, [(0, before), (15, warn)])
             self.assertEqual([at for at, n in got if n == "alert"], [15], before)
-            self.assertEqual([n for at, n in got if at > 15][0], "radar")
+            self.assertEqual([at for at, n in got if at > 15][0], 75)     # a full minute
         got = self.play(160, [(0, warn), (10, {"cards": ["outage"], "id": "o"})])
-        self.assertEqual([n for _, n in got][:4], ["alert", "radar", "services", "photo"])
+        self.assertEqual([n for _, n in got][:3], ["alert", "services", "photo"])
 
     def test_a_pin_stays_but_for_a_warning(self):
         got = self.names(200, [(0, {}), (30, {"cards": ["outage"], "id": "1"}),
-                               (90, {"cards": ["warning"], "id": "2"})], pin="starlink")
-        self.assertEqual(got, ["starlink", "alert", "radar", "starlink"])
+                               (90, {"cards": ["warning"], "id": "2"})], pin="nascar")
+        self.assertEqual(got, ["nascar", "alert", "nascar"])
 
     def test_a_long_race_leaves_room_for_photos(self):
         race = {"cards": ["race"], "id": "green"}
@@ -159,15 +159,15 @@ class Together(unittest.TestCase):
                 "jellyfin", "agenda", "pi", "holiday", "power")]                 # mornings differ
         for says in ([], [(0, {"off": True, "cards": ["now"]})], [(0, {"mode": "off", "cards": ["warning"]})],
                      [(0, {"at": T0 - 900})], [(0, {"at": "junk"})]):
-            self.assertEqual(self.names(60 + 38, says)[:8], alone, says)
+            self.assertEqual(self.names(60 + 38, says)[:len(alone)], alone, says)
         got = self.names(300, [(0, {"mode": "mix"}), (5, {"mode": "mix", "cards": ["soon"], "id": "2"}),
                                (40, {"mode": "mix"})])
-        self.assertIn("starlink", got)
-        self.assertEqual(got[got.index("radar") + 1], "photo")
+        self.assertIn("nascar", got)
+        self.assertEqual(got[got.index("alert") + 1], "photo")
 
     def test_no_photos_or_nothing_to_show(self):
-        self.assertIn("starlink", self.names(200, [(0, {})], photos=()))
-        self.assertIn("starlink", self.names(200, [(0, {})], screens={"starlink", "weather"}))
+        self.assertIn("nascar", self.names(200, [(0, {})], photos=()))
+        self.assertIn("nascar", self.names(200, [(0, {})], screens={"nascar", "weather"}))
         self.assertEqual(self.names(200, [], screens={"jellyfin"}), [])       # and doesn't spin
         self.assertEqual(len(self.play(200, [(0, {})], photos=("a.png",))), 1)
 
@@ -191,8 +191,8 @@ class Together(unittest.TestCase):
         self.assertEqual(say("news", "warning", now)["match"], {"warning": ["alert", 60]})
         for odd in (None, 5, {"now": "x"}, {"now": ["rm -rf", 3]}, {"now": [None, 20]}, {"now": ["alert", 20]}):
             self.assertEqual(ticker.settings({"settings": {"match": odd}})["match"]["now"], ["weather", 20])
-        picked = ticker.settings({"settings": {"match": {"stocks": ["starlink", 45]}}})["match"]
-        self.assertEqual((picked["stocks"], picked["news"]), (["starlink", 45], ["", 30]))
+        picked = ticker.settings({"settings": {"match": {"stocks": ["nascar", 45]}}})["match"]
+        self.assertEqual((picked["stocks"], picked["news"]), (["nascar", 45], ["", 30]))
         self.assertEqual(ticker.settings({"settings": {"pixoo": "nope"}})["pixoo"], "photos")
 
     def test_order_on_the_sign(self):
@@ -212,9 +212,9 @@ class Together(unittest.TestCase):
 
     def test_order_on_the_pixoo(self):
         with patch.object(board, "is_race_night", lambda now=None: False):
-            got = [n for n, _ in board.rotation(order=["photo", "radar"])]
-            self.assertEqual(sorted(got, key=["photo", "radar"].__contains__, reverse=True)[:2], ["photo", "radar"])
-            self.assertEqual(got.index("starlink"), got.index("radar") + 1)       # a new one by its neighbor
+            got = [n for n, _ in board.rotation(order=["photo", "nascar"])]
+            self.assertEqual(sorted(got, key=["photo", "nascar"].__contains__, reverse=True)[:2], ["photo", "nascar"])
+            self.assertEqual(got.index("podium"), got.index("nascar") + 1)       # a new one by its neighbor
             self.assertEqual(len(board.rotation(order=["photo", "photo", "x"])), len(board.SCREENS))
             self.assertEqual(board.rotation(order=None), board.rotation())
 
@@ -226,13 +226,13 @@ class Together(unittest.TestCase):
                 patch.object(control, "PHOTO_DIR", d):
             conf = lambda: ticker.settings(signpage.load())
             self.assertEqual(signpage.handle({"do": "settings", "order": "stocks,junk,now", "pixoo": "mix",
-                                              "m_news": "starlink", "ms_news": "45", "m_now": "junk", "ms_now": "7",
+                                              "m_news": "nascar", "ms_news": "45", "m_now": "junk", "ms_now": "7",
                                               "t_now": "30", "c_now": "on"}), "")
             self.assertEqual([k for k in conf()["order"] if k in ("stocks", "now", "weather")], ["stocks", "now", "weather"])
             self.assertEqual((conf()["match"]["news"], conf()["match"]["now"], conf()["pixoo"]),
-                             (["starlink", 45], ["weather", 20], "mix"))
+                             (["nascar", 45], ["weather", 20], "mix"))
             signpage.handle({"do": "settings", "t_now": "30"})         # an old page says nothing about it
-            self.assertEqual((conf()["order"][0], conf()["match"]["news"][0]), ("stocks", "starlink"))
+            self.assertEqual((conf()["order"][0], conf()["match"]["news"][0]), ("stocks", "nascar"))
 
             def post(body):
                 h = object.__new__(control.Handler)
@@ -240,9 +240,9 @@ class Together(unittest.TestCase):
                 with patch.object(h, "_send") as send:
                     h.do_POST()
                 return send.call_args[0][0].decode()
-            page = post("do=save&order=radar,photo,x&radar=on&photo=on&d_radar=25&pin=x&brightness=abc")
-            self.assertEqual([k for k in board.settings()["order"] if k in ("radar", "photo")], ["radar", "photo"])
-            self.assertEqual(board.settings()["screens"], {"radar", "photo"})
+            page = post("do=save&order=nascar,photo,radar&nascar=on&photo=on&d_nascar=25&pin=x&brightness=abc")
+            self.assertEqual([k for k in board.settings()["order"] if k in ("nascar", "photo")], ["nascar", "photo"])
+            self.assertEqual(board.settings()["screens"], {"nascar", "photo"})
             self.assertEqual((board.settings()["pin"], board.settings()["brightness"]), (None, "auto"))
             self.assertNotIn("{{", page)
             for tab in ("now", "message", "sign", "pixoo", "match", "more"):
@@ -263,8 +263,7 @@ class Together(unittest.TestCase):
             clock.events = [(T0 + 30 * i, lambda i=i, c=c: say(i, c)) for i, c in enumerate(together.USUAL)]
             with patch.object(board, "time", clock), patch.object(board, "DATA_DIR", d), \
                     patch.object(board, "fetch", lambda: (board.DEMO_DIRT, {}, board.DEMO_WX, {})), \
-                    patch.dict(board.SCREENS, starlink=board.screen_radar), \
-                    patch.object(board, "fetch_jellyfin", lambda: board.DEMO_JF):      # needs numpy
+                    patch.object(board, "fetch_jellyfin", lambda: board.DEMO_JF):
                 with self.assertRaises(Done):
                     board.run(dev)
         self.assertEqual(set(sent), {(64, 64)})

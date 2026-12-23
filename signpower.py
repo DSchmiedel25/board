@@ -180,31 +180,3 @@ def parts(found, now, ink):
         ["0" * 9] + [r.replace(".", "0").replace("y", "1") for r in BOLT] + ["0" * 9], signlink.rgb_of("yellow"))
     return signlink.Picture([(color, words + "    "), ("white", times + "    ")],
                             signhome.beside(icon, (words, times), (color, "white")))
-
-
-def screen(b, found, now):
-    """The Pixoo's version: how bad, when, and what to do about it."""
-    img, d = b.canvas()
-    if not found:
-        b.draw_bar(d, b.GREEN, "POWER", b.LOAM)
-        b.draw_centered(d, "OUTAGE RISK", 28, b.SLATE, 1)
-        b.draw_centered(d, "LOW", 38, b.GREEN, 2)
-        return img
-    high = found["level"] == HIGH
-    b.draw_bar(d, b.RED if high else b.YELLOW, "POWER", b.DUST if high else b.LOAM)
-    for y, row in enumerate(BOLT):
-        for x, dot in enumerate(row):
-            if dot == "y":
-                d.rectangle([3 + x, 20 + y, 3 + x, 20 + y], fill=b.RED if high else b.YELLOW)
-    b.draw_text(d, "OUTAGE", 16, 20, b.DUST, 1)
-    b.draw_text(d, "RISK", 16, 28, b.DUST, 1)
-    word = "HIGH" if high else "RAISED"
-    b.draw_text(d, word, 62 - b.text_width(word, 1), 28, b.RED if high else b.YELLOW, 1)
-    b.draw_centered(d, when(found, now), 39, b.DUST, 1)
-    if found.get("gust", 0) >= GUSTS[0] - SOONER:
-        b.draw_centered(d, "GUSTS %d MPH" % found["gust"], 47, b.SLATE, 1)
-    else:
-        b.draw_centered(d, "ICE" if "ice" in found["why"] else "WET SNOW" if "snow" in found["why"]
-                        else "NWS ALERT", 47, b.SLATE, 1)
-    b.draw_centered(d, "CHARGE UP", 56, b.SODIUM, 1)
-    return img

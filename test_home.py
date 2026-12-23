@@ -12,6 +12,7 @@ import board
 import control
 import guest
 import pixoohome
+import pixoomodern
 import signhome
 import signholiday
 import signlink
@@ -193,7 +194,7 @@ class Home(unittest.TestCase):
         for one in ({"temp_c": 83}, {"disks": bad["disks"]}, {"disks": [{"mount": "/", "pct": 100}]}):
             self.assertFits(signhome.pi_parts(one, INK))
         for s in ({}, fine, bad):
-            self.assertEqual(pixoohome.pi_screen(board, s).size, (64, 64))
+            self.assertEqual(pixoomodern.pi(board, s).size, (64, 64))
         self.assertTrue([d for d in sysnet.disks([self.dir]) if d["missing"]])
         self.assertNotIn("missing", sysnet.disks(["/"])[0])
         with open(os.path.join(self.dir, "state.json"), "w") as f:
@@ -247,7 +248,7 @@ class Home(unittest.TestCase):
                 self.assertEqual(len(signholiday.art(found[2])), 16)
                 if found[3]:
                     self.assertFits(signholiday.parts(found))
-                frames, _ = pixoohome.holiday_screen(board, found)
+                frames, _ = pixoomodern.holiday(board, found)
                 self.assertEqual({f.size for f in frames}, {(64, 64)})
                 self.assertLessEqual(len(frames), 60)                     # as many as the Pixoo takes
             day += dt.timedelta(days=1)
@@ -287,7 +288,7 @@ class Home(unittest.TestCase):
         n.sign = {"off": True}
         self.assertEqual(ticker.choose(n, at(5), ticker.Director())[0][0], "off")
         for left in (60, 9.4, .2):
-            self.assertEqual(pixoohome.party_picture(board, "2027", left).size, (64, 64))
+            self.assertEqual(pixoomodern.party(board, "2027", left).size, (64, 64))
 
     # ---- losing power
     WIND = ("* WHAT...Southeast winds 20 to 30 mph with gusts up to 50 mph expected.\n\n* IMPACTS...Gusty winds will "
@@ -350,9 +351,9 @@ class Home(unittest.TestCase):
             self.assertEqual(got["level"], level)
             for later in range(0, 30, 3):
                 self.assertFits(signpower.parts(got, NOW + dt.timedelta(hours=later), INK))
-            self.assertEqual(signpower.screen(board, got, NOW).size, (64, 64))
+            self.assertEqual(pixoomodern.power(board, got, NOW).size, (64, 64))
         self.assertEqual(text(signpower.parts(got, NOW, INK)), "HIGH OUTAGE RISK THU 1AM-7PM")
-        self.assertEqual(signpower.screen(board, None, NOW).size, (64, 64))
+        self.assertEqual(pixoomodern.power(board, None, NOW).size, (64, 64))
         self.assertEqual(signpower.parts(None, NOW, INK), [])
         now = dt.datetime.now().astimezone()
         self.assertNotIn("Power outage risk:", signpage.page())
@@ -385,7 +386,7 @@ class Home(unittest.TestCase):
         self.assertNotIn("holiday", deck)                                 # two days early
         self.assertEqual([p[:2] for p in pixoohome.plans(self.dir, NOW)],
                          [("chore", ""), ("today", "5:00"), ("today", "6:00"), ("tomorrow", "")])
-        self.assertEqual(pixoohome.today_screen(board, self.dir, NOW).size, (64, 64))
+        self.assertEqual(pixoomodern.today(board, NOW, pixoohome.plans(self.dir, NOW)).size, (64, 64))
         for name in ("agenda", "pi", "holiday"):
             board.SCREENS[name]({}, {}, {}, {})
         # A reminder at night waits for morning; the card has its own turn by day.

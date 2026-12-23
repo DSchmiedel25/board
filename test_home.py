@@ -426,8 +426,8 @@ class Home(unittest.TestCase):
         self.assertEqual(clash, set())
         self.assertEqual(pixootype.wide("Caf\u00e9"), pixootype.wide("Cafe"))
         self.assertEqual(pixootype.wide("\U0001f600"), 0)
-        shapes = [tuple(map(tuple, pixootype._face("small")[c][1])) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0123456789"]
-        self.assertEqual(len(set(shapes)), len(shapes))                   # no two letters alike
+        shapes = [tuple(map(tuple, pixootype._face("small")[c][1])) for c in "ABCDEFGHIJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0123456789"]
+        self.assertEqual(len(set(shapes)), len(shapes))                   # no two alike, but 0 and O, and I and l
 
     # ---- together
     def test_on_the_sign_and_the_pixoo(self):

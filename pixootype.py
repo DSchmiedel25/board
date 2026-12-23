@@ -145,10 +145,24 @@ def _letters(text, name):
 
 
 @functools.lru_cache(maxsize=512)
+def _set(text, name):
+    """([(letter's start, its dots)], dots across). Letters that would touch,
+    even at a corner, are moved one apart."""
+    out, x, edge = [], 0, {}                  # edge: row -> last lit dot so far
+    for step, lit in _letters(text, name):
+        if edge and lit and any(x + dx - edge.get(dy + near, -9) < 2 for dx, dy in lit for near in (-1, 0, 1)):
+            x += 1
+        out.append((x, lit))
+        if lit:
+            edge = {}
+        for dx, dy in lit:
+            edge[dy] = max(edge.get(dy, -9), x + dx)
+        x += step
+    return out, max(0, x - 1)
+
+
 def wide(text, name="small"):
-    """Dots from the first lit to the last, more or less."""
-    steps = _letters(text, name)
-    return sum(s for s, _ in steps) - 1 if steps else 0
+    return _set(text, name)[1]
 
 
 @functools.lru_cache(maxsize=256)
@@ -156,10 +170,9 @@ def mask(text, name="small"):
     """(picture of the letters, how far down it the line is)"""
     up, down = (9, 3) if name == "small" else (26, 7)
     img = Image.new("1", (max(1, wide(text, name) + 3), up + down))
-    dots, x = img.load(), 1
-    for step, lit in _letters(text, name):
+    dots = img.load()
+    for x, lit in _set(text, name)[0]:
         for dx, dy in lit:
-            if 0 <= x + dx < img.width and 0 <= up + dy - 1 < img.height:
-                dots[x + dx, up + dy - 1] = 1
-        x += step
+            if 0 <= x + 1 + dx < img.width and 0 <= up + dy - 1 < img.height:
+                dots[x + 1 + dx, up + dy - 1] = 1
     return img, up

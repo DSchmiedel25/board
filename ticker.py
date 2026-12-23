@@ -552,6 +552,7 @@ def settings(sign):
     wait = (number("every", SIGN_CARD_EVERY, 2, 15) - 1) * 60
     return {"day": number("day", SIGN_BRIGHTNESS, 0, 100),
             "night": number("night", SIGN_NIGHT_BRIGHTNESS, 0, 100),
+            "pixoo_day": number("pixoo_day", None, 0, 100), "pixoo_night": number("pixoo_night", None, 0, 100),
             "from": hour("from", NIGHT_START), "to": hour("to", NIGHT_END),
             "clock": number("clock", wait, 10, 900),
             "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60, "test": 180, "clock": 60},

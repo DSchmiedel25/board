@@ -225,6 +225,14 @@ def _handle(form, do):
             wait = int(form["ends"])
             new["ends"] = int(time.time()) + wait if wait else 0
         return guest.set_rules(name, **new)
+    if do == "brightness":
+        import ticker
+        new = {k: int(form[k]) for k in ("day", "night", "pixoo_day", "pixoo_night") if form.get(k, "").isdigit()}
+        new.update({k: form[k][:5] for k in ("from", "to") if form.get(k)})
+        with changing() as d:
+            d["settings"] = {**(d.get("settings") or {}), **new}
+            d["settings"] = ticker.settings(d)
+        return ""
     if do == "settings":
         import ticker
         # A page opened before a card existed says nothing about it.
@@ -517,6 +525,12 @@ OWNER_SCRIPT = r"""
       if (await send(new FormData(form), "Back to the usual color")) look(); });
   });
   form.addEventListener("submit", e => e.preventDefault());
+  const dim = document.getElementById("bright");
+  dim.querySelector(".save").hidden = true;
+  dim.addEventListener("submit", e => e.preventDefault());
+  dim.addEventListener("input", e => { const o = document.getElementById("v_" + e.target.name);
+    if (o) o.textContent = e.target.value + "%"; });
+  dim.addEventListener("change", () => { if (dim.checkValidity()) send(new FormData(dim), "Saved"); });
   // The Pixoo's own settings.
   const pix = document.getElementById("pixoo"), hint = document.getElementById("porder"),
         pairs = document.getElementById("pairs"), mode = form.elements.pixoo;
@@ -721,6 +735,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 .hours{display:flex;gap:12px;margin:8px 0 12px}.hours label{flex:1;min-width:0;color:var(--slate);font-size:15px}.hours input{margin-top:6px;-webkit-appearance:none;appearance:none}
 .sl{margin-bottom:14px}.card .sl{margin:12px 0 0}.sl div{display:flex;justify-content:space-between;gap:12px}
 .sl input{width:100%;height:44px;accent-color:var(--sodium)}
+.bright h3{font-size:16px;margin:10px 0 0}.bright .sl{display:flex;align-items:center;gap:12px;margin:0}.bright .sl div{display:contents}.bright label[for]{flex:none;width:3em;color:var(--slate)}.bright .sl input{flex:1;min-width:0;order:1}.bright output{order:2;flex:none;width:3em;text-align:right}.bright details{margin-top:6px}
 #saved{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:7;width:max-content;max-width:88vw;
   text-align:center;font-weight:600;font-size:15px;color:#12100c;background:#7ddc78;border-radius:22px;pointer-events:none}
 #saved:not(:empty){padding:9px 18px}
@@ -766,6 +781,8 @@ fieldset+.hint{margin-top:12px}
 <div class="tabs" role="tablist" aria-label="Sections"><button type="button" role="tab" id="tab_now" aria-controls="p_now" aria-selected="true" data-tab="now">Now</button><button type="button" role="tab" id="tab_message" aria-controls="p_message" aria-selected="false" data-tab="message">Message</button><button type="button" role="tab" id="tab_sign" aria-controls="p_sign" aria-selected="false" data-tab="sign">Sign</button><button type="button" role="tab" id="tab_pixoo" aria-controls="p_pixoo" aria-selected="false" data-tab="pixoo">Pixoo</button><button type="button" role="tab" id="tab_match" aria-controls="p_match" aria-selected="false" data-tab="match">Match</button><button type="button" role="tab" id="tab_more" aria-controls="p_more" aria-selected="false" data-tab="more">More</button></div>
 {{ERR}}
 <div class="tp" id="p_now" role="tabpanel" aria-labelledby="tab_now">
+<section class="bright"><h2>Brightness</h2><form id="bright" method="post" action="/sign"><input type="hidden" name="do" value="brightness">
+{{BRIGHT}}<button class="save">Save</button></form></section>
 <section><label class="tog"><span>Sign<small id="onoff" role="status">{{ONOFF}}</small></span><input type="checkbox" id="power"{{POWER}}></label>
 <canvas id="live" width="768" height="128" role="img" aria-label="What the sign shows now"></canvas>
 <p class="hint">Showing: <span id="what" role="status"></span></p>
@@ -817,8 +834,6 @@ fieldset+.hint{margin-top:12px}
 {{PAIRS}}
 <p class="hint">Screens switched off on the Pixoo tab are skipped, and so is anything with nothing to show. Warnings, outages, race flags and timers cut in. The rest wait for a photo to finish.</p></section></div>
 <div class="tp" id="p_more" role="tabpanel" aria-labelledby="tab_more" hidden>
-<section><details id="d_bright"><summary><h2>Sign brightness and night</h2></summary>{{SLIDERS}}<p class="hint">At 5% and under, everything turns small and red, the dimmest it can go. 0% is completely dark.</p><div class="hours">{{NIGHT}}</div>
-<p class="hint">At night it's just the clock, plus what's playing, messages, timers and alerts. Rain can wait for morning.</p></details></section>
 <section><details id="d_days"><summary><h2>Holidays</h2></summary><input type="hidden" name="has_days" value="1"><input type="hidden" name="has_festive" value="1">{{FESTIVE}}
 <p class="hint" style="margin-top:14px">Which ones. Christmas and Halloween start a week early.</p>{{HOLIDAYS}}</details></section>
 <section><details id="d_scroll"><summary><h2>Sign scrolling</h2></summary>
@@ -867,7 +882,7 @@ fieldset+.hint{margin-top:12px}
 <div class="tp" id="p_pixoo" role="tabpanel" aria-labelledby="tab_pixoo" hidden>
 <form id="pixoo" method="post" action="/"><input type="hidden" name="do" value="save">
 <input type="hidden" name="order" value="{{PIXOOORDER}}">
-<section>{{PIN}}{{BRIGHT}}<p class="hint">Holding a screen keeps it up until you set this back to Off. Only a weather warning can interrupt it.</p></section>
+<section>{{PIN}}<p class="hint">Holding a screen keeps it up until you set this back to Off. Only a weather warning can interrupt it.</p></section>
 <section><h2>Screens</h2>
 <p class="hint" id="porder"></p>
 <ul class="order">{{PIXOOROWS}}</ul></section>
@@ -969,6 +984,22 @@ def slider(name, label, value, low, high, unit="", step=1):
                key, name, low, high, step, value))
 
 
+def bright(old="auto"):
+    """Both displays' sliders. old is the Pixoo's level from before it had them."""
+    import pixoohome
+    import ticker
+    conf = ticker.settings(load())
+    day, night, start, end = pixoohome.levels(conf, old)
+    return "".join('<h3>%s</h3>%s%s' % (name, slider(a, "Day", x, 0, 100, "%"), slider(b, "Night", y, 0, 100, "%"))
+                   for name, a, x, b, y in (("Sign", "day", conf["day"], "night", conf["night"]),
+                                            ("Pixoo", "pixoo_day", day, "pixoo_night", night))) + (
+        '<details id="d_night"><summary>Night hours</summary><div class="hours">%s</div>'
+        '<p class="hint">For both displays. At night the sign keeps to the clock, what\'s playing, messages, timers and '
+        'alerts. At 5%% and under it turns small and red, the dimmest it can go. 0%% is completely dark.</p></details>' % "".join(
+            '<label>%s<input type="time" name="%s" value="%s" required></label>' % x
+            for x in (("Starts", "from", start), ("Ends", "to", end))))
+
+
 def row(key, label, slug, on, secs, name, inside):
     """One line of a list that can be dragged into order: tap it for the rest."""
     slug, e = slug.replace(" ", "_"), html.escape
@@ -1025,11 +1056,7 @@ def _settings(d):
                      conf["match"][key][0]), key, words[key],
             _options([(n, _time(n)) for n in together.SECONDS], conf["match"][key][1]))
         for key in conf["order"])
-    return (("SLIDERS", slider("day", "Daytime", conf["day"], 0, 100, "%")
-             + slider("night", "Night", conf["night"], 0, 100, "%")),
-            ("NIGHT", "".join('<label>%s<input type="time" name="%s" value="%s" required></label>' % (
-                label, key, conf[key]) for key, label in (("from", "Night starts"), ("to", "Night ends")))),
-            ("CARDS", rows), ("ORDER", ",".join(conf["order"])), ("PAIRS", pairs), ("CLOCKINKS", inks("clock")), ("CLOCKTIME", slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)),
+    return (("CARDS", rows), ("ORDER", ",".join(conf["order"])), ("PAIRS", pairs), ("CLOCKINKS", inks("clock")), ("CLOCKTIME", slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)),
             ("GUESTSON", " checked" if conf["guests"] else ""),
             ("MSGTIMES", slider("msg_for", "Shows for", conf["msg_for"], 10, 300, step=10)
              + slider("msg_gap", "Time between showings", conf["msg_gap"], 10, 1800, step=10)),
@@ -1145,8 +1172,8 @@ def page(err="", note="", pixoo=None):
                 0: "today", 1: "tomorrow"}.get(days, "%d days" % days)),
                 "remove", "Remove", c["name"])
     out = PAGE
-    pixoo = {**dict.fromkeys(("PI", "ROOMS", "PIXOOROWS", "PIXOOORDER", "PIN", "BRIGHT", "PHOTOS", "HEALTH",
-                              "PIXOOCSS", "PIXOOJS"), ""), **(pixoo or {})}
+    pixoo = {**dict.fromkeys(("PI", "ROOMS", "PIXOOROWS", "PIXOOORDER", "PIN", "PHOTOS", "HEALTH",
+                              "PIXOOCSS", "PIXOOJS"), ""), **(pixoo or {"BRIGHT": bright()})}
     for key, value in (
             *pixoo.items(),
             ("ERR", '<p class="err" role="alert">%s</p>' % html.escape(err) if err else

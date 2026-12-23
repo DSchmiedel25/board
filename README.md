@@ -136,7 +136,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `lifx_jf.py` | Drives a LIFX bulb from Jellyfin now-playing art |
 | `ticker.py` | Clock and info ticker on the Bluetooth LED sign |
 | `signlink.py` / `signfont.py` | Talks to the sign; also puts any text on it |
-| `signpage.py` | The panel's `/sign` page: messages and countdowns |
+| `signpage.py` | The panel's `/sign` page: everything the sign can be told |
 | `guest.py` | Message-only page for people with a private link, reachable from outside |
 | `signemoji.py` | Pixel emoji for messages |
 | `pictest.py` | Checks whether the sign can scroll in full color |
@@ -145,6 +145,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signtimer.py` / `signrain.py` | Kitchen timers, and rain or a freeze on the way |
 | `signpages.py` | Long text as screens of two small lines instead of scrolling |
 | `signsplit.py` | Two smaller cards sharing the LED sign |
+| `safefile.py` | Saves settings so a power cut can't wipe them |
 | `signstocks.py` | The day's biggest stock movers |
 | `nextevent.py` | Expands recurring events from a published .ics (Pi) |
 | `nextevent-mac.py` | Reads Calendar.app directly via EventKit (Mac) |
@@ -286,7 +287,7 @@ Install board.py, nascar.py and control.py together for all-series support.
 with the weather outside, taking turns with whichever cards are switched on.
 
 Everything is set from a phone at `:8081/sign`: on and off, timers, messages, day and night
-brightness, which cards show and how often, countdowns and guest links. Each
+brightness, which cards show and how often, countdowns, news feeds and guest links. Each
 card has a live preview and a "Show it now" button.
 
 Stock movers need a free key from financialmodelingprep.com, in

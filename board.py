@@ -48,7 +48,7 @@ RADAR_FRAMES = 10          # about the last 50 minutes at 5-minute steps
 WEATHER_URL = (
     "https://api.open-meteo.com/v1/forecast"
     f"?latitude={LAT}&longitude={LON}"
-    "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m"
+    "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m"
     "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max"
     "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto"
     "&forecast_days=4"
@@ -1528,6 +1528,7 @@ def fetch():
             "low": round(day["temperature_2m_min"][0]),
             "code": cur["weather_code"],
             "wind": round(cur["wind_speed_10m"]),
+            "wind_dir": cur.get("wind_direction_10m"),   # degrees it comes from
             "rain": day["precipitation_probability_max"][0] or 0,
             # Per-day rain chance was already in the API call and thrown
             # away; the forecast strip prints it when it's worth knowing.

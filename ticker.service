@@ -7,6 +7,9 @@ Wants=network-online.target
 Type=simple
 User=jellyfin
 WorkingDirectory=/home/jellyfin/board
+# Talk to the sign as fast as Bluetooth allows, so it's dark for less time.
+# Linux forgets this when it restarts. "-+": as root, and carry on if it fails.
+ExecStartPre=-+/bin/sh -c 'cd /sys/kernel/debug/bluetooth/hci0 || { sleep 10; cd /sys/kernel/debug/bluetooth/hci0; } && echo 6 > conn_min_interval && echo 12 > conn_max_interval'
 ExecStart=/usr/bin/python3 /home/jellyfin/board/ticker.py --loop
 Restart=on-failure
 RestartSec=15

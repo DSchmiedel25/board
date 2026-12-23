@@ -18,6 +18,7 @@ import time
 from urllib.parse import quote
 from contextlib import contextmanager
 
+import safefile
 from config import DATA_DIR
 from signemoji import EMOJI, PICK
 from signfont import GLYPHS
@@ -36,8 +37,7 @@ def messages(d):
 
 def load():
     try:
-        with open(SIGN) as f:
-            d = json.load(f)
+        d = safefile.read(SIGN)
     except (OSError, ValueError):
         d = {}
     d["messages"] = messages(d)
@@ -54,9 +54,7 @@ def changing():
         fcntl.flock(fd, fcntl.LOCK_EX)
         d = load()
         yield d
-        with open(SIGN + ".tmp", "w") as f:
-            json.dump(d, f)
-        os.replace(SIGN + ".tmp", SIGN)
+        safefile.write(SIGN, d)
     finally:
         os.close(fd)
 
@@ -665,7 +663,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 {{CARDS}}
 <div class="card"><strong>Messages</strong><p class="hint">A new one shows right away, then keeps coming back until it's erased. If several people send one, they take turns.</p>{{MSGTIMES}}
 <label class="tog"><span>Messages from guests<small>The switch for everyone. Each person has their own under Guest links.</small></span><input type="checkbox" name="guests"{{GUESTSON}}></label></div>
-<label class="tog"><span>Animate the weather icons<small>If the sign shows a play icon instead, turn this off.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
+<label class="tog"><span>Animate the weather icons<small>The sign stays dark for about 3 seconds while they load.</small></span><input type="checkbox" name="animate"{{ANIMATE}}></label>
 </details></section>
 <section><details id="d_scroll"><summary><h2>Scrolling</h2></summary>
 {{SCROLLS}}

@@ -38,6 +38,7 @@ import sys
 import threading
 import time
 
+import safefile
 import signlink
 import signpage
 import signpages
@@ -266,11 +267,12 @@ def now_parts(wx, now, ink=INK):
     """Conditions right now, from the board's own weather."""
     if not wx or None in (wx.get("temp"), wx.get("code")):
         return []
-    temp, feels, wind = wx["temp"], wx.get("feels", wx["temp"]), wx.get("wind", 0)
+    temp, feels = wx["temp"], wx.get("feels", wx["temp"])
+    wind = signsky.breeze(wx.get("wind") or 0, wx.get("wind_dir"))
     color, word, _ = sky(wx["code"])
     night = is_dark(now)
     label = {"SUNNY": "CLEAR", "PARTLY SUNNY": "PARTLY CLOUDY"}.get(word, word) if night else word
-    parts = [(color, "NOW %d %s FEELS %d WIND %d%s" % (temp, label, feels, wind, GAP))]
+    parts = [(color, "NOW %d %s FEELS %d WIND %s%s" % (temp, label, feels, wind, GAP))]
     return signsky.now_picture(parts, word, night, temp, ink("now.temp", warmth(temp)),
                                feels, wind, ink("now.text"))
 
@@ -357,15 +359,15 @@ def playing_parts(jf, ink=INK):
 
 
 def _alerts(doc, now):
-    """[(name, when it ends)] of what's in effect, worst first, no repeats."""
+    """[(name, when it begins, when it ends)], worst first, no repeats."""
     if now.timestamp() - ((doc or {}).get("ts") or 0) > ALERTS_OLD:
         return []
     out = {}
     for a in doc.get("alerts") or []:
         ends = _when(a.get("ends"))
         if not (ends and ends < now):
-            out.setdefault(a["event"].upper(), ends)
-    return list(out.items())
+            out.setdefault(a["event"].upper(), (_when(a.get("onset")), ends))
+    return [(name, *times) for name, times in out.items()]
 
 
 def _minor(name):
@@ -376,19 +378,27 @@ def _minor(name):
 
 
 def warning_parts(doc, now, ink=INK):
-    names = [n for n, _ in _alerts(doc, now) if not _minor(n)]
-    return [(ink("warning.text", "red" if "WARNING" in n else "orange"), n + GAP)
-            for n in names[:3]]
+    return [(ink("warning.text", "red" if "WARNING" in n else "orange"),
+             n + (" FROM " + _hour(starts, now)[0] if starts and starts > now else "") + GAP)
+            for n, starts, _ in _alerts(doc, now) if not _minor(n)][:3]
 
 
-def watch_parts(name, ends, now, ink=INK):
-    """"WINTER STORM" over "WATCH TO WED 6PM", small and standing still."""
+def _hour(t, now):
+    """Ways to say when, longest first: "6 PM" today, "WED 6PM" after that."""
+    t = t.astimezone(now.tzinfo)
+    return [t.strftime(f).upper() for f in (
+        ("%-I %p", "%-I%p") if t.date() == now.date() else ("%a %-I%p", "%a"))]
+
+
+def watch_parts(name, ends, now, ink=INK, starts=None):
+    """"WINTER STORM" over "WATCH TO WED 6PM", small and standing still. Before
+    it begins, "WATCH WED 1AM" instead."""
     what, kind = name.replace("THUNDERSTORM", "T-STORM").rsplit(" ", 1)
     times = [""]
-    if ends:
-        ends = ends.astimezone(now.tzinfo)
-        times = [" TO " + ends.strftime(f).upper() for f in (
-            ("%-I %p", "%-I%p") if ends.date() == now.date() else ("%a %-I%p", "%a"))] + times
+    if starts and starts > now:
+        times = [" " + t for t in _hour(starts, now)] + times
+    elif ends:
+        times = [" TO " + t for t in _hour(ends, now)] + times
     color = ink("watch.text")
     parts = [(color, "%s %s%s%s" % (what, kind, times[0], GAP))]
     for bottom in (kind + t for t in times):
@@ -400,9 +410,9 @@ def watch_parts(name, ends, now, ink=INK):
 
 
 def watch_cards(doc, now, ink=INK):
-    got = [(n, ends) for n, ends in _alerts(doc, now) if _minor(n)][:3]
-    return [("watch %d" % (i + 1), watch_parts(n, ends, now, ink), None)
-            for i, (n, ends) in enumerate(got)]
+    got = [a for a in _alerts(doc, now) if _minor(a[0])][:3]
+    return [("watch %d" % (i + 1), watch_parts(n, ends, now, ink, starts), None)
+            for i, (n, starts, ends) in enumerate(got)]
 
 
 def soon_parts(forecast, now, ink=INK):
@@ -475,9 +485,9 @@ CARDS = [
 
 
 def least(parts, conf, still=False):
-    """Seconds the wanted number of full scrolls, or times through its pages, takes, plus a little for the sign
-    to receive it.
-    Rounded up to the tens the loop wakes on. 0 for what stands still."""
+    """Seconds it takes to go by the wanted number of times, scrolling or in
+    pages, plus a little for the sign to receive it. Rounded up to the tens the
+    loop wakes on. 0 for what stands still."""
     once = getattr(parts, "seconds", 0) or signlink.travel(parts, still) / conf["pps"]
     return math.ceil((once * conf["scrolls"] + SEND_TIME) / TICK) * TICK if once else 0
 
@@ -542,7 +552,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None):
     out = [
         ("outage", [(ink("outage.text"), "DOWN: %s    " % ", ".join(down[:4]))] if down else [],
          tuple(down)),
-        ("warning", warn, tuple(words for _, words in warn)),
+        ("warning", warn, tuple(a[0] for a in _alerts(alerts, now) if not _minor(a[0]))[:3]),
         *watch_cards(alerts, now, ink),
         ("soon", soon_parts(forecast, now, ink), "soon"),
         ("freeze", freeze_parts(forecast, now, ink), None),
@@ -571,7 +581,7 @@ def styled(name, parts, conf):
 def halves(state, forecast, alerts, now, sign=None, stocks=None, news=None):
     """{card name: a short version, or None if it won't go in half the sign}."""
     ink, state, small = Ink(settings(sign)["colors"]), state or {}, signsplit.small
-    out = {"watch %d" % (i + 1): signsplit.watch(n, ink("watch.text")) for i, (n, _) in enumerate(
+    out = {"watch %d" % (i + 1): signsplit.watch(n, ink("watch.text")) for i, (n, *_) in enumerate(
         x for x in _alerts(alerts, now) if _minor(x[0]))}
     low = signrain.freezing(forecast, now)
     if low is not None:
@@ -616,7 +626,7 @@ def samples(now, ink=INK):
         "temperature_2m_min": [28, 35, 19, 21, 38, 33, 29],
         "precipitation_probability_max": [0, 80, 70, 0, 60, 10, 0]}}, now, ink)
     return {
-        "now": now_parts({"temp": 34, "feels": 27, "wind": 12, "code": 73}, now, ink),
+        "now": now_parts({"temp": 34, "feels": 27, "wind": 12, "wind_dir": 225, "code": 73}, now, ink),
         "weather": week[0], "weather 2": week[1] or week[0],
         "soon": signrain.soon_parts("RAIN", 20, ink("soon.text", "cyan")),
         "freeze": signrain.freeze_parts(28, ink("freeze.text")),
@@ -647,6 +657,7 @@ class Director:
     def __init__(self):
         self.seen = {}                # card name -> news last announced
         self.turn = 0
+        self.shown = {}               # card name -> its last turn
         self.card = None              # (name, parts, when it went up)
         self.clock_at = None          # when the clock last came back
         self.news, self.until = None, None
@@ -766,8 +777,10 @@ class Director:
         if playing and (self.turn % 2 == 0 or not others):
             card = playing[0]
         else:
-            card = others[(self.turn // 2 if playing else self.turn) % len(others)]
+            # Whoever has waited longest, so none is missed as cards come and go.
+            card = min(others, key=lambda c: max(self.shown.get(n, 0) for n in c[0].split("+")))
         self.turn += 1
+        self.shown.update(dict.fromkeys(card[0].split("+"), ts))
         self.card = (card[0], card[1], ts)
         return ("card", card[0], ts), card[1], False
 
@@ -776,8 +789,7 @@ class Director:
 
 def _file(name):
     try:
-        with open(os.path.join(DATA_DIR, name)) as f:
-            return json.load(f)
+        return safefile.read(os.path.join(DATA_DIR, name))
     except FileNotFoundError:
         return None                       # not every board makes every file
     except (OSError, ValueError) as e:
@@ -835,7 +847,7 @@ class Sources:
         self.stocks = signstocks.Movers(STOCKS_KEY, saved.get("stocks"))
         self.live, self.live_at, self.racing = None, None, False
         self.live_got = 0
-        self.fetch_at = None
+        self.fetch_at = self.stocks_job = None
 
     def look(self, now):
         clock, news = time.monotonic(), False
@@ -850,7 +862,11 @@ class Sources:
         sign = _file("sign.json") or {}
         conf = settings(sign)
         if conf["cards"]["stocks"]:
-            news = self.stocks.refresh(now) or news
+            # Dozens of small requests, so not while the clock waits.
+            if self.stocks.due(now) and not (self.stocks_job and self.stocks_job.is_alive()):
+                self.stocks_job = threading.Thread(target=self.stocks.refresh, args=(now,), daemon=True)
+                self.stocks_job.start()
+            news = self.stocks.changed() or news
         if news:
             _save("signdata.json", {"forecast": self.forecast, "forecast_at": self.forecast_at,
                                     "stocks": self.stocks.data})
@@ -991,7 +1007,27 @@ def label(key):
     return {"clock": "Clock", "race": "Live NASCAR race", "timer": "Timer", "off": "Dark"}[kind]
 
 
+def wait_for_time(at="/run/systemd/timesync", longest=180):
+    """A Pi has no clock of its own. After a power cut it carries on from when
+    it stopped until it hears the time, so hold off showing one."""
+    if not os.path.isdir(at) or os.path.exists(at + "/synchronized"):
+        return
+    print("waiting for the time", flush=True)
+    sign = _file("sign.json") or {}
+    level = min(settings(sign)[k] for k in ("day", "night"))
+    if level and not sign.get("off"):     # else it still shows the time it lost power
+        try:
+            signlink.show(SIGN_ADDR, [("white", "STARTING")], still=True, brightness=level, tries=2)
+        except OSError as e:
+            print("sign: %s" % e, file=sys.stderr)
+    for _ in range(longest // 2):
+        if os.path.exists(at + "/synchronized"):
+            return
+        time.sleep(2)
+
+
 def loop():
+    wait_for_time()
     sources, director, sent, lit = Sources(), Director(), None, None
     while True:
         rest = None

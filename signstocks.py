@@ -41,7 +41,7 @@ class Movers:
     def __init__(self, key, saved=None):
         self.key, self.data = key, saved
         self.sizes, self.day, self.used = {}, None, 0
-        self.tried = None
+        self.tried, self.new = None, False
 
     def size(self, symbol):
         if symbol not in self.sizes and self.used < LOOKUPS_A_DAY:
@@ -65,8 +65,13 @@ class Movers:
                 break
         return out
 
-    def refresh(self, now):
-        """True if there is something new to save."""
+    def changed(self):
+        """True once after each time there's something new to save."""
+        was, self.new = self.new, False
+        return was
+
+    def due(self, now):
+        """Whether it's time to ask again."""
         if not self.key:
             return False
         clock = time.monotonic()
@@ -77,7 +82,13 @@ class Movers:
         if self.tried is None and self.data and not market_open(now) \
                 and now.timestamp() - self.data["at"] < 12 * 3600:
             return False                      # restarted overnight; keep it
-        self.tried = clock
+        return True
+
+    def refresh(self, now):
+        """True if there is something new to save."""
+        if not self.due(now):
+            return False
+        self.tried = time.monotonic()
         if self.day != now.date():
             self.sizes, self.day, self.used = {}, now.date(), 0
         try:
@@ -88,6 +99,7 @@ class Movers:
             return False
         if up or down:
             self.data = {"at": now.timestamp(), "up": up, "down": down}
+            self.new = True
             return True
         return False
 

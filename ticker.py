@@ -1115,9 +1115,10 @@ def choose(n, now, director):
 
 def companion(pick, n, ts):
     """What the Pixoo needs to go with what's on the sign."""
-    kind, cards, key = pick[0], [], repr(pick[:3])
+    kind, cards, names, key = pick[0], [], [], repr(pick[:3])
     if kind in ("card", "news", "show"):
-        cards = [base(name) for name in pick[1].split("+")]
+        names = pick[1].split("+")
+        cards = [base(name) for name in names]
     elif kind == "race":
         cards, key = ["race"], repr(pick[1])          # the same until the flag changes
     timer = next(iter(signtimer.live(n.sign, ts)), None)
@@ -1127,8 +1128,8 @@ def companion(pick, n, ts):
         key = "party"
     return {"mode": n.conf["pixoo"], "off": kind == "off", "cards": cards, "id": key,
             "match": {c: n.conf["match"][c] for c in cards if c in n.conf["match"]},
-            "words": [t.strip() for name, parts, _ in n.deck if name == "warning"
-                      for _, t in parts][:1],
+            "words": [t.strip() for name, parts, _ in n.deck
+                      if name in names and base(name) in together.ALERTS for _, t in parts][:1],
             "timer": timer and {k: timer.get(k) for k in ("name", "secs", "ends")}, "party": kind == "party"}
 
 

@@ -1019,7 +1019,7 @@ def _settings(d):
         '<select name="m_%s" aria-labelledby="m_%s">%s</select>'
         '<select name="ms_%s" aria-label="How long, for %s">%s</select></div></div>' % (
             key.replace(" ", "_"), words[key], key, key.replace(" ", "_"),
-            _options(([("alert", "Warning, radar")] if key == "warning" else []) + screens,
+            _options(([("alert", "The alert")] if key in together.ALERTS else []) + screens,
                      conf["match"][key][0]), key, words[key],
             _options([(n, _time(n)) for n in together.SECONDS], conf["match"][key][1]))
         for key in conf["order"])

@@ -4,6 +4,7 @@ from unittest.mock import patch
 import tempfile
 import board
 import nascar
+import pixoomodern
 
 class RaceScrollTests(unittest.TestCase):
     def data(self, state, count=40):
@@ -19,27 +20,24 @@ class RaceScrollTests(unittest.TestCase):
             rows, info = board.race_order(wx['nascar'])
             self.assertEqual(len(rows), 40)
             self.assertEqual([r[0] for r in rows], [str(i) for i in range(1, 41)])
-            self.assertTrue(board.is_animated('podium', {}, {}, wx))
-            first = board.screen_podium({}, {}, wx, {})
-            later = board.screen_podium({}, {}, wx, {}, phase=54)
+            self.assertTrue(pixoomodern.moves(board, 'podium', wx))
+            field = lambda phase=0: board.SCREENS["podium"]({}, {}, wx, {}, phase=phase)
+            first, later = field(), field(54)
+            top = pixoomodern.FIELD_TOP
             self.assertEqual(first.size, (64, 64))
-            self.assertEqual(first.crop((0, 0, 64, 20)).tobytes(), later.crop((0, 0, 64, 20)).tobytes())
-            self.assertNotEqual(first.crop((0, 20, 64, 64)).tobytes(), later.crop((0, 20, 64, 64)).tobytes())
+            self.assertEqual(first.crop((0, 0, 64, top)).tobytes(), later.crop((0, 0, 64, top)).tobytes())
+            self.assertNotEqual(first.crop((0, top, 64, 64)).tobytes(), later.crop((0, top, 64, 64)).tobytes())
             end = board.order_span(rows) * board.ORDER_STEP * board.MARQUEE_PX
-            self.assertEqual(first.tobytes(), board.screen_podium({}, {}, wx, {}, phase=end).tobytes())
-            # Every rank reaches the first visible row during a full cycle.
-            for i in range(40):
-                phase = i * board.ORDER_ROW_H * board.ORDER_STEP * board.MARQUEE_PX
-                frame = board.screen_podium({}, {}, wx, {}, phase=phase)
-                expected = board.Image.new('RGB', (12, 5), board.LOAM)
-                board.draw_text(board.ImageDraw.Draw(expected), str(i + 1), 1, 0, board.SODIUM, 1)
-                self.assertEqual(frame.crop((0, 20, 12, 25)).tobytes(), expected.tobytes())
+            self.assertEqual(first.tobytes(), field(end).tobytes())
+            # Every position is a row of its own, so all forty go by.
+            seen = {field(i * pixoomodern.FIELD_ROW * board.MARQUEE_PX).tobytes() for i in range(40)}
+            self.assertEqual(len(seen), 40)
 
     def test_legacy_and_empty(self):
         wx = {'nascar': {'podium': {'top': [('1', 'BELL'), ('2', 'GIBBS'), ('3', 'BLANEY')]}}}
-        self.assertFalse(board.is_animated('podium', {}, {}, wx))
-        board.screen_podium({}, {}, wx, {})
-        board.screen_podium({}, {}, {}, {})
+        self.assertFalse(pixoomodern.moves(board, 'podium', wx))
+        board.SCREENS['podium']({}, {}, wx, {})
+        board.SCREENS['podium']({}, {}, {}, {})
 
     def test_race_night_includes_order(self):
         with patch.object(board, "is_race_night", return_value=True):

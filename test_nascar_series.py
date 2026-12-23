@@ -30,7 +30,7 @@ class SeriesTests(unittest.TestCase):
             self.assertEqual(info['label'], 'Running order')
             self.assertEqual(len(rows), 40)
             self.assertTrue(nc['live'])
-            self.assertEqual(board.screen_podium({}, {}, {'nascar': nc}, {}).size, (64,64))
+            self.assertEqual(board.SCREENS['podium']({}, {}, {'nascar': nc}, {}).size, (64,64))
             # Wall-facing fields remain Cup's own, even if Trucks is live.
             self.assertEqual(nc['field']['state'], states[0])
 

@@ -68,6 +68,7 @@ FLAGS = {1: ("green", "GREEN"), 2: ("yellow", "CAUTION"), 3: ("red", "RED FLAG")
 SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
+URGENT = ("warning", "outage", "soon", "watch", "playing")     # worst first
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
 NEWS_OLD, NEWS_LONG = 3 * 3600, 90     # seconds; characters of a headline
 DIM = 5                               # % brightness and under: small red letters
@@ -661,6 +662,7 @@ class Director:
         self.card = None              # (name, parts, when it went up)
         self.clock_at = None          # when the clock last came back
         self.news, self.until = None, None
+        self.waiting = {}             # card name -> news held up by something worse
         self.said = {}                # message -> when it last went up
         self.saying, self.quiet = None, 0     # the one up now, or when one last was
         self.slot = None              # the race turn that's up
@@ -672,6 +674,26 @@ class Director:
         name, parts, began = self.card
         return (ts - began < max(conf["secs"][base(name)], least(parts, conf)) - 1
                 and name in {c[0] for c in deck})
+
+    def _next_news(self, now, present, conf):
+        """Put up the worst of what's new. Something worse cuts in; the rest
+        wait, and what was cut short gets its time afterwards."""
+        rank = lambda name: URGENT.index(base(name)) if base(name) in URGENT else len(URGENT)
+        self.waiting = {n: p for n, p in self.waiting.items() if n in present}
+        if not self.waiting:
+            return
+        name = min(self.waiting, key=rank)
+        if self.until and now < self.until and self.news[0] in present:
+            if self.news[0] in self.waiting:
+                name = min(name, self.news[0], key=rank)     # it changed: show it as it is now
+            elif rank(name) >= rank(self.news[0]):
+                return
+            if name != self.news[0]:
+                self.waiting.setdefault(*self.news)
+        parts = self.waiting.pop(name)
+        self.news = (name, parts)
+        self.until = now + dt.timedelta(seconds=max(
+            NEWS_LEAST, conf["secs"].get(base(name), 60), least(parts, conf)))
 
     def _message_turn(self, messages, ts, conf, slot, deck):
         """The message that's up now, or None. A new one shows at once, at any
@@ -715,6 +737,7 @@ class Director:
             if self.back != back["at"]:
                 self.back, self.quiet = back["at"], now.timestamp()
                 self.card = self.saying = self.news = self.until = None
+                self.waiting = {}
 
         first_look = not self.seen
         for name, parts, news in deck:
@@ -724,11 +747,9 @@ class Director:
             if name == "soon" and night:
                 continue                  # rain can wait for morning
             if name == "outage" or not first_look:
-                self.news = (name, parts)
-                self.until = now + dt.timedelta(
-                    seconds=max(NEWS_LEAST, conf["secs"].get(base(name), 60),
-                                least(parts, conf)))
+                self.waiting[name] = parts
         present = {name for name, _, _ in deck}
+        self._next_news(now, present, conf)
         # Forget what ended, so it counts as news if it comes back.
         self.seen = {k: v for k, v in self.seen.items() if k in present or k == ""}
         self.seen[""] = True

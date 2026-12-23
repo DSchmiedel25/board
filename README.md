@@ -140,6 +140,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `guest.py` | Message-only page for people with a private link, reachable from outside |
 | `signemoji.py` | Pixel emoji for messages |
 | `pictest.py` | Checks whether the sign can scroll in full color |
+| `qrtest.py` | Checks whether a phone can read a QR code off the Pixoo |
 | `signweather.py` | Draws three days of weather for the sign |
 | `signsky.py` | Weather right now, with an icon that can move |
 | `signtimer.py` / `signrain.py` | Kitchen timers, and rain or a freeze on the way |

@@ -1228,6 +1228,28 @@ class Moving(Base):
         self.assertEqual(during[0], "HIGH WIND WARNING")
         self.assertEqual(before[1], during[1])                    # announced once, not twice
 
+    def test_a_warning_isnt_pushed_off(self):
+        card = lambda n, news: (n, [("red", n)], news)
+        for hour in (12, 2):                                      # the same by night
+            d, t0 = ticker.Director(), dt.datetime(2026, 12, 24, hour).astimezone()
+            conf = ticker.settings({"settings": {"secs": {k: 60 for k, _, _ in ticker.CARDS}}})
+
+            def at(s, *deck):
+                key, _, _ = d.pick(t0 + dt.timedelta(seconds=s), [("white", "x")], list(deck), None, conf=conf)
+                return key[1] if key[0] == "news" else key[0]
+            warn, film = card("warning", ("HIGH WIND WARNING",)), card("playing", "HEAT")
+            watch, down = card("watch 1", "FLOOD WATCH"), card("outage", ("PLEX",))
+            at(0)
+            self.assertEqual(at(10, warn), "warning")
+            self.assertEqual(at(20, warn, film), "warning")       # used to be the film
+            self.assertEqual(at(60, warn, film), "warning")
+            self.assertEqual(at(80, warn, film), "playing")       # then it gets its turn
+            self.assertEqual(at(90, warn, film, watch), "watch 1")
+            self.assertEqual(at(100, warn, film, watch, down), "outage")
+            self.assertEqual(at(170, warn, film, watch, down), "watch 1")
+            self.assertEqual(at(180, warn, film, watch, card("outage", ("PLEX", "KUMA"))), "outage")
+            self.assertEqual(at(190, warn, film), "playing")      # what ended isn't shown late
+
     def test_every_card_gets_a_turn(self):
         d, noon = ticker.Director(), dt.datetime(2026, 12, 21, 12).astimezone()
         conf, seen = ticker.settings({"settings": {"clock": 10, "secs": {

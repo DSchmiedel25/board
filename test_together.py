@@ -215,6 +215,7 @@ class Together(unittest.TestCase):
 
     def test_saved_from_the_page(self):
         with tempfile.TemporaryDirectory() as d, patch.object(signpage, "SIGN", os.path.join(d, "sign.json")), \
+                patch.object(signpage, "DATA_DIR", d), patch.object(ticker, "DATA_DIR", d), \
                 patch.object(control, "STATE", os.path.join(d, "screens.json")), \
                 patch.object(control, "DATA_DIR", d), patch.object(board, "DATA_DIR", d), \
                 patch.object(control, "PHOTO_DIR", d):
@@ -257,7 +258,8 @@ class Together(unittest.TestCase):
             clock.events = [(T0 + 30 * i, lambda i=i, c=c: say(i, c)) for i, c in enumerate(together.USUAL)]
             with patch.object(board, "time", clock), patch.object(board, "DATA_DIR", d), \
                     patch.object(board, "fetch", lambda: (board.DEMO_DIRT, {}, board.DEMO_WX, {})), \
-                    patch.object(board, "fetch_jellyfin", lambda: board.DEMO_JF):
+                    patch.dict(board.SCREENS, starlink=board.screen_radar), \
+                    patch.object(board, "fetch_jellyfin", lambda: board.DEMO_JF):      # needs numpy
                 with self.assertRaises(Done):
                     board.run(dev)
         self.assertEqual(set(sent), {(64, 64)})

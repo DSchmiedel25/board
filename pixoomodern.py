@@ -3,8 +3,8 @@ pixoomodern.py — the Pixoo's modern look: smooth type, soft gradients, round
 corners. board.py's own drawings are the classic look, and the owner picks.
 
 Shapes are drawn eight times too big and shrunk, which is what makes them
-smooth at 64 dots. Type is drawn at its real size, where the font's own hinting
-keeps it crisp.
+smooth at 64 dots. Type is the other way round: every stroke is whole dots, so
+it stays crisp (see pixootype.py). size and bold only pick which face.
 
 Everything here is handed board.py as b, for its data helpers.
 """
@@ -12,20 +12,20 @@ Everything here is handed board.py as b, for its data helpers.
 import datetime as dt
 import functools
 import math
-import os
 import random
 import re
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 import pixoohome
+import pixootype
 import signholiday
 import signhome
 import signlink
 import signpower
 
 BIG = 8
-WHITE, SOFT, DIM = (255, 255, 255), (170, 182, 204), (112, 124, 150)
+WHITE, SOFT, DIM = (255, 255, 255), (184, 196, 218), (134, 146, 172)
 BLUE, GREEN, AMBER, RED, PURPLE = ((86, 156, 255), (64, 210, 130), (255, 180, 64), (255, 84, 84), (166, 120, 255))
 TRACK = (40, 48, 68)                  # the unfilled part of a bar
 BACK = {"night": ((16, 22, 44), (8, 10, 22)), "green": ((10, 38, 36), (6, 12, 18)),
@@ -34,19 +34,19 @@ BACK = {"night": ((16, 22, 44), (8, 10, 22)), "green": ((10, 38, 36), (6, 12, 18
 SKY = {"clear": ((36, 112, 210), (120, 186, 240)), "cloudy": ((62, 78, 104), (120, 136, 160)),
        "rain": ((26, 42, 70), (62, 86, 120)), "snow": ((70, 92, 130), (150, 170, 200)),
        "storms": ((24, 22, 52), (74, 62, 108)), "night": ((8, 12, 38), (36, 34, 82))}
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 # ---------------------------------------------------------------- tools
 
-@functools.lru_cache(maxsize=None)
-def font(size, bold=False):
-    name = "RobotoCondensed-%s.ttf" % ("SemiBold" if bold else "Medium")
-    return ImageFont.truetype(os.path.join(HERE, "fonts", name), size)
+def face(size, bold=False):
+    for least, name in ((26, "helvB24"), (18, "helvB18"), (14, "helvB14"), (12, "helvB10"), (10, "helvB08")):
+        if bold and size >= least:
+            return name
+    return "small"
 
 
 def wide(text, size, bold=False):
-    return font(size, bold).getlength(text)
+    return pixootype.wide(text, face(size, bold))
 
 
 def fit(text, room, size, bold=False):
@@ -59,7 +59,7 @@ def fit(text, room, size, bold=False):
     head = cut.rpartition(" ")[0]
     if text[len(cut):len(cut) + 1] == " ":
         head = cut
-    return head.rstrip(" -,&+/") if len(head) > 5 else cut.rstrip() + "."
+    return head.rstrip(" -,&+/") if len(head) >= .6 * len(cut) and len(head) > 5 else cut.rstrip() + "."
 
 
 KEEP = {"NASCAR", "ISS", "USA", "TV", "NBC", "FOX", "CBS", "ESPN", "FS1", "TNT", "CW", "PI", "MPH", "NY", "II", "III"}
@@ -142,11 +142,22 @@ class Shapes:
 
 def write(img, x, y, text, size=9, fill=WHITE, bold=False, align="l"):
     """Type sitting on the line y. align: l, m or r."""
-    ImageDraw.Draw(img).text((x, y), text, font=font(size, bold), fill=fill, anchor=align + "s")
+    name = face(size, bold)
+    letters, up = pixootype.mask(text, name)
+    x = round(x - {"l": 0, "m": pixootype.wide(text, name) / 2, "r": pixootype.wide(text, name)}[align])
+    img.paste(Image.new(img.mode, letters.size, fill), (x - 1, round(y) - up), letters)
+
+
+def heading(img, x, y, text, room, fill=WHITE, align="l", most=10):
+    """Bold, as large as fits, down to the plain small letters."""
+    for size in (12, 10):
+        if size <= most and wide(text, size, True) <= room:
+            return write(img, x, y, text, size, fill, True, align)
+    write(img, x, y, fit(text, room, 9), 9, fill, align=align)
 
 
 def title(img, text, right="", fill=SOFT, right_fill=DIM):
-    write(img, 3, 10, text, 10, fill, True)
+    heading(img, 3, 10, text, 58 - (wide(right, 9) + 4 if right else 0), fill)
     if right:
         write(img, 61, 10, right, 9, right_fill, align="r")
 
@@ -165,9 +176,9 @@ def empty(text, more="", colors="night", icon=None):
     if icon:
         with Shapes(img) as s:
             icon(s)
-    write(img, 32, 45 if icon else 34, text, 10, WHITE, True, "m")
+    heading(img, 32, 45 if icon else 34, text, 62, align="m")
     if more:
-        write(img, 32, 56 if icon else 45, more, 9, SOFT, align="m")
+        write(img, 32, 56 if icon else 45, fit(more, 62, 9), 9, SOFT, align="m")
     return img
 
 
@@ -179,9 +190,9 @@ def slide(img, text, x0, x1, y, size, fill, phase, bold=False):
     span = round(w) + 14
     off = max(0, phase % (span + 12) - 12)                    # rests before it goes
     strip = Image.new("L", (room, 14), 0)
-    d = ImageDraw.Draw(strip)
+    letters, up = pixootype.mask(text, face(size, bold))
     for x in (-off, span - off):
-        d.text((x, 10), text, font=font(size, bold), fill=255, anchor="ls")
+        strip.paste(255, (x - 1, 10 - up), letters)
     for i in range(4):                                        # soft edges
         for x in ((i,) if off else ()) + (room - 1 - i,):
             column = strip.crop((x, 0, x + 1, 14)).point(lambda v, k=(i + 1) / 5: int(v * k))
@@ -242,7 +253,7 @@ def weather(b, dirt, bath, wx, phase=0):
         if kind == "storms" and phase % 40 < 3:
             s.pill(0, 0, 64, 38, (210, 214, 255, (90, 50, 24)[phase % 40]), 0)
         sky_icon(s, kind, 48, 14, phase)
-        s.pill(2, 37, 62, 62, (6, 10, 24, 120), 5)
+        s.pill(1, 36, 63, 63, (6, 10, 24, 130), 4)
     if kind == "night":                                       # bite the moon
         bite = _gradient(*SKY[kind])
         mask = Image.new("L", (64, 64), 0)
@@ -251,9 +262,11 @@ def weather(b, dirt, bath, wx, phase=0):
         mask.paste(with_big.resize((64, 64), Image.BOX))
         img.paste(bite, (0, 0), mask)
     big = str(wx["temp"])
-    size = 28 if len(big) < 3 else 24
-    write(img, 2, 24, big, size, WHITE, True)
-    write(img, 2 + wide(big, size, True), 14, "\u00b0", 15, WHITE, True)
+    size = 18 if len(big) < 3 else 14
+    write(img, 2, 23, big, size, WHITE, True)
+    x, y = 4 + wide(big, size, True), 5 if size == 18 else 9
+    for dx, dy in ((1, 0), (2, 0), (0, 1), (3, 1), (0, 2), (3, 2), (1, 3), (2, 3)):       # the degree sign
+        img.putpixel((x + dx, y + dy), WHITE)
     hi, lo = wx.get("high"), wx.get("low")
     if hi is not None and lo is not None:
         write(img, 3, 34, "H %s  L %s" % (hi, lo), 9, (232, 240, 255))
@@ -262,9 +275,9 @@ def weather(b, dirt, bath, wx, phase=0):
             s.dot(60.5, 33, 1.6, AMBER)
     for i, day in enumerate(wx.get("days", [])[:3]):
         x, wet = 12 + i * 20, len(day) > 3 and (day[3] or 0) >= 30
-        write(img, x, 46, nice(day[0]), 9, (130, 190, 255) if wet else (200, 212, 235), wet, "m")
-        write(img, x, 54, str(day[1]), 9, WHITE, True, "m")
-        write(img, x, 61, "%d%%" % day[3] if wet else str(day[2]), 8, (130, 190, 255) if wet else (150, 164, 192), align="m")
+        write(img, x, 45, nice(day[0]), 9, (130, 190, 255) if wet else (206, 216, 238), align="m")
+        write(img, x, 53, str(day[1]), 9, WHITE, align="m")
+        write(img, x, 61, "%d%%" % day[3] if wet else str(day[2]), 8, (130, 190, 255) if wet else (166, 178, 204), align="m")
     return img
 
 
@@ -359,7 +372,7 @@ def race_field(b, dirt, bath, wx, phase=0):
     img.paste(panel, (0, FIELD_TOP))
     with Shapes(img) as s:
         s.dot(5, 6.8, 2.2, RED if live else SERIES.get(series, BLUE))
-    write(img, 10, 10, fit("%s %s" % (name, nice(info.get("venue"))), 52, 10, True), 10, WHITE, True)
+    heading(img, 10, 10, "%s %s" % (name, nice(info.get("venue"))), 52)
     write(img, 3, 19, "Live" if live else label, 9, RED if live else SOFT)
     return img
 
@@ -369,14 +382,14 @@ def race_field(b, dirt, bath, wx, phase=0):
 def services(b, dirt, bath, wx, phase=0):
     svc = wx.get("services") or {}
     if svc.get("offline") or not svc.get("rows"):
-        return empty("No answer", "from Uptime Kuma", "night", lambda s: tick(s, 32, 20, 9, False))
+        return empty("No answer", "Uptime Kuma", "night", lambda s: tick(s, 32, 20, 9, False))
     rows, down = svc["rows"], svc.get("down") or []
     img = back("red" if down else "green")
     with Shapes(img) as s:
         tick(s, 8, 8, 5, not down)
         for i, r in enumerate(rows[:5]):
             s.dot(5, 22.4 + i * 9.4, 1.8, DIM if r.get("unknown") else GREEN if r["up"] else RED)
-    write(img, 16, 12, "%d down" % len(down) if down else "All good", 11, WHITE, True)
+    heading(img, 16, 12, "%d down" % len(down) if down else "All good", 46)
     extra = len(rows) - 5
     for i, r in enumerate(rows[:5]):
         y = round(25.6 + i * 9.4)
@@ -414,7 +427,7 @@ def jellyfin(b, dirt, bath, wx, phase=0):
 def today(b, now, found):
     img = back("blue")
     ahead = found and not any(k != "tomorrow" for k, _, _ in found)
-    title(img, "Tomorrow" if ahead else "Today", (now + dt.timedelta(days=bool(ahead))).strftime("%a %-d"), WHITE)
+    title(img, "Tomorrow" if ahead else "Today", (now + dt.timedelta(days=bool(ahead))).strftime("%-m/%-d"), WHITE, SOFT)
     if not found:
         with Shapes(img) as s:
             tick(s, 32, 28, 9)
@@ -470,9 +483,9 @@ def pi(b, sysnet):
         tick(s, 8, 8, 5, not ill)
         for i, (_n, _v, share, bad) in enumerate(rows[:4]):
             s.bar(3, 61, 25 + i * 11.6, share, RED if bad else GREEN, 1.8, (255, 255, 255, 38))
-    write(img, 16, 12, word, 11, WHITE, True)
+    heading(img, 16, 12, word, 47)
     for i, (name, value, _s, bad) in enumerate(rows[:4]):
-        write(img, 3, round(23.6 + i * 11.6), name, 9, SOFT)
+        write(img, 3, round(23.6 + i * 11.6), fit(name, 55 - wide(value, 9), 9), 9, SOFT)
         write(img, 61, round(23.6 + i * 11.6), value, 9, RED if bad else WHITE, True, "r")
     return img
 
@@ -497,21 +510,21 @@ def time_words(found, now):
 
 def power(b, found, now):
     if not found:
-        return empty("Power", "Low outage risk", "green", lambda s: [s.dot(32, 20, 12, (*GREEN, 50)), bolt(s, 32, 20, 1, GREEN)])
+        return empty("Low risk", "Power outage", "green", lambda s: [s.dot(32, 20, 12, (*GREEN, 50)), bolt(s, 32, 20, 1, GREEN)])
     high = found["level"] == signpower.HIGH
     color = RED if high else AMBER
     img = back("red" if high else "amber")
     with Shapes(img) as s:
-        s.dot(12, 13, 10, (*color, 60))
-        bolt(s, 12, 13, .95, color)
-        s.pill(2, 47.5, 62, 61.5, (255, 255, 255, 22), 4)
-    write(img, 24, 10, "Outage risk", 8, SOFT)
-    write(img, 24, 21, "High" if high else "Raised", 11, color, True)
-    write(img, 32, 33, time_words(found, now), 9, WHITE, True, "m")
+        s.dot(13, 20.5, 8, (*color, 60))
+        bolt(s, 13, 20.5, .8, color)
+        s.pill(2, 50, 62, 62.5, (255, 255, 255, 24), 4)
+    write(img, 32, 9, "Outage risk", 9, SOFT, align="m")
+    heading(img, 25, 24, "High" if high else "Raised", 37, color)
+    write(img, 32, 38, time_words(found, now), 9, WHITE, align="m")
     why = ("Gusts %d mph" % found["gust"] if found.get("gust", 0) >= 40 else "Freezing rain" if "ice" in found["why"]
-           else "Heavy, wet snow" if "snow" in found["why"] else "Weather alert")
-    write(img, 32, 43, why, 9, SOFT, align="m")
-    write(img, 32, 57, "Charge up", 9, WHITE, align="m")
+           else "Wet snow" if "snow" in found["why"] else "Weather alert")
+    write(img, 32, 47, why, 9, SOFT, align="m")
+    write(img, 32, 59, "Charge up", 9, WHITE, align="m")
     return img
 
 
@@ -530,12 +543,12 @@ def alert(b, words):
     found = KIND.match(text)
     if found:
         what, kind, when = found.groups()
-        what, foot = nice(what or "Weather"), [nice(kind) + " " + hours(when), hours(when), nice(kind)]
+        what, foot = nice(what or "Weather"), [nice(kind), hours(when)]
         serious = kind == "WARNING" or what == "Tornado"
         color, img = (RED, back("red")) if serious else (AMBER, back("amber"))
     else:                                                     # "RAIN IN 20 MIN"
         what, _, when = text.partition(" IN ")
-        what, foot, color, img = nice(what or "Rain"), ["in " + hours(when)] if when else [""], BLUE, back("blue")
+        what, foot, color, img = nice(what or "Rain"), ["in " + hours(when)] if when else [], BLUE, back("blue")
     with Shapes(img) as s:
         if color == BLUE:
             cloud(s, 32, 12, 1, (236, 243, 255))
@@ -550,18 +563,20 @@ def alert(b, words):
             s.shape([(32, 4), (42.2, 20.6), (21.8, 20.6)], color)
             s.line([(32, 9.5), (32, 14.6)], WHITE if color == RED else (40, 24, 4), 2)
             s.dot(32, 18, 1.2, WHITE if color == RED else (40, 24, 4))
-    lines, size = [what], 13
-    if wide(what, size, True) > 60:
-        parts, size = what.split(), 12
+    foot = [f for f in foot if f]
+    if wide(what, 10, True) <= 62:
+        heading(img, 32, 37 if len(foot) > 1 else 40, what, 62, align="m", most=12)
+    else:
+        parts = what.split()
         cuts = [(" ".join(parts[:i]), " ".join(parts[i:])) for i in range(1, len(parts))] or [(what,)]
-        lines = min(cuts, key=lambda p: max(wide(x, 12, True) for x in p))
-        while max(wide(x, size, True) for x in lines) > 61 and size > 9:
-            size -= 1
-    y = 41 if len(lines) == 1 else 34
-    for i, line in enumerate(lines):
-        write(img, 32, y + i * 12, fit(line, 62, size, True), size, WHITE, True, "m")
-    foot = next((f.strip() for f in foot if f.strip() and wide(f.strip(), 9) <= 61), "")
-    write(img, 32, 59, foot, 9, blend(color, WHITE, .45), align="m")
+        lines = min(cuts, key=lambda p: max(wide(x, 9) for x in p))
+        size = 10 if max(wide(x, 10, True) for x in lines) <= 62 else 9
+        for i, line in enumerate(lines):
+            write(img, 32, 34 + i * 11, fit(line, 63, size, size == 10), size, WHITE, size == 10, "m")
+        foot = foot[-1:]                                      # when, if there's a when
+    tint = blend(color, WHITE, .45)
+    for i, line in enumerate(foot):
+        write(img, 32, 59 - 11 * (len(foot) - 1 - i), fit(line, 63, 9), 9, tint if i else blend(tint, WHITE, .3), align="m")
     return img
 
 
@@ -580,8 +595,7 @@ def timer(b, t, now):
         s.ring(32, 32, 30, 3.6, color, share=max(.004, min(1, left / max(1, t.get("secs") or left))))
     left = math.ceil(left)
     words = "%d:%02d" % divmod(left, 60) if left < 3600 else "%d:%02d h" % (left // 3600, left % 3600 // 60)
-    size = 19 if len(words) < 5 else 16
-    write(img, 32, 37, words, size, WHITE, True, "m")
+    write(img, 32, 37, words, 14, WHITE, True, "m")
     write(img, 32, 48, nice(t.get("name") or "Timer"), 9, SOFT, align="m")
     return img
 
@@ -714,6 +728,7 @@ def holiday(b, found):
     if len(lines) == 2 and wide(" ".join(lines), 11, True) <= 60:
         lines = [" ".join(lines)]
     lines = [w.replace("Of", "of").replace("4Th", "4th") for w in lines]
+    size = 10 if all(wide(w, 10, True) <= 63 for w in lines) else 9
     if name == "fireworks":
         return fireworks(colors, lines)
     out, frames, rnd = [], 24, random.Random(5)
@@ -730,7 +745,7 @@ def holiday(b, found):
                 s.dot(x + math.sin(yy / 64 * math.tau) * 2, yy, r, (255, 255, 255, 170) if name == "tree" else (*colors[c], 90))
             picture(s, name, 32, y + (2 if name == "tree" and lines else 0), k, f, frames)
         for i, line in enumerate(lines):
-            write(img, 32, 60 - 11 * (len(lines) - 1 - i), line, 11, WHITE if i else blend(colors[0], WHITE, .35), True, "m")
+            write(img, 32, 60 - 11 * (len(lines) - 1 - i), line, size, WHITE if i else blend(colors[0], WHITE, .35), size == 10, "m")
         out.append(img)
     return out, 110
 

@@ -132,6 +132,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `kuma.py` | Uptime Kuma service health |
 | `pihole.py` | Pi-hole v6/v5 stats |
 | `pixoomodern.py` | Draws every Pixoo screen |
+| `pixootype.py` | The Pixoo's lettering |
 | `sysnet.py` | Pi health and network health; run standalone to inspect |
 | `lifx_jf.py` | Drives a LIFX bulb from Jellyfin now-playing art |
 | `ticker.py` | Clock and info ticker on the Bluetooth LED sign |
@@ -237,8 +238,9 @@ module, not the drawing code.
 ## Notes
 
 - The Pixoo dims to 12% between 10pm and 6am. Adjust in `config.py`.
-- The type is Roboto Condensed, in `fonts/` with its license. Shapes are drawn eight
-  times too big and shrunk, which is what makes them smooth.
+- Lettering is drawn dot by dot, so it stays crisp: small letters in `pixootype.py`,
+  headings in Adobe's Helvetica screen fonts (`fonts/`, with their notice). Shapes are
+  drawn eight times too big and shrunk, which is what makes them smooth.
 - The Pixoo client is `pixoo_client.py` rather than the PyPI `pixoo` package,
   which needs Python 3.10+. The device API is one HTTP POST.
 - The calendar screen was removed from the Pixoo, but `nextevent-mac.py` still

@@ -45,6 +45,7 @@ import signhome
 import signlink
 import signpage
 import signpages
+import signpower
 import signrain
 import signsky
 import signsplit
@@ -66,16 +67,25 @@ FORECAST_URL = (
     "&hourly=temperature_2m&forecast_hours=20"
     "&temperature_unit=fahrenheit&timezone=auto&forecast_days=7"
 )
+# What could bring power lines down, and the last day's rain. On its own, so a
+# problem with it can't cost the sign its forecast.
+OUTLOOK_URL = (
+    "https://api.open-meteo.com/v1/forecast"
+    f"?latitude={LAT}&longitude={LON}"
+    "&hourly=wind_gusts_10m,precipitation,snowfall,temperature_2m,weather_code"
+    "&past_hours=24&forecast_hours=60"
+    "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto"
+)
 RACE = 3                              # run_type: 1 practice, 2 qualifying
 FLAGS = {1: ("green", "GREEN"), 2: ("yellow", "CAUTION"), 3: ("red", "RED FLAG"),
          4: ("white", "CHECKERED"), 6: ("red", "STOPPED"), 8: ("orange", "PACE LAPS")}
 SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
-URGENT = ("warning", "outage", "pi", "agenda", "chore", "soon", "watch", "holiday", "playing")     # worst first
+URGENT = ("warning", "outage", "power", "pi", "agenda", "chore", "soon", "watch", "holiday", "playing")     # worst first
 AGENDA_EVERY = 600                    # seconds between looks at the calendars
 BACK_FOR = 120                        # seconds to say something is back up
-DAYTIME = ("soon", "agenda", "chore", "pi", "holiday")       # these can wait for morning
+DAYTIME = ("soon", "agenda", "chore", "pi", "holiday", "power")       # these can wait for morning
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
 NEWS_OLD, NEWS_LONG = 3 * 3600, 90     # seconds; characters of a headline
 DIM = 5                               # % brightness and under: small red letters
@@ -116,7 +126,7 @@ SLOTS = {
     "dirt.track": ("Track", "orange"),
     "pihole.label": ("Label", "white"), "pihole.text": ("Number", "green"),
     "agenda.title": ("Event", "white"), "agenda.when": ("When", "cyan"),
-    "chore.text": ("Words", "yellow"), "pi.text": ("Words", "orange"),
+    "chore.text": ("Words", "yellow"), "power.text": ("Words", None), "pi.text": ("Words", "orange"),
     "inside.text": ("Labels", "white"), "inside.temp": ("Temperatures", None),
 }
 
@@ -485,6 +495,7 @@ CARDS = [
     ("freeze", "Freeze tonight", True),
     ("warning", "Weather warnings", True),
     ("watch", "Watches and advisories", True),
+    ("power", "Power outage risk", True),
     ("playing", "Now playing on Jellyfin", True),
     ("stocks", "Biggest stock movers", True),
     ("news", "News headlines", True),
@@ -574,6 +585,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None, h
     week = forecast_parts(forecast, now, ink)
     home = home or {}
     event = agenda.next_up(home.get("events") or [], now)
+    danger = signpower.read(home.get("power"), now)
     ill = signhome.troubles(state.get("sysnet"))
     back = [] if down else (state.get("services") or {}).get("back") or []
     out = [
@@ -582,6 +594,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None, h
          (bool(back), *(back or down))),
         ("warning", warn, tuple(a[0] for a in _alerts(alerts, now) if not _minor(a[0]))[:3]),
         *watch_cards(alerts, now, ink),
+        ("power", signpower.parts(danger, now, ink), danger and (danger["level"], danger["start"].date().isoformat())),
         ("soon", soon_parts(forecast, now, ink), "soon"),
         ("freeze", freeze_parts(forecast, now, ink), None),
         ("now", now_parts(state.get("weather"), now, ink), None),
@@ -680,6 +693,8 @@ def samples(now, ink=INK):
                    (ink("nascar.date"), "SUN 2:30 PM    ")],
         "dirt": [(ink("dirt.track"), "TRACK    "), ("white", "2D 4H TO GATES    ")],
         "pihole": pihole_parts({"total": 1, "pct": 21}, ink),
+        "power": signpower.parts({"level": 1, "start": now + dt.timedelta(hours=9), "end": now + dt.timedelta(hours=20),
+                                  "why": ["wind"], "gust": 50}, now, ink),
         "agenda": signhome.agenda_parts((now.replace(hour=18, minute=0) if now.hour < 18 else
                                          now + dt.timedelta(minutes=45), "Dentist", False), now, ink),
         "chore": signhome.chore_parts("TRASH TONIGHT", ink),
@@ -913,6 +928,27 @@ class Sources:
         self.live_got = 0
         self.fetch_at = self.stocks_job = self.agenda_at = None
         self.down, self.back, self.back_at = [], [], 0
+        self.outlook, self.outlook_at, self.outlook_try, self.danger = None, 0, None, None
+
+    def _outlook(self, alerts, now):
+        """Work out the chance of losing power, for the sign, the Pixoo and the
+        page. If the forecast won't load, the last one does for a while."""
+        clock = time.monotonic()
+        if self.outlook_try is None or clock - self.outlook_try >= FORECAST_EVERY:
+            self.outlook_try = clock
+            doc = _web(OUTLOOK_URL, "outlook")
+            if doc:
+                self.outlook, self.outlook_at = doc, now.timestamp()
+        if now.timestamp() - self.outlook_at > FORECAST_OLD:
+            self.outlook = None
+        try:
+            found = signpower.risk(self.outlook, alerts, now) or {}
+        except (TypeError, ValueError, KeyError, AttributeError, IndexError) as e:
+            print("outlook changed shape? %r" % e, file=sys.stderr)
+            return
+        if found != self.danger:
+            self.danger = found
+            _save("power.json", found)
 
     def _recovered(self, services, ts):
         """Note what has just come back up, for a couple of minutes."""
@@ -977,6 +1013,7 @@ class Sources:
         if agenda.links() and (self.agenda_at is None or time.monotonic() - self.agenda_at > AGENDA_EVERY):
             self.agenda_at = time.monotonic()
             threading.Thread(target=agenda.refresh, daemon=True).start()
+        self._outlook(alerts, now)
         kw = {"sign": sign, "stocks": self.stocks.data, "news": _file("news.json"), "home": home_now(now)}
         show = sign.get("show")
         if show and 0 <= now.timestamp() - show["at"] < 600:
@@ -1008,7 +1045,7 @@ def with_jellyfin(state):
 
 def home_now(now):
     """What the cards about the house need that isn't in state.json."""
-    return {"events": agenda.events(now), "rooms": _file("homekit.json")}
+    return {"events": agenda.events(now), "rooms": _file("homekit.json"), "power": _file("power.json")}
 
 
 def face(state, now, ink=INK, holiday=None):

@@ -156,7 +156,7 @@ class Together(unittest.TestCase):
     def test_on_its_own_without_the_sign(self):
         with patch.object(board, "is_race_night", lambda now=None: False):
             alone = [n for n, _ in board.rotation() if n not in (
-                "jellyfin", "agenda", "pi", "holiday")]                 # mornings differ
+                "jellyfin", "agenda", "pi", "holiday", "power")]                 # mornings differ
         for says in ([], [(0, {"off": True, "cards": ["now"]})], [(0, {"mode": "off", "cards": ["warning"]})],
                      [(0, {"at": T0 - 900})], [(0, {"at": "junk"})]):
             self.assertEqual(self.names(60 + 38, says)[:8], alone, says)
@@ -212,7 +212,9 @@ class Together(unittest.TestCase):
 
     def test_order_on_the_pixoo(self):
         with patch.object(board, "is_race_night", lambda now=None: False):
-            self.assertEqual([n for n, _ in board.rotation(order=["photo", "radar"])][:2], ["photo", "radar"])
+            got = [n for n, _ in board.rotation(order=["photo", "radar"])]
+            self.assertEqual(sorted(got, key=["photo", "radar"].__contains__, reverse=True)[:2], ["photo", "radar"])
+            self.assertEqual(got.index("starlink"), got.index("radar") + 1)       # a new one by its neighbor
             self.assertEqual(len(board.rotation(order=["photo", "photo", "x"])), len(board.SCREENS))
             self.assertEqual(board.rotation(order=None), board.rotation())
 
@@ -226,7 +228,7 @@ class Together(unittest.TestCase):
             self.assertEqual(signpage.handle({"do": "settings", "order": "stocks,junk,now", "pixoo": "mix",
                                               "m_news": "starlink", "ms_news": "45", "m_now": "junk", "ms_now": "7",
                                               "t_now": "30", "c_now": "on"}), "")
-            self.assertEqual(conf()["order"][:3], ["stocks", "now", "weather"])
+            self.assertEqual([k for k in conf()["order"] if k in ("stocks", "now", "weather")], ["stocks", "now", "weather"])
             self.assertEqual((conf()["match"]["news"], conf()["match"]["now"], conf()["pixoo"]),
                              (["starlink", 45], ["weather", 20], "mix"))
             signpage.handle({"do": "settings", "t_now": "30"})         # an old page says nothing about it
@@ -239,7 +241,7 @@ class Together(unittest.TestCase):
                     h.do_POST()
                 return send.call_args[0][0].decode()
             page = post("do=save&order=radar,photo,x&radar=on&photo=on&d_radar=25&pin=x&brightness=abc")
-            self.assertEqual(board.settings()["order"][:2], ["radar", "photo"])
+            self.assertEqual([k for k in board.settings()["order"] if k in ("radar", "photo")], ["radar", "photo"])
             self.assertEqual(board.settings()["screens"], {"radar", "photo"})
             self.assertEqual((board.settings()["pin"], board.settings()["brightness"]), (None, "auto"))
             self.assertNotIn("{{", page)

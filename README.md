@@ -149,7 +149,8 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `agenda.py` | Reads your calendars for the sign and the Pixoo |
 | `signhome.py` | Sign cards for the calendar, reminders, Pi health and room temperature |
 | `signholiday.py` | Holiday colors, greetings and the New Year's countdown |
-| `pixoohome.py` | The Pixoo's Today, Pi health and Holiday screens |
+| `signpower.py` | Estimates the risk of a power outage from the weather |
+| `pixoohome.py` | The Pixoo's Today, Pi health, Power and Holiday screens |
 | `together.py` | Lets the Pixoo match whatever the sign is showing |
 | `safefile.py` | Saves settings so a power cut can't wipe them |
 | `signstocks.py` | The day's biggest stock movers |

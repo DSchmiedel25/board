@@ -317,7 +317,7 @@ class Settings(Base):
     def test_defaults_and_nonsense(self):
         s = ticker.settings(None)
         self.assertEqual([k for k, on in s["cards"].items() if on],
-                         ["now", "weather", "soon", "freeze", "warning", "watch", "playing", "stocks", "news", "countdown", "outage",
+                         ["now", "weather", "soon", "freeze", "warning", "watch", "power", "playing", "stocks", "news", "countdown", "outage",
                           "agenda", "chore", "inside", "pi", "holiday"])
         bad = ticker.settings({"settings": {"day": 900, "night": "x", "clock": 0, "cards": None,
                                             "secs": {"now": 9999, "stocks": "x"}}})

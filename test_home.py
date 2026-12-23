@@ -398,6 +398,33 @@ class Home(unittest.TestCase):
             told = ticker.companion(("clock", "11:59"), n, eve.timestamp())
             self.assertEqual((told["party"], bool(told["timer"])), (pixoo, pixoo))
 
+    def test_pixoo_brightness(self):
+        at = lambda h, m=0: dt.datetime(2026, 12, 23, h, m)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(signpage, "SIGN", os.path.join(tmp, "sign.json")), \
+                patch.object(signpage, "DATA_DIR", tmp), patch.object(board, "DATA_DIR", tmp):
+            now = lambda h, m=0, old="auto": pixoohome.brightness(tmp, at(h, m), old)
+            self.assertEqual((now(12), now(21, 59), now(22), now(5, 59), now(6)), (75, 75, 12, 12, 75))
+            self.assertEqual((now(12, old=40), now(23, old=40)), (40, 40))      # the one level picked before
+            self.assertEqual(signpage.handle({"do": "settings", "clock": "90"}), "")
+            self.assertEqual(now(12, old=40), 40)                               # saving something else keeps it
+            self.assertEqual(signpage.handle({"do": "brightness", "day": "80", "night": "7", "pixoo_day": "55", "pixoo_night": "0",
+                                              "from": "23:30", "to": "07:00"}), "")
+            self.assertEqual((now(12, old=40), now(23, 29), now(23, 30), now(6, 59), now(7)), (55, 55, 0, 0, 55))
+            conf = ticker.settings(signpage.load())
+            self.assertEqual((conf["day"], conf["night"], conf["clock"]), (80, 7, 90))
+            page = signpage.bright()
+            for key, value in (("day", 80), ("night", 7), ("pixoo_day", 55), ("pixoo_night", 0)):
+                self.assertRegex(page, 'name="%s" min="0" max="100" step="1" value="%d"' % (key, value))
+            # It changes while a screen is up, but isn't sent over and over.
+            sent, ticks = [], iter(range(100, 200, 2))
+            dev = type("Dev", (), {"set_brightness": lambda self, v: sent.append(v)})()
+            with patch.object(board.time, "monotonic", lambda: next(ticks)), \
+                    patch.object(pixoohome, "brightness", side_effect=[55, 55, 30, 30]):
+                board.shine(dev)
+                for _ in range(3):
+                    board.shine(dev, check=True)
+            self.assertEqual(sent, [55, 30])
+
     def test_pixoo_dresses_up_only_near_a_holiday(self):
         xmas = signholiday.today(dt.date(2026, 12, 23), signholiday.choices({}))
         self.assertTrue(xmas)

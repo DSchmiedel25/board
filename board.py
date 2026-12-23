@@ -31,7 +31,7 @@ from config import (
     PIHOLE_HOST, PIHOLE_PASSWORD, PIHOLE_TOKEN,
     SYS_MOUNTS, SYS_WAN_HOST, SYS_TAILSCALE, SYS_NET_EVERY,
     JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER,
-    DAY_BRIGHTNESS, NIGHT_BRIGHTNESS, NIGHT_START, NIGHT_END,
+    NIGHT_START, NIGHT_END,
     MORNING, RACE_DAYS, RACE_WINDOW,
 )
 
@@ -745,11 +745,18 @@ def _day_name(iso):
     return dt.date(y, m, d).strftime("%a").upper()
 
 
-def brightness_now(override="auto"):
-    if override != "auto":
-        return int(override)
-    h = dt.datetime.now().hour
-    return NIGHT_BRIGHTNESS if (h >= NIGHT_START or h < NIGHT_END) else DAY_BRIGHTNESS
+_shining = [None, 0]                    # the level it's at, and when that was last checked
+
+
+def shine(dev, old="auto", check=False):
+    """Set the Pixoo's brightness for the time of day. check=True is for while
+    a screen is up: at most once a second, and only if it should change."""
+    if check and 0 <= time.monotonic() - _shining[1] < 1:
+        return
+    level = pixoohome.brightness(DATA_DIR, dt.datetime.now(), old)
+    if not check or level != _shining[0]:
+        dev.set_brightness(level)
+    _shining[:] = level, time.monotonic()
 
 
 # ---------------------------------------------------------------- main
@@ -805,7 +812,7 @@ def mirror(img):
 
 
 def push(dev, img, bright="auto"):
-    dev.set_brightness(brightness_now(bright))
+    shine(dev, bright)
     if isinstance(img, tuple):
         frames, speed_ms = img
         dev.push_frames(frames, speed_ms)
@@ -855,6 +862,7 @@ def run(dev):
                      }.get(name, lambda: True)())
 
     def cut(rank):
+        shine(dev, cfg["brightness"], check=True)              # a slider moved, or night fell
         return partner.cuts(time.time(), rank, can)
 
     def nap(seconds, rank):
@@ -931,7 +939,7 @@ def run(dev):
     def count_down():
         nonlocal alone
         alone, lit = None, False
-        dev.set_brightness(brightness_now(cfg["brightness"]))
+        shine(dev, cfg["brightness"])
         while (timer := partner.timer(time.time())) and not cut(together.TIMER):
             left = timer["ends"] - time.time()
             if (partner.look(time.time()) or {}).get("party"):
@@ -956,7 +964,7 @@ def run(dev):
         # For a sliding title the setting is a floor, not a ceiling: cutting it
         # off mid-word to honour a slider is worse than running a bit long.
         length = min(MARQUEE_MAX, max(dwell, pixoomodern.slides(name, bath, wx)))
-        dev.set_brightness(brightness_now(cfg["brightness"]))
+        shine(dev, cfg["brightness"])
         speed = cfg["race_scroll_speed"]
         if name == "podium":
             # Show every position before moving on, even at the default short

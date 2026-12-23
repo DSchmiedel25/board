@@ -745,13 +745,10 @@ def pixoo_parts():
                            DWELL_MIN, DWELL_MAX)
         + ('<fieldset><legend>Scroll speed</legend><div class="chips">%s</div></fieldset>' % speed
            if k == "podium" else "")) for k in cfg["order"])
-    bright = [("auto", "Automatic")] + [(v, "%d%%" % v) for v in (10, 20, 30, 45, 60, 80, 100)]
-    if cfg["brightness"] not in [v for v, _ in bright]:
-        bright.append((cfg["brightness"], "%s%%" % cfg["brightness"]))
     return {"PIXOOROWS": rows, "PIXOOORDER": ",".join(cfg["order"]),
             "PIN": _signpage.select("pin", "Hold one screen", [("", "Off")] + [
                 (k, label) for k, label, _ in SCREENS], cfg["pin"] or ""),
-            "BRIGHT": _signpage.select("brightness", "Brightness", bright, cfg["brightness"]),
+            "BRIGHT": _signpage.bright(cfg["brightness"]),
             "PHOTOS": PHOTOS + EDITOR + '<div class="gal">%s</div>' % gallery(),
             "HEALTH": health_rows(), "PI": pi_rows(), "ROOMS": room_rows(), "PIXOOCSS": PIXOO_CSS, "PIXOOJS": PIXOO_JS}
 
@@ -1066,8 +1063,6 @@ class Handler(BaseHTTPRequestHandler):
             if form.get("order"):
                 cfg["order"] = together.in_order(form["order"].split(","), KEYS)
             cfg["pin"] = form.get("pin") if form.get("pin") in KEYS else None
-            b = form.get("brightness", "auto")
-            cfg["brightness"] = max(0, min(100, int(b))) if b.isdigit() else "auto"
             msg = "Saved"
         else:
             cfg["command"] = action

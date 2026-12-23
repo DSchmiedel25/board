@@ -565,6 +565,9 @@ def settings(sign):
             "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
             "lead": s["lead"] if s.get("lead") in (0, 15, 30, 60, 120) else 60,
             "holidays": signholiday.choices(s.get("holidays")),
+            "festive": {k: bool((s.get("festive") if isinstance(s.get("festive"), dict) else {}).get(k, True)) for k in ("sign", "pixoo")},
+            "sign_days": signholiday.shown(s, "sign"),
+            "pixoo_days": signholiday.shown(s, "pixoo"),
             "order": together.in_order(s.get("order"), [k for k, _, _ in CARDS]),
             "match": {k: together.match(s.get("match"), k) for k, _, _ in CARDS},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
@@ -614,7 +617,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None, h
         *signhome.inside_cards(signhome.rooms(home.get("rooms")),
                                (state.get("weather") or {}).get("temp"), ink, warmth),
         ("pi", signhome.pi_parts(state.get("sysnet"), ink), tuple(kind for kind, _ in ill)),
-        ("holiday", signholiday.parts(signholiday.today(now, conf["holidays"])), now.date().isoformat()),
+        ("holiday", signholiday.parts(signholiday.today(now, conf["sign_days"])), now.date().isoformat()),
         ("stale", [] if fresh else [("orange", "BOARD NOT UPDATING    ")], None),
     ]
     return [(name, styled(name, parts, conf), news) for name, parts, news in out if parts]
@@ -1025,7 +1028,7 @@ class Sources:
             show = {**show, "parts": parts} if parts else None
         else:
             show = None
-        return Now(face(state, now, Ink(conf["colors"]), signholiday.today(now, conf["holidays"])), cards(*args, conf=conf, **kw), race, sign, conf, show)
+        return Now(face(state, now, Ink(conf["colors"]), signholiday.today(now, conf["sign_days"])), cards(*args, conf=conf, **kw), race, sign, conf, show)
 
 
 def with_jellyfin(state):
@@ -1090,7 +1093,7 @@ def choose(n, now, director):
     if n.sign.get("off") or not level:
         return ("off",), signlink.Picture([("white", "")], signlink.blank(signlink.WIDTH)), True
     low = level <= DIM
-    party = signholiday.takeover(now) if n.conf["holidays"]["newyear"] else None
+    party = signholiday.takeover(now) if n.conf["sign_days"]["newyear"] else None
     if party:
         return party + (True,)
     timer = next(iter(signtimer.live(n.sign, ts)), None)
@@ -1122,15 +1125,16 @@ def companion(pick, n, ts):
     elif kind == "race":
         cards, key = ["race"], repr(pick[1])          # the same until the flag changes
     timer = next(iter(signtimer.live(n.sign, ts)), None)
-    if kind == "party":                   # the Pixoo counts the last seconds itself
-        at = signholiday.midnight(dt.datetime.fromtimestamp(ts).astimezone())
-        timer = at and {"name": str(at.year), "secs": signholiday.LAST, "ends": at.timestamp()}
+    # The Pixoo counts the last seconds itself, whether or not the sign joins in.
+    at = signholiday.midnight(dt.datetime.fromtimestamp(ts).astimezone()) if n.conf["pixoo_days"]["newyear"] else None
+    if at:
+        timer = {"name": str(at.year), "secs": signholiday.LAST, "ends": at.timestamp()}
         key = "party"
     return {"mode": n.conf["pixoo"], "off": kind == "off", "cards": cards, "id": key,
             "match": {c: n.conf["match"][c] for c in cards if c in n.conf["match"]},
             "words": [t.strip() for name, parts, _ in n.deck
                       if name in names and base(name) in together.ALERTS for _, t in parts][:1],
-            "timer": timer and {k: timer.get(k) for k in ("name", "secs", "ends")}, "party": kind == "party"}
+            "timer": timer and {k: timer.get(k) for k in ("name", "secs", "ends")}, "party": bool(at)}
 
 
 def only_degrees(key, sent):
@@ -1205,7 +1209,7 @@ def loop():
                 signlink.dim(SIGN_ADDR, level)
                 lit = level
             rest = signtimer.wake(n.sign, time.time(), TICK)
-            if n.conf["holidays"]["newyear"]:
+            if n.conf["sign_days"]["newyear"]:
                 rest = min(rest, signholiday.wake(dt.datetime.now().astimezone(), TICK) or rest)
         except OSError as e:
             print("sign: %s" % e, file=sys.stderr)

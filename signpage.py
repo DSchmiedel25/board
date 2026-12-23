@@ -250,6 +250,8 @@ def _handle(form, do):
             new["lead"] = int(form["lead"])
         if "has_days" in form:
             new["holidays"] = {h[0]: "y_" + h[0] in form for h in signholiday.HOLIDAYS}
+        if "has_festive" in form:
+            new["festive"] = {k: "f_" + k in form for k in ("sign", "pixoo")}
         if form.get("order"):
             new["order"] = form["order"].split(",")
         new["match"] = {**ticker.settings(load())["match"], **{
@@ -379,7 +381,7 @@ def cards_now():
     spare = ticker.samples(now, ink)
     out = {"clock": signlink.preview(
         ticker.dim_clock(now) if 0 < ticker.level_at(conf, now) <= ticker.DIM
-        else ticker.face(state, now, ink, signholiday.today(now, conf["holidays"])), True), "pps": conf["pps"]}
+        else ticker.face(state, now, ink, signholiday.today(now, conf["sign_days"])), True), "pps": conf["pps"]}
     both = [c for c in ticker.cards(state, data.get("forecast"), ticker._file("alerts.json"), now,
                                     sign=sign, stocks=data.get("stocks"),
                                     news=ticker._file("news.json"), conf=conf, home=ticker.home_now(now)) if "+" in c[0]]
@@ -703,7 +705,7 @@ summary h2{margin:0}section>details[open]>summary{margin-bottom:10px}
 .card{padding:14px 0;border-bottom:1px solid var(--rail)}
 canvas[data-card]{display:block;width:100%;margin-top:10px;border-radius:8px;border:1px solid var(--rail)}
 .tog{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:44px;font-weight:600}
-.tog small{display:block;font-weight:400;font-size:15px;color:var(--slate)}
+.tog:has(small){padding:7px 0}.tog small{display:block;font-weight:400;font-size:15px;color:var(--slate)}
 .tog input{appearance:none;-webkit-appearance:none;flex:none;width:54px;height:32px;border-radius:16px;background:var(--rail);position:relative;cursor:pointer}
 .tog input::after{content:"";position:absolute;left:4px;top:4px;width:24px;height:24px;border-radius:50%;background:var(--dust)}
 .tog input:checked{background:#3f9a3b}.tog input:checked::after{left:26px}
@@ -817,8 +819,8 @@ fieldset+.hint{margin-top:12px}
 <div class="tp" id="p_more" role="tabpanel" aria-labelledby="tab_more" hidden>
 <section><details id="d_bright"><summary><h2>Sign brightness and night</h2></summary>{{SLIDERS}}<p class="hint">At 5% and under, everything turns small and red, the dimmest it can go. 0% is completely dark.</p><div class="hours">{{NIGHT}}</div>
 <p class="hint">At night it's just the clock, plus what's playing, messages, timers and alerts. Rain can wait for morning.</p></details></section>
-<section><details id="d_days"><summary><h2>Holidays</h2></summary><input type="hidden" name="has_days" value="1">
-<p class="hint">The clock changes color and both displays join in. Christmas and Halloween start a week early. New Year's counts down to midnight at daytime brightness.</p>{{HOLIDAYS}}</details></section>
+<section><details id="d_days"><summary><h2>Holidays</h2></summary><input type="hidden" name="has_days" value="1"><input type="hidden" name="has_festive" value="1">{{FESTIVE}}
+<p class="hint" style="margin-top:14px">Which ones. Christmas and Halloween start a week early.</p>{{HOLIDAYS}}</details></section>
 <section><details id="d_scroll"><summary><h2>Sign scrolling</h2></summary>
 {{SCROLLS}}
 <p class="hint" id="how">Time your sign once so the scrolls come out right.</p>
@@ -1034,6 +1036,11 @@ def _settings(d):
             ("PIXOO", select("pixoo", "", together.MODES, conf["pixoo"])),
             ("LEAD", select("lead", "Heads up before an event", (
                 (0, "None"), (15, "15 min"), (30, "30 min"), (60, "1 hour"), (120, "2 hours")), conf["lead"])),
+            ("FESTIVE", "".join(
+                '<label class="tog"><span>%s<small>%s</small></span><input type="checkbox" name="f_%s"%s></label>' % (
+                    label, more, k, " checked" if conf["festive"][k] else "") for k, label, more in (
+                    ("sign", "On the sign", "Colors on the clock, a greeting and the New Year's countdown."),
+                    ("pixoo", "On the Pixoo", "String lights, holiday colors and pictures.")))),
             ("HOLIDAYS", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="y_%s"%s></label>' % (
                 h[1], h[0], " checked" if conf["holidays"][h[0]] else "") for h in signholiday.HOLIDAYS)),
             ("PPS", "%g" % conf["pps"]),

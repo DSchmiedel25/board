@@ -41,5 +41,18 @@ def power_now(data_dir, now):
 
 
 def holiday_now(data_dir, now):
-    saved = (_sign(data_dir).get("settings") or {}).get("holidays")
-    return signholiday.today(now, signholiday.choices(saved))
+    saved = _sign(data_dir).get("settings") or {}
+    return signholiday.today(now, signholiday.shown(saved, "pixoo"))
+
+
+_kept = {}
+
+
+def theme(data_dir, now):
+    """holiday_now, but only looked up now and then: some screens draw twelve
+    times a second."""
+    key = data_dir, now.strftime("%Y%m%d%H%M"), now.second // 20
+    if key not in _kept:
+        _kept.clear()
+        _kept[key] = holiday_now(data_dir, now)
+    return _kept[key]

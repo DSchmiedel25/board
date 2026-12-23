@@ -90,6 +90,8 @@ class Together(unittest.TestCase):
                     patch.object(board, "fetch_jellyfin", lambda: bath or {}), \
                     patch.object(board, "settings", lambda: cfg), patch.object(board, "mirror"), \
                     patch.object(board, "photo_list", lambda: list(photos)), \
+                    patch.object(board.pixoohome, "holiday_now", lambda *a: None), \
+                    patch.object(board.pixoohome, "plans", lambda *a: []), \
                     patch.object(board, "race_candidates", lambda nc: [{"rows": [("1", "BELL", "")], "series": "CUP"}]), \
                     patch.object(board, "is_race_night", lambda now=None: False):
                 with self.assertRaises(Done):
@@ -153,7 +155,8 @@ class Together(unittest.TestCase):
 
     def test_on_its_own_without_the_sign(self):
         with patch.object(board, "is_race_night", lambda now=None: False):
-            alone = [n for n, _ in board.rotation() if n != "jellyfin"]    # mornings differ
+            alone = [n for n, _ in board.rotation() if n not in (
+                "jellyfin", "agenda", "pi", "holiday")]                 # mornings differ
         for says in ([], [(0, {"off": True, "cards": ["now"]})], [(0, {"mode": "off", "cards": ["warning"]})],
                      [(0, {"at": T0 - 900})], [(0, {"at": "junk"})]):
             self.assertEqual(self.names(60 + 38, says)[:8], alone, says)
@@ -210,7 +213,7 @@ class Together(unittest.TestCase):
     def test_order_on_the_pixoo(self):
         with patch.object(board, "is_race_night", lambda now=None: False):
             self.assertEqual([n for n, _ in board.rotation(order=["photo", "radar"])][:2], ["photo", "radar"])
-            self.assertEqual(len(board.rotation(order=["photo", "photo", "x"])), 9)
+            self.assertEqual(len(board.rotation(order=["photo", "photo", "x"])), len(board.SCREENS))
             self.assertEqual(board.rotation(order=None), board.rotation())
 
     def test_saved_from_the_page(self):

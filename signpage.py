@@ -15,10 +15,12 @@ import os
 import re
 import secrets
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from contextlib import contextmanager
 
 import safefile
+import signholiday
+import signhome
 import together
 from config import DATA_DIR
 from signemoji import EMOJI, PICK
@@ -133,6 +135,27 @@ def _start_timer(form):
     return ""
 
 
+def _add_chore(form):
+    name = tidy(form.get("name", ""), signhome.MAX_CHORE)
+    if not name:
+        return "Give the reminder a name."
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", form.get("at", "")[:5]):
+        return "Pick a time."
+    now, at = dt.datetime.now().astimezone(), form["at"][:5]
+    days = [i for i in range(7) if "day%d" % i in form]
+    with changing() as d:
+        lst = d.get("chores") or []
+        if len(lst) >= signhome.MOST_CHORES:
+            return "That's %d reminders already. Remove one first." % signhome.MOST_CHORES
+        new = {"id": secrets.token_hex(4), "name": name, "at": at, "days": days}
+        if not days:
+            new["date"] = signhome.next_date(at, now).isoformat()
+        elif at <= now.strftime("%H:%M"):     # today's has gone by, so start with the next
+            new["done"] = now.date().isoformat()
+        d["chores"] = lst + [new]
+    return ""
+
+
 def now_up():
     """What the sign shows this moment, and the timers, as JSON for the page."""
     import signtimer
@@ -189,7 +212,7 @@ def _handle(form, do):
             _handle({"name": name}, "clear") if name else None
         if do == "unguest":
             return guest.remove(name)
-        new = {k: k in form for k in ("on", "night", "now", "sign")}
+        new = {k: k in form for k in ("on", "night", "now", "sign", "chores")}
         if form.get("most", "").isdigit():
             new["most"] = int(form["most"])
         for key, choices in (("gap", GAPS), ("daily", DAILY)):
@@ -222,6 +245,10 @@ def _handle(form, do):
             new["split"] = {k: "h_" + k in form for k in signsplit.CAN}
         if form.get("pixoo"):
             new["pixoo"] = form["pixoo"]
+        if form.get("lead", "").isdigit():
+            new["lead"] = int(form["lead"])
+        if "has_days" in form:
+            new["holidays"] = {h[0]: "y_" + h[0] in form for h in signholiday.HOLIDAYS}
         if form.get("order"):
             new["order"] = form["order"].split(",")
         new["match"] = {**ticker.settings(load())["match"], **{
@@ -262,6 +289,19 @@ def _handle(form, do):
             d["show"] = {"card": form["card"], "at": time.time()}
             if form["card"] == "clock":       # and stop a timer that's flashing
                 d["timers"] = [t for t in d.get("timers") or [] if t["ends"] > time.time()]
+        return ""
+    if do in ("calendar", "uncalendar"):
+        import agenda
+        return (agenda.add(form.get("link", ""), form.get("name", "")) if do == "calendar"
+                else agenda.remove(form.get("name", "")))
+    if do == "chore":
+        return _add_chore(form)
+    if do in ("done", "unchore"):
+        with changing() as d:
+            if do == "done":
+                signhome.finish(d, form.get("id", ""), dt.datetime.now().astimezone())
+            else:
+                d["chores"] = [c for c in d.get("chores") or [] if c["id"] != form.get("name")]
         return ""
     if do in ("feed", "unfeed"):
         import feeds
@@ -312,6 +352,11 @@ QUIET = {
     "nascar": "Example. No race scheduled.",
     "dirt": "Example. No dirt races coming up.",
     "pihole": "Example. No Pi-hole data.",
+    "agenda": "Example. Add a calendar below.",
+    "chore": "Example. Nothing due right now.",
+    "inside": "Example. No readings yet. See the More tab.",
+    "pi": "Example. The Pi is fine.",
+    "holiday": "Example. Shows on the day.",
 }
 
 
@@ -327,15 +372,15 @@ def cards_now():
     real = {}
     for key, parts, _ in ticker.all_cards(state, data.get("forecast"),
                                           ticker._file("alerts.json"), now, sign=sign,
-                                          stocks=data.get("stocks"), news=ticker._file("news.json")):
+                                          stocks=data.get("stocks"), news=ticker._file("news.json"), home=ticker.home_now(now)):
         real.setdefault(ticker.base(key), parts)
     spare = ticker.samples(now, ink)
     out = {"clock": signlink.preview(
         ticker.dim_clock(now) if 0 < ticker.level_at(conf, now) <= ticker.DIM
-        else ticker.face(state, now, ink), True), "pps": conf["pps"]}
+        else ticker.face(state, now, ink, signholiday.today(now, conf["holidays"])), True), "pps": conf["pps"]}
     both = [c for c in ticker.cards(state, data.get("forecast"), ticker._file("alerts.json"), now,
                                     sign=sign, stocks=data.get("stocks"),
-                                    news=ticker._file("news.json"), conf=conf) if "+" in c[0]]
+                                    news=ticker._file("news.json"), conf=conf, home=ticker.home_now(now)) if "+" in c[0]]
     import signsplit
     example = signsplit.pair([("weather", spare["weather"], None), ("watch 1", spare["watch"], None)],
                              {"watch 1": signsplit.watch("WINTER STORM WATCH", ink("watch.text"))},
@@ -689,6 +734,8 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 .guest .share{margin:8px 0 4px}.guest .share>*{flex:1;margin:0;min-height:48px;box-sizing:border-box}a.btn{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:12px;font-weight:600;text-decoration:none;color:inherit;background:var(--rail)}
 .state{color:var(--slate);font-size:15px;margin-left:10px}.guest summary{font-weight:400;font-size:15px;color:var(--slate)}
 .guest input[readonly]{margin-top:8px;font-size:15px}
+fieldset+.hint{margin-top:12px}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}.week span{justify-content:center;padding:0;font-size:15px}
 .tabs{position:sticky;top:0;z-index:6;display:flex;gap:2px;margin:0 -16px 16px;padding:8px 10px;background:var(--bg);border-bottom:1px solid var(--rail)}
 .tabs button{flex:1 1 auto;width:auto;min-width:0;min-height:44px;margin:0;padding:0 5px;font-size:15px;font-weight:600;color:var(--slate);background:none;border-radius:9px}
 .tabs button[aria-selected=true]{color:#12100c;background:var(--sodium)}
@@ -719,7 +766,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <canvas id="live" width="768" height="128" role="img" aria-label="What the sign shows now"></canvas>
 <p class="hint">Showing: <span id="what" role="status"></span></p>
 <div class="quick">{{QUICK}}</div></section>
-<section><h2>Pixoo</h2><img id="mirror" src="/frame.png" alt="What the Pixoo shows now"></section>
+{{DUE}}<section><h2>Pixoo</h2><img id="mirror" src="/frame.png" alt="What the Pixoo shows now"></section>
 <section><details id="d_timer" open><summary><h2>Timer</h2></summary><div id="timers"></div>
 <label class="f" for="tname">Name (optional)</label>
 <input type="text" id="tname" maxlength="9" autocomplete="off" placeholder="PIZZA">
@@ -748,7 +795,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <section><h2>Clock</h2><div><canvas width="768" height="128" data-card="clock" role="img" aria-label="Clock preview"></canvas><details id="d_c_clock"><summary>Timing and colors</summary>{{CLOCKTIME}}{{CLOCKINKS}}</details></div></section>
 <section><h2>Cards</h2>
 <p class="hint">These take turns with the clock, top to bottom. Drag the dots to move one. Tap a name for its time, colors and preview.</p>
-<ul class="order">{{CARDS}}</ul></section>
+<ul class="order">{{CARDS}}</ul>{{LEAD}}</section>
 <section><div><h2>Split screen</h2>
 <p class="hint">Less important cards can share the sign, two at a time. If only one has something to show, it gets the whole sign.</p>
 <canvas width="768" height="128" data-card="split" role="img" aria-label="Split screen preview"></canvas>
@@ -768,12 +815,33 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <div class="tp" id="p_more" role="tabpanel" aria-labelledby="tab_more" hidden>
 <section><details id="d_bright"><summary><h2>Sign brightness and night</h2></summary>{{SLIDERS}}<p class="hint">At 5% and under, everything turns small and red, the dimmest it can go. 0% is completely dark.</p><div class="hours">{{NIGHT}}</div>
 <p class="hint">At night it's just the clock, plus what's playing, messages, timers and alerts. Rain can wait for morning.</p></details></section>
+<section><details id="d_days"><summary><h2>Holidays</h2></summary><input type="hidden" name="has_days" value="1">
+<p class="hint">The clock changes color and both displays join in. Christmas and Halloween start a week early. New Year's counts down to midnight at daytime brightness.</p>{{HOLIDAYS}}</details></section>
 <section><details id="d_scroll"><summary><h2>Sign scrolling</h2></summary>
 {{SCROLLS}}
 <p class="hint" id="how">Time your sign once so the scrolls come out right.</p>
 <button type="button" id="timer">Time it</button></details></section></div>
 <button class="save">Save settings</button></form>
 <div class="tp" data-with="sign" hidden>
+<section><details id="d_cal"><summary><h2>Calendars</h2></summary>{{CALENDARS}}
+<form method="post" action="/sign">
+<input type="hidden" name="do" value="calendar">
+<label class="f" for="clink">Calendar link</label>
+<input type="text" id="clink" name="link" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" maxlength="600" placeholder="https:// or webcal://" required>
+<label class="f" for="cname">Name (optional)</label>
+<input type="text" id="cname" name="name" maxlength="20" autocomplete="off">
+<p class="hint">Google: on a computer, open the calendar's settings and copy "Secret address in iCal format". iPhone: tap the i next to the calendar, turn on Public Calendar, then Share Link. Anyone with that link can see the calendar, so keep it private.</p>
+<button>Add calendar</button></form></details></section>
+<section><details id="d_chores"><summary><h2>Reminders</h2></summary>{{CHORES}}
+<form method="post" action="/sign">
+<input type="hidden" name="do" value="chore">
+<label class="f" for="chname">What</label>
+<input type="text" id="chname" name="name" maxlength="26" autocomplete="off" placeholder="Trash tonight" required>
+<label class="f" for="chat">When</label>
+<input type="time" id="chat" name="at" value="18:00" required>
+<fieldset><legend>Repeat on (none means just once)</legend><div class="chips week">{{WEEK}}</div></fieldset>
+<p class="hint">It stays up from then until someone taps Done on the Now tab. A repeating one gives up after 12 hours.</p>
+<button>Add reminder</button></form></details></section>
 <section><details id="d_count"><summary><h2>Countdowns</h2></summary>{{LIST}}
 <form method="post" action="/sign" data-preview="/sign/preview">
 <input type="hidden" name="do" value="countdown">
@@ -803,6 +871,8 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 <section><h2>Photos and clips</h2>
 <p class="hint">These go to the Pixoo and the wall board.</p>{{PHOTOS}}</section></div>
 <div class="tp" data-with="more" hidden>
+<section><h2>Pi health</h2>{{PI}}</section>
+<section><h2>Inside temperature</h2>{{ROOMS}}</section>
 <section><h2>Sources</h2>{{HEALTH}}<div class="acts">
 <button type="button" class="quiet" data-board="refresh">Refresh data</button>
 <button type="button" class="quiet" data-board="restart">Restart Pixoo</button></div></section>
@@ -828,6 +898,31 @@ def _item(title, small, do, button, name=""):
             '<input type="hidden" name="do" value="%s"><input type="hidden" name="name" value="%s">'
             '<button class="quiet" aria-label="%s %s">%s</button></form></div>' % (
                 e(title), e(small), do, e(name), button, e(title), button))
+
+
+def _calendars():
+    import agenda
+    down = agenda.failing()
+    return "".join(_item(name, "Not loading. The last copy is still used." if name in down else
+                         urlsplit(link).hostname or "", "uncalendar", "Remove", name)
+                   for name, link in agenda.saved()) or '<p class="hint">No calendars yet.</p>'
+
+
+def _due(d):
+    """What's waiting to be done, for the first tab."""
+    rows = "".join('<div class="item"><div>%s<small>Since %s</small></div><form method="post" action="/sign">'
+                   '<input type="hidden" name="do" value="done"><input type="hidden" name="id" value="%s">'
+                   '<button class="quiet" aria-label="%s, done">Done</button></form></div>' % (
+                       html.escape(c["name"]), at.strftime("%-I:%M %p"), html.escape(c["id"]),
+                       html.escape(c["name"]))
+                   for c, at in signhome.due(d, dt.datetime.now().astimezone()))
+    return "<section><h2>To do</h2>%s</section>" % rows if rows else ""
+
+
+def _chores(d):
+    return "".join(_item(c["name"], "%s at %s" % (signhome.repeats(c), dt.time.fromisoformat(
+        c["at"]).strftime("%-I:%M %p")), "unchore", "Remove", c["id"])
+        for c in sorted(d.get("chores") or [], key=lambda c: c["at"]))
 
 
 def _feeds():
@@ -918,6 +1013,10 @@ def _settings(d):
             ("MSGTIMES", slider("msg_for", "Shows for", conf["msg_for"], 10, 300, step=10)
              + slider("msg_gap", "Time between showings", conf["msg_gap"], 10, 1800, step=10)),
             ("PIXOO", select("pixoo", "", together.MODES, conf["pixoo"])),
+            ("LEAD", select("lead", "Heads up before an event", (
+                (0, "None"), (15, "15 min"), (30, "30 min"), (60, "1 hour"), (120, "2 hours")), conf["lead"])),
+            ("HOLIDAYS", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="y_%s"%s></label>' % (
+                h[1], h[0], " checked" if conf["holidays"][h[0]] else "") for h in signholiday.HOLIDAYS)),
             ("PPS", "%g" % conf["pps"]),
             ("SCROLLS", slider("scrolls", "Times through, at least", conf["scrolls"], 1, 4, " ")), ("SPLIT", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="h_%s"%s></label>' % (
                 dict((k, words) for k, words, _ in ticker.CARDS)[k], k, " checked" if on else "")
@@ -944,6 +1043,7 @@ def select(name, label, choices, current):
 GUEST_RULES = (("on", "Can send messages", "Turning this off takes theirs down. The link still opens."),
                ("night", "Can send at night", ""),
                ("now", "New ones show right away", "Off, they wait for a turn."),
+               ("chores", "Can check off reminders", "They see the ones that are due."),
                ("sign", "Show their name", "At the start of new messages."))
 
 
@@ -1019,7 +1119,7 @@ def page(err="", note="", pixoo=None):
                 0: "today", 1: "tomorrow"}.get(days, "%d days" % days)),
                 "remove", "Remove", c["name"])
     out = PAGE
-    pixoo = {**dict.fromkeys(("PIXOOROWS", "PIXOOORDER", "PIN", "BRIGHT", "PHOTOS", "HEALTH",
+    pixoo = {**dict.fromkeys(("PI", "ROOMS", "PIXOOROWS", "PIXOOORDER", "PIN", "BRIGHT", "PHOTOS", "HEALTH",
                               "PIXOOCSS", "PIXOOJS"), ""), **(pixoo or {})}
     for key, value in (
             *pixoo.items(),
@@ -1030,7 +1130,9 @@ def page(err="", note="", pixoo=None):
                 ("clock", "Clock"), ("now", "Weather"), ("weather", "Forecast"), ("stocks", "Stocks")))),
             ("PRESETS", "".join('<button type="button" class="quiet" data-min="%d" aria-label="%d minutes">%d</button>' % (
                 m, m, m) for m in (5, 10, 15, 30, 60))),
-            ("NOW", up), ("FEEDS", _feeds()), ("LIST", rows), ("GUESTS", _guests()),
+            ("NOW", up), ("FEEDS", _feeds()), ("CALENDARS", _calendars()), ("DUE", _due(d)), ("CHORES", _chores(d)),
+            ("WEEK", "".join('<label><input type="checkbox" name="day%d"><span>%s</span></label>' % x
+                             for x in enumerate(signhome.DAYS))), ("LIST", rows), ("GUESTS", _guests()),
             ("PREVIEW", PREVIEW), ("PICKER", PICKER), ("CUSTOM", CUSTOM), ("SCRIPT", SCRIPT), ("OWNER", OWNER_SCRIPT), *_settings(d), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),
             ("COLORS", _chips("color", [(c, c.capitalize()) for c in COLORS], "white")),
             ("STAY", _chips("stay", STAY, "30")), ("TODAY", today.isoformat())):

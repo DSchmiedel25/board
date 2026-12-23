@@ -97,6 +97,7 @@ def rules(g, several=None):
             "daily": number("daily", 1000),               # how many messages
             "per": "hour" if g.get("per") == "hour" else "day",
             "ends": number("ends", 1 << 40),              # when the link stops; 0s are never
+            "chores": bool(g.get("chores", False)),       # may check off reminders
             "sign": bool(g.get("sign", several)),         # their name on the sign
             "most": max(5, min(LONGEST, int(most))) if isinstance(most, (int, float)) else LONGEST}
 
@@ -228,6 +229,32 @@ def send(token, form, now=None):
                          g["name"], now, name_on_sign(g), wait=not can["now"])
 
 
+def finish(token, form, now=None):
+    """Check off a reminder, if this guest may. Returns why not, or ""."""
+    g, now = find(token), now or time.time()
+    can = g and rules(g)
+    if not g or not can["on"] or can["ends"] and now >= can["ends"] or not can["chores"]:
+        return "You can't check that off from this link."
+    import signhome
+    with signpage.changing() as d:
+        signhome.finish(d, form.get("id", ""), dt.datetime.fromtimestamp(now).astimezone())
+    return ""                             # already done by somebody is done
+
+
+def to_do(token, g, now):
+    """The reminders that are due, with a button for each."""
+    can = rules(g)
+    if not can["chores"] or not can["on"] or can["ends"] and now >= can["ends"]:
+        return ""
+    import signhome
+    rows = "".join(
+        '<div class="item"><div>%s</div><form method="post" action="/%s"><input type="hidden" name="do" value="done">'
+        '<input type="hidden" name="id" value="%s"><button class="quiet" aria-label="%s, done">Done</button></form></div>'
+        % (html.escape(c["name"]), token, html.escape(c["id"]), html.escape(c["name"]))
+        for c, _ in signhome.due(signpage.load(), dt.datetime.fromtimestamp(now).astimezone()))
+    return "<section><h2>To do</h2>%s</section>" % rows if rows else ""
+
+
 # ---------------------------------------------------------------- the page
 
 def pace():
@@ -252,7 +279,7 @@ def page(token, nonce, err="", sent=False):
             '<meta name="robots" content="noindex,nofollow">'
             '<meta name="apple-mobile-web-app-title" content="Sign">'
             '<title>Send to the sign</title>' + style + '</head><body data-pps="' + pace() + '">'
-            '<h1>Send to the sign</h1>' + note + '<section>'
+            '<h1>Send to the sign</h1>' + note + (to_do(token, g, time.time()) if g.get("token") else "") + '<section>'
             '<form method="post" action="/%s" data-preview="/%s/preview">'
             '<label class="f" for="text">Message</label>'
             '<input type="text" id="text" name="text" maxlength="%d" autocomplete="off" required>%s'
@@ -323,10 +350,11 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self._reply(413, "Too large")
         form = dict(parse_qsl(self.rfile.read(int(n)).decode("utf-8", "replace")))
-        err = send(token, form)
+        done = form.get("do") == "done"
+        err = finish(token, form) if done else send(token, form)
         if err:
             return self._page(400, token, err=err)
-        self._reply(303, location="/%s?sent" % token)
+        self._reply(303, location="/%s%s" % (token, "" if done else "?sent"))
 
     def log_message(self, *a):
         pass                              # the path is the password

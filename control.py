@@ -15,6 +15,7 @@ by board.py, for the live mirror and the source health list.
 
 import base64
 import binascii
+import html
 import tempfile
 import json
 import os
@@ -79,7 +80,7 @@ DWELL_MIN, DWELL_MAX = 4, 90
 # writes a value once you move it, so untouched screens keep following the
 # race-night / morning schedules.
 DWELL_HINT = {"flag": 14, "weather": 14, "nascar": 12, "podium": 10,
-              "radar": 10, "starlink": 12, "photo": 12, "services": 10, "jellyfin": 18}
+              "radar": 10, "starlink": 12, "photo": 12, "services": 10, "jellyfin": 18, "agenda": 12, "pi": 8, "holiday": 12}
 
 DEFAULTS = {"screens": {k: True for k in KEYS}, "pin": None,
             "brightness": "auto", "dwell": {}, "race_scroll_speed": 5, "command": None,
@@ -140,6 +141,20 @@ def homekit_readings():
             return json.load(f)
     except (OSError, ValueError):
         return {}
+
+
+def number(value):
+    """Shortcuts sends "70.5°F" or "41%" as readily as a number."""
+    found = re.search(r"-?\d+(?:[.,]\d+)?", str(value))
+    if not found:
+        raise ValueError("no number")
+    return float(found.group().replace(",", "."))
+
+
+def degrees(value):
+    """Fahrenheit, whatever the phone is set to."""
+    n = number(value)
+    return round(n * 9 / 5 + 32, 1) if re.search(r"\dC|° ?C", str(value).replace(" ", "")) else n
 
 
 def save_homekit_reading(sensor_id, label, temp_f, humidity):
@@ -428,7 +443,7 @@ PIXOO_CSS = r"""
       border-bottom:1px solid var(--rail);font-size:15px}
 .hrow:last-child{border-bottom:0}
 .dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--slate)}
-.dot.ok{background:var(--green)} .dot.bad{background:var(--red)}
+.dot.ok{background:var(--green);padding:0;margin:0;border-radius:50%} .dot.bad{background:var(--red)}
 .hname{flex:1;color:var(--dust)}
 .hval{color:var(--slate);font-size:13px}
 /* Photo editor */
@@ -665,6 +680,56 @@ PHOTOS = """<form method="post" enctype="multipart/form-data" action="/upload">
 <p class="hint" id="upstat" role="status"></p>"""
 
 
+def _hrow(ok, name, value):
+    return ('<div class="hrow"><span class="dot %s"></span><span class="hname">%s</span>'
+            '<span class="hval">%s</span></div>' % (ok, html.escape(name), html.escape(value)))
+
+
+def pi_rows():
+    """How the Pi is, from the board's last look."""
+    import signhome
+    try:
+        with open(os.path.join(DATA_DIR, "state.json")) as f:
+            s = json.load(f).get("sysnet") or {}
+    except (OSError, ValueError, AttributeError):
+        s = {}
+    if not s.get("temp_c") and not s.get("disks"):
+        return '<p class="hint">Nothing yet. The board checks every few minutes.</p>'
+    bad = {kind for kind, _ in signhome.troubles(s)}
+    out = ""
+    if s.get("temp_c"):
+        out += _hrow("bad" if "hot" in bad else "ok", "Temperature", "%d\u00b0C" % round(s["temp_c"]))
+    if s.get("throttled"):
+        out += _hrow("bad" if "power" in bad else "ok", "Power", "Too low" if "power" in bad else
+                     "Dipped since it started" if s["throttled"].get("uv_ever") else "Good")
+    for d in s.get("disks") or []:
+        name = "Pi's storage" if d["mount"] == "/" else d["mount"]
+        full = any(k.startswith("full") for k in bad) and d["pct"] >= (
+            signhome.FULL if d["mount"] == "/" else signhome.PACKED)
+        out += _hrow("bad" if d.get("missing") or full else "ok", name,
+                     "Missing" if d.get("missing") else "%d%% full" % d["pct"])
+    if s.get("mem"):
+        out += _hrow("ok", "Memory", "%d%% used" % s["mem"]["pct"])
+    if ((s.get("net") or {}).get("wan") or {}).get("loss") is not None:
+        out += _hrow("bad" if "internet" in bad else "ok", "Internet", "Down" if "internet" in bad else "Up")
+    return out
+
+
+def room_rows():
+    import signhome
+    out = ""
+    for key, r in sorted(homekit_readings().items()):
+        try:
+            new = time.time() - r["ts"] <= signhome.SENSOR_OLD
+            out += _hrow("ok" if new else "bad", r.get("label") or key, "%d\u00b0%s, %s" % (
+                round(r["temp_f"]), "" if r.get("humidity") is None else " %d%%" % r["humidity"], ago(r["ts"])))
+        except (KeyError, TypeError):
+            continue
+    return out or '<p class="hint">No readings yet. %s</p>' % (
+        "The README has the steps for a HomePod." if HOMEKIT_TOKEN else
+        "First set HOMEKIT_TOKEN in local_config.py. The README has the steps.")
+
+
 def pixoo_parts():
     """The Pixoo's share of the page: {placeholder: HTML}."""
     cfg = load()
@@ -688,7 +753,7 @@ def pixoo_parts():
                 (k, label) for k, label, _ in SCREENS], cfg["pin"] or ""),
             "BRIGHT": _signpage.select("brightness", "Brightness", bright, cfg["brightness"]),
             "PHOTOS": PHOTOS + EDITOR + '<div class="gal">%s</div>' % gallery(),
-            "HEALTH": health_rows(), "PIXOOCSS": PIXOO_CSS, "PIXOOJS": PIXOO_JS}
+            "HEALTH": health_rows(), "PI": pi_rows(), "ROOMS": room_rows(), "PIXOOCSS": PIXOO_CSS, "PIXOOJS": PIXOO_JS}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -869,13 +934,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(b'{"error":"missing id"}', "application/json", 400)
                 return
             try:
-                temp_f = float(d["temp_f"])
+                temp_f = degrees(d["temp_f"])
             except (KeyError, TypeError, ValueError):
                 self._send(b'{"error":"missing temp_f"}', "application/json", 400)
                 return
             humidity = d.get("humidity")
             try:
-                humidity = float(humidity) if humidity is not None else None
+                humidity = number(humidity) if humidity is not None else None
             except (TypeError, ValueError):
                 humidity = None
             label = str(d.get("label") or sensor_id).strip()[:40]

@@ -32,6 +32,7 @@ import time
 import requests
 from PIL import Image, ImageDraw
 
+import pixoohome
 import together
 
 from config import (
@@ -1258,6 +1259,18 @@ def screen_starlink(dirt, bath, wx, cal, phase=0):
     return (frames, SKY_SPEED_MS)
 
 
+def screen_agenda(dirt, bath, wx, cal, phase=0):
+    return pixoohome.today_screen(sys.modules[__name__], DATA_DIR, dt.datetime.now().astimezone())
+
+
+def screen_pi(dirt, bath, wx, cal, phase=0):
+    return pixoohome.pi_screen(sys.modules[__name__], wx.get("sysnet"))
+
+
+def screen_holiday(dirt, bath, wx, cal, phase=0):
+    return pixoohome.holiday_screen(sys.modules[__name__], pixoohome.holiday_now(DATA_DIR, dt.datetime.now()))
+
+
 SCREENS = {
     "flag": screen_flag,
     "weather": screen_weather,
@@ -1268,6 +1281,9 @@ SCREENS = {
     "services": screen_services,
     "radar": screen_radar,
     "starlink": screen_starlink,
+    "agenda": screen_agenda,
+    "pi": screen_pi,
+    "holiday": screen_holiday,
 }
 
 
@@ -1363,6 +1379,7 @@ def rotation(now=None, dwell=None, order=None):
                 ("radar", 10), ("starlink", 12), ("photo", 12), ("services", 10),
                 ("jellyfin", 18)]
 
+    plan += [("agenda", 12), ("holiday", 12), ("pi", 8)]
     if order:
         order = together.in_order(order, [name for name, _ in plan])
         plan.sort(key=lambda p: order.index(p[0]))
@@ -2153,7 +2170,11 @@ def run(dev):
             return False
         return bool({"jellyfin": lambda: bath.get("playing"),
                      "podium": lambda: race_candidates(wx.get("nascar") or {}),
-                     "photo": photo_list}.get(name, lambda: True)())
+                     "photo": photo_list,
+                     "agenda": lambda: pixoohome.plans(DATA_DIR, dt.datetime.now().astimezone()),
+                     "pi": lambda: (wx.get("sysnet") or {}).get("temp_c") or (wx.get("sysnet") or {}).get("disks"),
+                     "holiday": lambda: pixoohome.holiday_now(DATA_DIR, dt.datetime.now()),
+                     }.get(name, lambda: True)())
 
     def cut(rank):
         return partner.cuts(time.time(), rank, can)
@@ -2235,13 +2256,25 @@ def run(dev):
 
     def count_down():
         nonlocal alone
-        alone = None
+        alone, lit = None, False
         dev.set_brightness(brightness_now(cfg["brightness"]))
         while (timer := partner.timer(time.time())) and not cut(together.TIMER):
-            frame = timer_picture(timer, time.time())
+            left = timer["ends"] - time.time()
+            if (partner.look(time.time()) or {}).get("party"):
+                if left <= 0:
+                    if not lit:               # it loops by itself from here
+                        lit = True
+                        push(dev, pixoohome.fireworks(
+                            sys.modules[__name__], [(255, 200, 0), (255, 60, 160), (0, 255, 255), (80, 255, 80)],
+                            ("HAPPY", "NEW YEAR")), cfg["brightness"])
+                    time.sleep(1)
+                    continue
+                frame = pixoohome.party_picture(sys.modules[__name__], timer["name"], left)
+            else:
+                frame = timer_picture(timer, time.time())
             dev.push_image(frame)
             mirror(frame)
-            time.sleep(1)
+            time.sleep(max(.05, 1 - time.time() % 1))        # on the second
             if time.time() - last_fetch >= poll_secs():
                 refresh()
 

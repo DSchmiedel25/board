@@ -1057,6 +1057,15 @@ class GuestRules(Guests):
         self.save(on="on", ends="0")
         self.assertEqual(self.send(at=self.noon), "")
 
+    def test_easy_to_share(self):
+        with patch.object(guest, "address", return_value="https://pi.example.ts.net"):
+            page = signpage.page()
+            self.assertIn("sms:?&amp;body=Send%20a%20message", page)
+            self.assertIn("pi.example.ts.net%2F" + self.token, page)
+            self.assertEqual(page.count('<button type="button" data-copy'), 1)
+        with patch.object(guest, "address", return_value=""):
+            self.assertNotIn("sms:", signpage.page())
+
     def test_new_link(self):
         self.assertEqual(signpage.handle({"do": "renew", "name": "Sam"}), "")
         self.assertIsNone(guest.find(self.token))

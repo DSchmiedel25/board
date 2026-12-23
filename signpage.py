@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import time
+from urllib.parse import quote
 from contextlib import contextmanager
 
 from config import DATA_DIR
@@ -490,6 +491,14 @@ OWNER_SCRIPT = r"""
     tname.value = ""; tmin.value = ""; nowUp(); }
   document.querySelectorAll("[data-min]").forEach(b => b.addEventListener("click", () => start(b.dataset.min)));
   document.getElementById("tgo").addEventListener("click", () => start(tmin.value));
+  // This page isn't https, so the browser's own share and clipboard are often off.
+  document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
+    const box = b.closest(".guest").querySelector("input[readonly]"); let ok = false;
+    try { await navigator.clipboard.writeText(box.value); ok = true; }
+    catch (e) { box.focus(); box.setSelectionRange(0, box.value.length);
+      try { ok = document.execCommand("copy"); } catch (e) {} if (ok) box.blur(); }
+    if (!ok){ tell("Press and hold the link to copy it."); return; }
+    tell("Link copied"); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy link", 2000); }));
   document.querySelectorAll("form.rules").forEach(f => {
     f.addEventListener("submit", e => e.preventDefault());
     f.addEventListener("input", e => { if (e.target.type === "range")
@@ -613,6 +622,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 .pick{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}
 .pick select{min-height:44px;max-width:55%;padding:0 10px;border-radius:10px;border:1px solid var(--rail);background:var(--asphalt);color:inherit;font:inherit}
 .rules .tog{padding:8px 0}.rules .sl{margin-top:12px}
+.guest .share{margin:8px 0 4px}.guest .share>*{flex:1;margin:0;min-height:48px;box-sizing:border-box}a.btn{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:12px;font-weight:600;text-decoration:none;color:inherit;background:var(--rail)}
 .state{color:var(--slate);font-size:15px;margin-left:10px}.guest summary{font-weight:400;font-size:15px;color:var(--slate)}
 .guest input[readonly]{margin-top:8px;font-size:15px}
 .ok{color:#7ddc78;background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
@@ -811,6 +821,12 @@ def _guests():
         can = guest.rules(g, len(lst) > 1)
         link = ('<input type="text" readonly aria-label="Link for %s" value="%s/%s">' % (
             e(g["name"]), e(base), e(g["token"]))) if base else ""
+        if base:
+            words = "Send a message to my LED sign: %s/%s" % (base, g["token"])
+            link += ('<div class="acts share"><button type="button" data-copy aria-label="Copy the link for %s">'
+                     'Copy link</button><a class="btn quiet" href="sms:?&amp;body=%s" '
+                     'aria-label="Text the link for %s">Text it</a></div>' % (
+                         e(g["name"]), e(quote(words, safe="")), e(g["name"])))
         togs = "".join(
             '<label class="tog"><span>%s%s</span><input type="checkbox" name="%s"%s></label>' % (
                 label, "<small>%s</small>" % more if more else "", key,

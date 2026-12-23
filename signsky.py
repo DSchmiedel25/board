@@ -126,6 +126,22 @@ def breeze(speed, degrees=None):
     return "%s%d MPH" % (side, speed)
 
 
+def today_picture(parts, word, night, temp, color, high, low, colors):
+    """The same icon and temperature, then today's high over its low."""
+    big = signlink.typeset([(color, "%d\u00b0" % temp)])
+    for lines in (("HIGH %d" % high, "LOW %d" % low), ("HI %d" % high, "LO %d" % low), ("%d" % high, "%d" % low)):
+        n = max(map(len, lines))              # numbers under each other
+        rows = signlink.two_lines(*(" ".join((a, b.rjust(n - len(a) - 1))) if b else a for a, _, b in (
+            t.partition(" ") for t in lines)))
+        if len(rows[0]) <= signlink.WIDTH - 16 - len(big) - 4:
+            break
+    small = [[colors[y > 7] if row[x] == "1" else (0, 0, 0) for y, row in enumerate(rows)] for x in range(len(rows[0]))]
+    gap = min(5, (signlink.WIDTH - 16 - len(big) - len(small)) // 2)
+    rest = signlink.blank(gap) + big + signlink.blank(gap) + small
+    out = [signlink.centered(icon + rest) for icon in frames(word, night)]
+    return signlink.Picture(parts, out[0], out)
+
+
 def now_picture(parts, word, night, temp, color, feels, wind, small_print="white"):
     """Icon, temperature, then how it feels over the wind."""
     big = signlink.typeset([(color, "%d\u00b0" % temp)])

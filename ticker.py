@@ -93,7 +93,7 @@ SEND_TIME = 3                         # seconds before the sign starts showing i
 SCROLL_TEST = [("white", "SCROLL TEST 1 2 3 4 5")]
 RETRY = 30                            # after the sign couldn't be reached
 FORECAST_EVERY, FORECAST_OLD = 900, 6 * 3600
-EVENING = 19                          # forecast starts from tomorrow after this
+EVENING = 19                          # today's high is old news after this
 LIVE_KEEP = 120                       # hold the last good answer if a poll fails
 LIVE_IDLE = 60                        # live feed poll when no race is on
 FEED_OLD = 600                        # live feed not updated: race is over
@@ -287,7 +287,8 @@ def warmth(temp):
 
 
 def now_parts(wx, now, ink=INK):
-    """Conditions right now, from the board's own weather."""
+    """Conditions right now, from the board's own weather. Today's high and low
+    take over halfway through its time (see second_half)."""
     if not wx or None in (wx.get("temp"), wx.get("code")):
         return []
     temp, feels = wx["temp"], wx.get("feels", wx["temp"])
@@ -296,15 +297,30 @@ def now_parts(wx, now, ink=INK):
     night = is_dark(now)
     label = {"SUNNY": "CLEAR", "PARTLY SUNNY": "PARTLY CLOUDY"}.get(word, word) if night else word
     parts = [(color, "NOW %d %s FEELS %d WIND %s%s" % (temp, label, feels, wind, GAP))]
-    return signsky.now_picture(parts, word, night, temp, ink("now.temp", warmth(temp)),
-                               feels, wind, ink("now.text"))
+    heat = ink("now.temp", warmth(temp))
+    out = signsky.now_picture(parts, word, night, temp, heat, feels, wind, ink("now.text"))
+    high, low = wx.get("high"), wx.get("low")
+    if None not in (high, low) and now.hour < EVENING:
+        out.then = signsky.today_picture(
+            [(color, "NOW %d %s TODAY HIGH %d LOW %d%s" % (temp, label, high, low, GAP))], word, night, temp, heat,
+            high, low, [signlink.rgb_of(ink("weather." + k)) for k in ("high", "low")])
+    return out
+
+
+def second_half(pick, conf, ts):
+    """What a card with two sides shows by now. pick is Director.pick's."""
+    key, parts, still = pick
+    other = getattr(parts, "then", None)
+    if other is None or key[0] not in ("card", "show") or ts - key[2] < conf["secs"][base(key[1])] / 2 - 1:
+        return pick
+    return key + ("then",), other, still
 
 
 def forecast_parts(doc, now, ink=INK):
-    """Two still pictures of three days each. In the evening it starts from
-    tomorrow, since today is mostly over."""
+    """Two still pictures of three days each, from tomorrow. Today is on the
+    card for the weather now."""
     day = (doc or {}).get("daily") or {}
-    start = (now + dt.timedelta(days=now.hour >= EVENING)).strftime("%Y-%m-%d")
+    start = (now + dt.timedelta(days=1)).strftime("%Y-%m-%d")
     words, drawn = [], []
     for date, code, hi, lo, pct in zip(*(day.get(k) or [] for k in (
             "time", "weather_code", "temperature_2m_max", "temperature_2m_min",
@@ -670,14 +686,14 @@ def cards(*args, conf=None, **kw):
 
 def samples(now, ink=INK):
     """Stand-ins for cards with nothing to say, so they can still be previewed."""
-    days = [(now + dt.timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+    days = [(now + dt.timedelta(days=i + 1)).strftime("%Y-%m-%d") for i in range(7)]
     week = forecast_parts({"daily": {
         "time": days, "weather_code": [2, 61, 73, 0, 95, 3, 2],
         "temperature_2m_max": [41, 48, 30, 35, 52, 44, 40],
         "temperature_2m_min": [28, 35, 19, 21, 38, 33, 29],
         "precipitation_probability_max": [0, 80, 70, 0, 60, 10, 0]}}, now, ink)
     return {
-        "now": now_parts({"temp": 34, "feels": 27, "wind": 12, "wind_dir": 225, "code": 73}, now, ink),
+        "now": now_parts({"temp": 34, "feels": 27, "wind": 12, "wind_dir": 225, "code": 73, "high": 38, "low": 21}, now, ink),
         "weather": week[0], "weather 2": week[1] or week[0],
         "soon": signrain.soon_parts("RAIN", 20, ink("soon.text", "cyan")),
         "freeze": signrain.freeze_parts(28, ink("freeze.text")),
@@ -1116,7 +1132,7 @@ def choose(n, now, director):
         messages = [{**m, "dim": True} for m in messages]
         if show and show["card"] != "test":           # that one measures the full size
             show = {**show, "parts": dim(show["parts"])}
-    return director.pick(now, clock, deck, race, messages, n.conf, show)
+    return second_half(director.pick(now, clock, deck, race, messages, n.conf, show), n.conf, ts)
 
 
 def companion(pick, n, ts):

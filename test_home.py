@@ -371,6 +371,49 @@ class Home(unittest.TestCase):
         self.assertNotIn("Power outage risk:", signpage.page())
 
     # ---- the Pixoo's lettering
+    def test_day_pictures_follow_the_forecast(self):
+        kind = lambda *day: pixoomodern.day_kind(day)
+        for code, want in ((0, "sun"), (1, "sun"), (2, "part"), (3, "cloud"), (45, "cloud"), (53, "rain"), (65, "rain"),
+                           (73, "snow"), (81, "rain"), (86, "snow"), (95, "storm"), (99, "storm")):
+            self.assertEqual(kind("THU", 40, 30, 100, code), want, code)
+        self.assertEqual(kind("THU", 60, 41, 100), "rain")          # saved before the code was asked for
+        self.assertEqual(kind("THU", 30, 21, 100, None), "snow")
+        self.assertEqual(kind("THU", 60, 41, None), "part")
+
+    def test_each_display_has_its_own_holiday_switch(self):
+        day = dt.datetime(2026, 12, 23, 12).astimezone()
+        for sign, pixoo in ((True, True), (True, False), (False, True), (False, False)):
+            saved = {"festive": {"sign": sign, "pixoo": pixoo}}
+            self.assertEqual(bool(signholiday.today(day, signholiday.shown(saved, "sign"))), sign)
+            self.assertEqual(bool(signholiday.today(day, signholiday.shown(saved, "pixoo"))), pixoo)
+        for saved in ({}, None, {"festive": "x"}):                  # never touched: both on
+            self.assertTrue(signholiday.today(day, signholiday.shown(saved, "pixoo")))
+
+    def test_new_year_countdown_follows_each_switch(self):
+        eve = dt.datetime(2026, 12, 31, 23, 59, 30).astimezone()
+        for sign, pixoo in ((True, True), (True, False), (False, True), (False, False)):
+            conf = ticker.settings({"settings": {"festive": {"sign": sign, "pixoo": pixoo}}})
+            self.assertEqual((conf["sign_days"]["newyear"], conf["pixoo_days"]["newyear"]), (sign, pixoo))
+            n = ticker.Now([], [], None, {}, conf, None)
+            told = ticker.companion(("clock", "11:59"), n, eve.timestamp())
+            self.assertEqual((told["party"], bool(told["timer"])), (pixoo, pixoo))
+
+    def test_pixoo_dresses_up_only_near_a_holiday(self):
+        xmas = signholiday.today(dt.date(2026, 12, 23), signholiday.choices({}))
+        self.assertTrue(xmas)
+        args = board.DEMO_DIRT, board.DEMO_JF, board.DEMO_WX, {}
+        for name in ("flag", "weather", "nascar", "services"):
+            with patch.object(pixoohome, "theme", lambda *a: None):
+                plain = board.SCREENS[name](*args)
+            with patch.object(pixoohome, "theme", lambda *a: xmas):
+                frames, _ms = board.SCREENS[name](*args)
+                moving = board.SCREENS[name](*args, phase=3)
+            self.assertNotIsInstance(plain, tuple)
+            self.assertNotIsInstance(moving, tuple)
+            self.assertEqual(len(frames), 2)
+            self.assertNotEqual(list(frames[0].getdata()), list(frames[1].getdata()))
+            self.assertIsNone(pixoomodern.THEME)
+
     def test_words_are_crisp_and_fit(self):
         written, lines, real = [], {}, pixoomodern.write
 
@@ -390,7 +433,7 @@ class Home(unittest.TestCase):
             for temp in (-24, -4, 7, 68, 104):
                 for code in (0, 3, 63, 73, 95):
                     m.weather(b, {}, {}, {**wx, "temp": temp, "code": code, "high": 104, "low": -24,
-                                          "days": [("WED", 104, -24, 100), ("SAT", 7, -4, 0), ("MON", 71, 55, None)]})
+                                          "days": [("WED", 104, -24, 100, 95), ("SAT", 7, -4, 0, 73), ("MON", 71, 55, None)]})
             for state in ("racing", "rained", "watch", "dark"):
                 m.dirt_tracks(b, {**b.DEMO_DIRT, "rows": [{**r, "state": state, "prob": 100} for r in b.DEMO_DIRT["rows"]]}, {}, wx)
             m.nascar(b, {}, {}, wx)

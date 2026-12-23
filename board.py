@@ -43,7 +43,7 @@ WEATHER_URL = (
     "https://api.open-meteo.com/v1/forecast"
     f"?latitude={LAT}&longitude={LON}"
     "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m"
-    "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+    "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
     "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto"
     "&forecast_days=4"
 )
@@ -67,7 +67,7 @@ DEMO_DIRT = {
 DEMO_WX = {
     "temp": 68, "feels": 66, "high": 84, "low": 61,
     "code": 1, "wind": 7, "rain": 20,
-    "days": [("SAT", 84, 61, 80), ("SUN", 79, 58, 20), ("MON", 71, 55, 5)],
+    "days": [("SAT", 84, 61, 80, 63), ("SUN", 79, 58, 20, 2), ("MON", 71, 55, 5, 0)],
     "services": {"rows": [{"name": "BATHROOMREPORT", "up": False, "uptime": 87.1},
                           {"name": "JELLYFIN", "up": True, "uptime": 99.9},
                           {"name": "PI-HOLE", "up": True, "uptime": 100.0},
@@ -216,10 +216,27 @@ def tracks_live(dirt):
 
 
 def _drawn(name):
-    """A screen from pixoomodern.py, called the way every screen is."""
-    def screen(dirt, bath, wx, cal, phase=0):
-        return pixoomodern.SCREENS[name](sys.modules[__name__], dirt, bath, wx, phase)
+    """A screen from pixoomodern.py, called the way every screen is. On or near
+    a holiday it's dressed for it. Without a phase it stands still, but for the
+    lights, which twinkle by themselves."""
+    def screen(dirt, bath, wx, cal, phase=None):
+        festive = None if name in ("holiday", "power") else pixoohome.theme(DATA_DIR, dt.datetime.now())
+        pixoomodern.THEME = festive
+        try:
+            img = pixoomodern.SCREENS[name](sys.modules[__name__], dirt, bath, wx, phase or 0)
+        finally:
+            pixoomodern.THEME = None
+        if not festive or isinstance(img, tuple):
+            return img
+        if phase is not None:
+            return pixoomodern.lights(img, festive, int(time.time() * 1.4) % 2)
+        return [pixoomodern.lights(img.copy(), festive, f) for f in (0, 1)], 700
     return screen
+
+
+def still(img):
+    """One picture, from a screen that may be several."""
+    return img[0][0] if isinstance(img, tuple) else img
 
 
 SCREENS = {**{name: _drawn(name) for name in pixoomodern.SCREENS}, "photo": screen_photo}
@@ -492,7 +509,8 @@ def fetch():
                 (_day_name(raw_w["daily"]["time"][i]),
                  round(day["temperature_2m_max"][i]),
                  round(day["temperature_2m_min"][i]),
-                 round((day.get("precipitation_probability_max") or [0] * 9)[i]))
+                 round((day.get("precipitation_probability_max") or [0] * 9)[i]),
+                 (day.get("weather_code") or [None] * 9)[i])
                 for i in range(1, min(4, len(day["temperature_2m_max"])))
             ],
         }
@@ -812,7 +830,7 @@ def run(dev):
     last_fetch, last_state, last_cmd = time.time(), dirt.get("state"), 0
     race_visits, flag_due, alone = 0, False, None
     partner = together.Partner(os.path.join(DATA_DIR, together.FILE))
-    queue, plan, matched = [], [], False
+    queue, plan, matched, snaps = [], [], False, 0
 
     def refresh():
         nonlocal dirt, wx, cal, last_fetch, last_state, flag_due
@@ -852,7 +870,7 @@ def run(dev):
 
     def choose():
         """(screen, seconds, rank), or None."""
-        nonlocal queue, plan, matched, flag_due
+        nonlocal queue, plan, matched, flag_due, snaps
         now = time.time()
         if queue:
             return queue.pop(0)
@@ -870,7 +888,9 @@ def run(dev):
         doc, racing = partner.look(now), tracks_live(dirt)
         photo = "photo", dict(rotation(dwell=cfg["dwell"]))["photo"], together.FILL
         if doc and can("photo") and (matched or doc["mode"] == "photos" and not racing):
-            matched = False
+            matched, snaps = False, snaps + 1
+            if snaps % 4 == 0 and can("holiday"):         # its picture joins the photos
+                return "holiday", photo[1], together.FILL
             return photo
         for _ in range(2):                # what's left of this round, then a new one
             while plan:
@@ -1034,11 +1054,11 @@ def main():
                          {"code": "FON", "when": "SAT",    "state": "dark",   "prob": 2}]}
         for name, dd in (("flag-friday", dirt), ("flag-dark", dark),
                          ("flag-saturday", sat), ("flag-rainout", rain)):
-            SCREENS["flag"](dd, bath, wx, cal).save(
+            still(SCREENS["flag"](dd, bath, wx, cal)).save(
                 os.path.join(args.preview, f"{name}.png"))
             print(name)
         for name in ("weather", "nascar", "podium", "photo", "services", "jellyfin"):
-            SCREENS[name](dirt, bath, wx, cal).save(
+            still(SCREENS[name](dirt, bath, wx, cal)).save(
                 os.path.join(args.preview, f"{name}.png"))
             print(name)
         return

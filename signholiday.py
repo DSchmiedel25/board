@@ -238,6 +238,14 @@ def choices(saved):
     return {h[0]: bool(saved.get(h[0], h[5])) for h in HOLIDAYS}
 
 
+def shown(settings, where):
+    """choices for one display, "sign" or "pixoo": none of them if holidays are
+    switched off there."""
+    settings = settings if isinstance(settings, dict) else {}
+    on = settings.get("festive") if isinstance(settings.get("festive"), dict) else {}
+    return {k: v and bool(on.get(where, True)) for k, v in choices(settings.get("holidays")).items()}
+
+
 def today(now, on):
     """(key, colors, picture, greeting or "") for the holiday it is, or is
     nearly, else None. One on the very day beats one coming up."""

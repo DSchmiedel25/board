@@ -87,8 +87,31 @@ def _gradient(top, bottom):
     return img
 
 
+THEME = None                          # the holiday a screen is being dressed for
+
+
 def back(name="night"):
+    """A screen's background. Holidays color the plain ones; green, amber and
+    red still mean what they say."""
+    if THEME and name in ("night", "blue", "purple"):
+        return _gradient(*GROUND.get(THEME[2], ((30, 20, 74), (10, 8, 30)))).copy()
     return _gradient(*BACK[name]).copy()
+
+
+BULBS = {"christmas": ((255, 64, 64), (50, 214, 104), (255, 206, 84), (84, 168, 255))}
+
+
+def lights(img, found, lit):
+    """A string of lights along the top, every other one bright."""
+    colors = BULBS.get(found[0]) or [signlink.rgb_of(c) for c in found[1]]
+    for x in range(64):
+        img.putpixel((x, 0), (34, 44, 44))
+    for i in range(10):
+        color = colors[i % len(colors)]
+        color = color if i % 2 == lit else blend((14, 16, 26), color, .4)
+        for dx in range(3):               # one dot tall, so it never touches the words
+            img.putpixel((3 + i * 6 + dx, 0), color)
+    return img
 
 
 class Shapes:
@@ -243,6 +266,27 @@ def falling(s, kind, phase):
             s.dot(x, y, .65, (255, 255, 255, round(110 + 90 * math.sin((phase + x * 9) / 14))))
 
 
+# A day's weather, nine dots across.
+DAYS = {
+    "sun": ("....y....", ".y.....y.", "...yyy...", "y..yyy..y", "...yyy...", ".y.....y.", "....y...."),
+    "part": (".........", "......yy.", "...wwwyyy", "..wwwwwy.", ".wwwwwww.", "wwwwwwwww", "........."),
+    "cloud": (".........", "...www...", "..wwwww..", ".wwwwwww.", "wwwwwwwww", "wwwwwwwww", "........."),
+    "rain": ("...www...", "..wwwww..", ".wwwwwww.", "wwwwwwwww", ".........", "..b..b..b", ".b..b..b."),
+    "snow": ("...www...", "..wwwww..", ".wwwwwww.", "wwwwwwwww", ".........", ".s..s..s.", "...s..s.."),
+    "storm": ("...www...", "..wwwww..", ".wwwwwww.", "wwwwwwwww", "....yy...", "...yy....", "....y....")}
+INK = {"w": (224, 233, 248), "b": (104, 178, 255), "s": WHITE, "y": (255, 206, 84)}
+
+
+def day_kind(day):
+    """Which picture: from the forecast's code, or the chance of rain if an
+    older forecast has no code."""
+    code = day[4] if len(day) > 4 else None
+    if code is None:
+        return ("snow" if day[1] <= 34 else "rain") if len(day) > 3 and (day[3] or 0) >= 50 else "part"
+    return ("storm" if code >= 95 else "snow" if 71 <= code <= 77 or code in (85, 86) else "rain" if code >= 51
+            else "cloud" if code >= 3 else "part" if code == 2 else "sun")
+
+
 def weather(b, dirt, bath, wx, phase=0):
     if wx.get("status") in ("OFFLINE", "UNKNOWN") or "temp" not in wx:
         return empty("No weather", "Trying again")
@@ -251,33 +295,34 @@ def weather(b, dirt, bath, wx, phase=0):
     with Shapes(img) as s:
         falling(s, kind, phase)
         if kind == "storms" and phase % 40 < 3:
-            s.pill(0, 0, 64, 38, (210, 214, 255, (90, 50, 24)[phase % 40]), 0)
-        sky_icon(s, kind, 48, 14, phase)
-        s.pill(1, 36, 63, 63, (6, 10, 24, 130), 4)
+            s.pill(0, 0, 64, 31, (210, 214, 255, (90, 50, 24)[phase % 40]), 0)
+        sky_icon(s, kind, 50, 12, phase, .85)
+        s.pill(1, 30, 63, 64, (6, 10, 24, 135), 4)
     if kind == "night":                                       # bite the moon
-        bite = _gradient(*SKY[kind])
-        mask = Image.new("L", (64, 64), 0)
-        with_big = Image.new("L", (512, 512), 0)
-        ImageDraw.Draw(with_big).ellipse([v * 8 for v in (45, 1.5, 58.5, 15)], fill=255)
-        mask.paste(with_big.resize((64, 64), Image.BOX))
-        img.paste(bite, (0, 0), mask)
+        big = Image.new("L", (512, 512), 0)
+        ImageDraw.Draw(big).ellipse([v * 8 for v in (47.4, 1.4, 58.9, 12.9)], fill=255)
+        img.paste(_gradient(*SKY[kind]), (0, 0), big.resize((64, 64), Image.BOX))
     big = str(wx["temp"])
     size = 18 if len(big) < 3 else 14
-    write(img, 2, 23, big, size, WHITE, True)
-    x, y = 4 + wide(big, size, True), 5 if size == 18 else 9
+    write(img, 2, 21, big, size, WHITE, True)
+    x, y = 4 + wide(big, size, True), 3 if size == 18 else 7
     for dx, dy in ((1, 0), (2, 0), (0, 1), (3, 1), (0, 2), (3, 2), (1, 3), (2, 3)):       # the degree sign
         img.putpixel((x + dx, y + dy), WHITE)
     hi, lo = wx.get("high"), wx.get("low")
     if hi is not None and lo is not None:
-        write(img, 3, 34, "H %s  L %s" % (hi, lo), 9, (232, 240, 255))
+        write(img, 3, 29, "H %s  L %s" % (hi, lo), 9, (232, 240, 255))
     if wx.get("status") == "STALE":
         with Shapes(img) as s:
-            s.dot(60.5, 33, 1.6, AMBER)
+            s.dot(60.5, 26, 1.6, AMBER)
     for i, day in enumerate(wx.get("days", [])[:3]):
-        x, wet = 12 + i * 20, len(day) > 3 and (day[3] or 0) >= 30
-        write(img, x, 45, nice(day[0]), 9, (130, 190, 255) if wet else (206, 216, 238), align="m")
-        write(img, x, 53, str(day[1]), 9, WHITE, align="m")
-        write(img, x, 61, "%d%%" % day[3] if wet else str(day[2]), 8, (130, 190, 255) if wet else (166, 178, 204), align="m")
+        x = 12 + i * 20
+        write(img, x, 38, nice(day[0]), 9, (206, 216, 238), align="m")
+        for dy, row in enumerate(DAYS[day_kind(day)]):
+            for dx, dot in enumerate(row):
+                if dot in INK:
+                    img.putpixel((x - 5 + dx, 40 + dy), INK[dot])
+        write(img, x, 55, str(day[1]), 9, WHITE, align="m")
+        write(img, x, 63, str(day[2]), 9, (166, 178, 204), align="m")
     return img
 
 

@@ -7,6 +7,11 @@ import nascar
 import pixoomodern
 
 class RaceScrollTests(unittest.TestCase):
+    def setUp(self):
+        p = patch.object(board.pixoohome, 'theme', lambda *a: None)       # no lights today
+        p.start()
+        self.addCleanup(p.stop)
+
     def data(self, state, count=40):
         doc = {'events': [{'name': 'Race at IOWA', 'status': {'type': {'state': state}},
                 'competitions': [{'competitors': [
@@ -36,8 +41,8 @@ class RaceScrollTests(unittest.TestCase):
     def test_legacy_and_empty(self):
         wx = {'nascar': {'podium': {'top': [('1', 'BELL'), ('2', 'GIBBS'), ('3', 'BLANEY')]}}}
         self.assertFalse(pixoomodern.moves(board, 'podium', wx))
-        board.SCREENS['podium']({}, {}, wx, {})
-        board.SCREENS['podium']({}, {}, {}, {})
+        board.SCREENS['podium']({}, {}, wx, {}, phase=0)
+        board.SCREENS['podium']({}, {}, {}, {}, phase=0)
 
     def test_race_night_includes_order(self):
         with patch.object(board, "is_race_night", return_value=True):

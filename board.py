@@ -913,8 +913,8 @@ def run(dev):
         if name == "timer":
             return count_down()
         if name == "alert":
-            words = (partner.look(time.time()) or {}).get("words") or ["WEATHER"]
-            push(dev, alert_picture(words), cfg["brightness"])
+            push(dev, alert_picture(partner.saying[:1]), cfg["brightness"])
+            del partner.saying[:1]
             return nap(dwell, rank)
         if name == "podium":
             _race_at[0] = race_visits

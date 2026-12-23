@@ -73,6 +73,7 @@ class Partner:
     def __init__(self, path):
         self.path, self.doc, self.read_at = path, None, None
         self.had = {}                 # showing -> when it was last matched
+        self.saying = []              # the words for each alert screen handed out
 
     def look(self, ts):
         """What the sign says, or None if there's nothing to go with."""
@@ -94,11 +95,15 @@ class Partner:
         for card in doc.get("cards") or []:
             rank, again = RANK.get(card, MATCH), AGAIN.get(card)
             name, secs = (doc.get("match") or {}).get(card) or ("", 0)
-            steps = [(name, secs)] if name else []
-            steps = [(name, secs, rank) for name, secs in steps if can(name)]
+            words = doc.get("words")
+            words = (words.get(card) or []) if isinstance(words, dict) else []
+            if name == "alert":       # a screen for each, sharing the time, or none if there's nothing to say
+                steps = [(name, max(10, secs // len(words)), rank) for _ in words]
+            else:
+                steps = [(name, secs, rank)] if name and can(name) else []
             key = "%s %s" % (card, doc.get("id"))
             if steps and (key not in self.had or again and ts - self.had[key] >= again):
-                return rank, steps, key
+                return rank, steps, key, words
         return None
 
     def timer(self, ts):
@@ -120,4 +125,6 @@ class Partner:
             return []
         self.had = {k: t for k, t in self.had.items() if ts - t < 3600}
         self.had[got[2]] = ts
+        if got[1][0][0] == "alert":
+            self.saying = list(got[3])
         return got[1]

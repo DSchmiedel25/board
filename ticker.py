@@ -904,7 +904,8 @@ def _save(name, doc):
 class Now:
     """Everything the loop needs for one decision."""
 
-    def __init__(self, clock, deck, race, sign, conf, show):
+    def __init__(self, clock, deck, race, sign, conf, show, alerts=None):
+        self.alerts = deck if alerts is None else alerts         # as they are before any share a screen
         self.clock, self.deck, self.race = clock, deck, race
         self.sign, self.conf, self.show = sign, conf, show
 
@@ -1029,7 +1030,8 @@ class Sources:
             show = {**show, "parts": parts} if parts else None
         else:
             show = None
-        return Now(face(state, now, Ink(conf["colors"]), signholiday.today(now, conf["sign_days"])), cards(*args, conf=conf, **kw), race, sign, conf, show)
+        return Now(face(state, now, Ink(conf["colors"]), signholiday.today(now, conf["sign_days"])), cards(*args, conf=conf, **kw), race, sign, conf, show,
+                   [c for c in all_cards(*args, **kw) if base(c[0]) in together.ALERTS])
 
 
 def with_jellyfin(state):
@@ -1125,6 +1127,15 @@ def companion(pick, n, ts):
         cards = [base(name) for name in names]
     elif kind == "race":
         cards, key = ["race"], repr(pick[1])          # the same until the flag changes
+    words = {}                            # what each alert card up there says in full
+    said = {name: parts for name, parts, _ in n.alerts}
+    if kind == "show" and n.show:         # one picked by hand may be an example
+        said.setdefault(names[0], n.show["parts"])
+    for name in names:
+        for _, text in (said.get(name) or []) if base(name) in together.ALERTS else []:
+            text, held = " ".join(text.split()), words.setdefault(base(name), [])
+            if text and text not in held:
+                held.append(text)
     timer = next(iter(signtimer.live(n.sign, ts)), None)
     # The Pixoo counts the last seconds itself, whether or not the sign joins in.
     at = signholiday.midnight(dt.datetime.fromtimestamp(ts).astimezone()) if n.conf["pixoo_days"]["newyear"] else None
@@ -1133,8 +1144,7 @@ def companion(pick, n, ts):
         key = "party"
     return {"mode": n.conf["pixoo"], "off": kind == "off", "cards": cards, "id": key,
             "match": {c: n.conf["match"][c] for c in cards if c in n.conf["match"]},
-            "words": [t.strip() for name, parts, _ in n.deck
-                      if name in names and base(name) in together.ALERTS for _, t in parts][:1],
+            "words": words,
             "timer": timer and {k: timer.get(k) for k in ("name", "secs", "ends")}, "party": bool(at)}
 
 

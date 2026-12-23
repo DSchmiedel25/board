@@ -71,7 +71,7 @@ class Together(unittest.TestCase):
             def say(doc):
                 with open(os.path.join(d, together.FILE), "w") as f:
                     json.dump({"at": clock.now, "mode": "photos", "off": False, "cards": [], "id": "x",
-                               "words": [], "timer": None,
+                               "words": {c: [c.upper()] for c in doc.get("cards", []) if c in together.ALERTS}, "timer": None,
                                "match": {c: together.USUAL.get(c, ["", 30]) for c in doc.get("cards", [])},
                                **doc}, f)
             for at, doc in says:
@@ -127,7 +127,7 @@ class Together(unittest.TestCase):
         self.assertEqual(self.names(60, [(0, {"cards": ["nascar"]})], screens={"photo", "weather"}), ["photo"])
 
     def test_a_warning_cuts_in_at_once(self):
-        warn = {"cards": ["warning"], "id": "w", "words": ["HIGH WIND WARNING"]}
+        warn = {"cards": ["warning"], "id": "w", "words": {"warning": ["HIGH WIND WARNING"]}}
         for before in ({}, {"cards": ["now"], "id": "1"}, {"cards": ["outage"], "id": "1"},
                        {"timer": {"name": "", "secs": 900, "ends": T0 + 900}}):
             got = self.play(160, [(0, before), (15, warn)])
@@ -135,6 +135,37 @@ class Together(unittest.TestCase):
             self.assertEqual([at for at, n in got if at > 15][0], 75)     # a full minute
         got = self.play(160, [(0, warn), (10, {"cards": ["outage"], "id": "o"})])
         self.assertEqual([n for _, n in got][:3], ["alert", "services", "photo"])
+
+    def test_an_alert_always_has_its_words(self):
+        now = dt.datetime(2026, 12, 23, 15).astimezone()
+        conf = ticker.settings(None)
+        want = {"WIND ADVISORY": "WIND ADVISORY TO THU 11AM", "FLOOD WATCH": "FLOOD WATCH TO THU 11AM"}
+        parts = lambda n: ticker.watch_parts(n, now + dt.timedelta(hours=20), now)
+        full = [("watch 1", parts("WIND ADVISORY"), None), ("watch 2", parts("FLOOD WATCH"), None),
+                ("weather", ticker.samples(now)["weather"], None)]
+        for pick, words in (("watch 1", ["WIND ADVISORY"]), ("watch 1+watch 2", ["WIND ADVISORY", "FLOOD WATCH"]),
+                            ("weather+watch 2", ["FLOOD WATCH"])):          # sharing the sign, or not
+            n = ticker.Now([], [(pick, [("white", "SHARED")], None)], None, {}, conf, None, full)
+            self.assertEqual(ticker.companion(("card", pick, 1.0), n, now.timestamp())["words"],
+                             {"watch": [want[w] for w in words]}, pick)
+        # Picked by hand on the page when there isn't one: the example's words.
+        n = ticker.Now([], [], None, {}, conf, {"card": "soon", "parts": ticker.samples(now)["soon"]}, [])
+        self.assertEqual(ticker.companion(("show", "soon", 1), n, now.timestamp())["words"], {"soon": ["RAIN IN 20 MIN"]})
+
+    def test_a_screen_for_each_alert(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, together.FILE)
+
+            def take(words, id):
+                with open(path, "w") as f:
+                    json.dump({"at": T0, "mode": "photos", "cards": ["watch"], "id": id, "words": words,
+                               "match": {"watch": ["alert", 30]}}, f)
+                p = together.Partner(path)
+                return [(n, s) for n, s, _ in p.take(T0, lambda n: True)], p.saying
+            self.assertEqual(take({"watch": ["A", "B"]}, "1"), ([("alert", 15), ("alert", 15)], ["A", "B"]))
+            self.assertEqual(take({"watch": ["A"]}, "2"), ([("alert", 30)], ["A"]))
+            for none in ({}, {"watch": []}, ["OLD"], None):                 # no words, no screen
+                self.assertEqual(take(none, "3"), ([], []))
 
     def test_a_pin_stays_but_for_a_warning(self):
         got = self.names(200, [(0, {}), (30, {"cards": ["outage"], "id": "1"}),
@@ -184,7 +215,7 @@ class Together(unittest.TestCase):
         self.assertTrue(say("off")["off"])
         self.assertEqual(say("race", ("race", 1, 2), 5)["id"], say("race", ("race", 1, 2), 6)["id"])
         self.assertNotEqual(say("race", ("race", 1, 2), 5)["id"], say("race", ("race", 1, 1), 5)["id"])
-        self.assertEqual(say("news", "warning", now)["words"], ["HIGH WIND WARNING"])
+        self.assertEqual(say("news", "warning", now)["words"], {"warning": ["HIGH WIND WARNING"]})
         json.dumps(say("news", "warning", now))
         for card in together.USUAL:
             self.assertIn(card, {k for k, _, _ in ticker.CARDS})
@@ -257,7 +288,7 @@ class Together(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             def say(i, card):
                 with open(os.path.join(d, together.FILE), "w") as f:
-                    json.dump({"at": clock.now, "mode": "mix", "cards": [card], "id": str(i), "words": ["TORNADO WARNING"],
+                    json.dump({"at": clock.now, "mode": "mix", "cards": [card], "id": str(i), "words": {card: ["TORNADO WARNING", "FLOOD WATCH THU 1AM"]},
                                "timer": {"name": "EGGS", "secs": 60, "ends": T0 + 390} if i > 11 else None,
                                "match": {card: together.USUAL[card]}}, f)
             clock.events = [(T0 + 30 * i, lambda i=i, c=c: say(i, c)) for i, c in enumerate(together.USUAL)]

@@ -103,8 +103,33 @@ class Cards(Base):
                                        "THU 30/18 PARTLY SUNNY    ")
         self.assertEqual(d["weather 2"], "FRI 41/33 RAIN 65%    SAT 33/27 ICE 40%    "
                                          "SUN 36/29 FOG    ")
-        noon = ticker.forecast_parts(FORECAST, NOW.replace(hour=12))
-        self.assertTrue(text(noon[0]).startswith("MON 31/20 CLOUDY"))
+        for hour in (0, 12):                         # never today: that's with the weather now
+            page = ticker.forecast_parts(FORECAST, NOW.replace(hour=hour))[0]
+            self.assertTrue(text(page).startswith("TUE 29/15 SNOW"))
+
+    def test_todays_high_and_low_are_with_the_weather_now(self):
+        noon = NOW.replace(hour=12)
+        for temp in (-24, -4, 7, 44, 101):
+            for high, low in ((54, 30), (8, 5), (101, 77), (-2, -18), (108, -10)):
+                wx = {"temp": temp, "feels": temp, "wind": 12, "wind_dir": 225, "code": 73, "high": high, "low": low}
+                then = ticker.now_parts(wx, noon).then
+                self.assertIn("TODAY HIGH %d LOW %d" % (high, low), text(then))
+                for f in then.frames:
+                    self.assertPicture(f)
+        self.assertFalse(hasattr(ticker.now_parts(wx, noon.replace(hour=21)), "then"))      # today is mostly over
+        self.assertFalse(hasattr(ticker.now_parts({**wx, "high": None}, noon), "then"))
+        # Halfway through its time, whichever way it came up. The Pixoo stays put.
+        parts, conf = ticker.now_parts(wx, noon), ticker.settings(None)
+        n = ticker.Now([], [], None, {}, conf, None)
+        for kind in ("card", "show"):
+            pick = (kind, "now", 1000.0), parts, False
+            self.assertEqual(ticker.second_half(pick, conf, 1020), pick)
+            key, other, _ = ticker.second_half(pick, conf, 1030)
+            self.assertIs(other, parts.then)
+            self.assertNotEqual(key, pick[0])
+            self.assertEqual(ticker.companion(key, n, 1030)["id"], ticker.companion(pick[0], n, 1020)["id"])
+        plain = ("card", "stocks", 1000.0), [("white", "X")], False
+        self.assertEqual(ticker.second_half(plain, conf, 1050), plain)
 
     def test_forecast_pictures_fill_the_sign(self):
         codes = (0, 2, 3, 45, 61, 66, 73, 95)
@@ -214,7 +239,7 @@ class Directing(unittest.TestCase):
         got = self.run_for(ticker.Director(), self.NOON, 12)
         self.assertEqual(len(got), 12)
         starts = [g[:7] for g in got if not g.endswith("31\u00b0")]
-        self.assertEqual(starts, ["MON 31/", "THU 30/", "CUP AT ", "PI-HOLE"])
+        self.assertEqual(starts, ["TUE 29/", "FRI 41/", "CUP AT ", "PI-HOLE"])
         self.assertEqual(got[1], "12:01 PM31\u00b0")
 
     def test_night_is_just_the_clock(self):

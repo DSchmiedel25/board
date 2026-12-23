@@ -29,6 +29,9 @@ SCREENS = [
     ("photo",    "Photos",      "Your uploads, one per turn"),
     ("services", "Services",    "Red when something's down"),
     ("jellyfin", "Now playing", "Only while something is streaming"),
+    ("agenda",   "Today",       "Reminders and what's on the calendar"),
+    ("pi",       "Pi health",   "Temperature, storage and memory"),
+    ("holiday",  "Holiday",     "Only on or near one"),
 ]
 RANK = {"warning": WARNING, "outage": OUTAGE, "race": RACE}
 # Sign card -> [Pixoo screen, seconds] until the owner picks others. "" means
@@ -36,7 +39,8 @@ RANK = {"warning": WARNING, "outage": OUTAGE, "race": RACE}
 USUAL = {"warning": ["alert", 60], "outage": ["services", 30], "race": ["podium", 30],
          "soon": ["radar", 30], "watch": ["radar", 30], "now": ["weather", 20],
          "weather": ["weather", 20], "weather 2": ["weather", 20], "freeze": ["weather", 20],
-         "playing": ["jellyfin", 20], "nascar": ["nascar", 20], "dirt": ["flag", 20]}
+         "playing": ["jellyfin", 20], "nascar": ["nascar", 20], "dirt": ["flag", 20], "agenda": ["agenda", 30],
+         "chore": ["agenda", 30], "inside": ["weather", 20], "pi": ["pi", 30], "holiday": ["holiday", 30]}
 SECONDS = (10, 20, 30, 45, 60, 90, 120)
 # The sign's cards come and go, so each showing counts as new. A race is one
 # long showing, so it comes back this often, and at once for a new flag.

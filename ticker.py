@@ -38,7 +38,10 @@ import sys
 import threading
 import time
 
+import agenda
 import safefile
+import signholiday
+import signhome
 import signlink
 import signpage
 import signpages
@@ -69,8 +72,10 @@ FLAGS = {1: ("green", "GREEN"), 2: ("yellow", "CAUTION"), 3: ("red", "RED FLAG")
 SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
-URGENT = ("warning", "outage", "soon", "watch", "playing")     # worst first
+URGENT = ("warning", "outage", "pi", "agenda", "chore", "soon", "watch", "holiday", "playing")     # worst first
+AGENDA_EVERY = 600                    # seconds between looks at the calendars
 BACK_FOR = 120                        # seconds to say something is back up
+DAYTIME = ("soon", "agenda", "chore", "pi", "holiday")       # these can wait for morning
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
 NEWS_OLD, NEWS_LONG = 3 * 3600, 90     # seconds; characters of a headline
 DIM = 5                               # % brightness and under: small red letters
@@ -110,6 +115,9 @@ SLOTS = {
     "nascar.date": ("Date", "white"),
     "dirt.track": ("Track", "orange"),
     "pihole.label": ("Label", "white"), "pihole.text": ("Number", "green"),
+    "agenda.title": ("Event", "white"), "agenda.when": ("When", "cyan"),
+    "chore.text": ("Words", "yellow"), "pi.text": ("Words", "orange"),
+    "inside.text": ("Labels", "white"), "inside.temp": ("Temperatures", None),
 }
 
 
@@ -226,15 +234,17 @@ def is_dark(now):
     return math.degrees(height) < -0.833
 
 
-def clock_parts(temp, now, word=None, ink=INK):
+def clock_parts(temp, now, word=None, ink=INK, colors=None):
     """Time on the left, temperature on the right, and the sky between them if
     there's room."""
     t = "%d:%02d %s" % (now.hour % 12 or 12, now.minute, now.strftime("%p"))
     if temp is None:
-        return [(ink("clock.time"), t)]
+        return signholiday.paint(t, colors) if colors else [(ink("clock.time"), t)]
     parts = [(ink("clock.time"), t), (ink("clock.temp", warmth(temp)), "%d\u00b0" % temp)]
     if word:
         left, right = (signlink.typeset([p]) for p in parts)
+        if colors:
+            left = signlink.typeset(signholiday.paint(t, colors))
         # It holds still, since every load puts the sign out for a moment, but
         # each minute brings its next picture.
         # One color, so the whole clock can go as letters, which load at once.
@@ -484,6 +494,11 @@ CARDS = [
     ("nascar", "Next NASCAR race", False),
     ("dirt", "Dirt tracks", False),
     ("pihole", "Pi-hole", False),
+    ("agenda", "Next on the calendar", True),
+    ("chore", "Reminders", True),
+    ("inside", "Inside temperature", True),
+    ("pi", "Pi needs attention", True),
+    ("holiday", "Holiday greeting", True),
 ]
 
 
@@ -498,7 +513,7 @@ def least(parts, conf, still=False):
 def base(name):
     """"countdown 2" -> "countdown" and "weather+watch 1" -> "weather", but "weather 2" is a card of its own."""
     name = name.split("+")[0]             # two sharing go by the first
-    return next((k for k in ("countdown", "watch") if name.startswith(k)), name)
+    return next((k for k in ("countdown", "watch", "chore", "inside") if name.startswith(k)), name)
 
 
 def settings(sign):
@@ -537,12 +552,14 @@ def settings(sign):
             "pages": {k: bool(pages.get(k, False)) for k in signpages.CAN},
             "split": {k: bool(share.get(k, on)) for k, on in signsplit.CAN.items()},
             "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
+            "lead": s["lead"] if s.get("lead") in (0, 15, 30, 60, 120) else 60,
+            "holidays": signholiday.choices(s.get("holidays")),
             "order": together.in_order(s.get("order"), [k for k, _, _ in CARDS]),
             "match": {k: together.match(s.get("match"), k) for k, _, _ in CARDS},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
 
 
-def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None):
+def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None, home=None):
     """[(key, parts, news)] for everything with something to say, wanted or not.
     news identifies something worth interrupting for, or is None."""
     conf = settings(sign)
@@ -555,6 +572,9 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None):
     down = sorted((state.get("services") or {}).get("down") or [])
     warn = warning_parts(alerts, now, ink)
     week = forecast_parts(forecast, now, ink)
+    home = home or {}
+    event = agenda.next_up(home.get("events") or [], now)
+    ill = signhome.troubles(state.get("sysnet"))
     back = [] if down else (state.get("services") or {}).get("back") or []
     out = [
         ("outage", [(ink("outage.text"), "DOWN: %s    " % ", ".join(down[:4]))] if down else
@@ -576,6 +596,12 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None):
         ("dirt", dirt_parts(state.get("dirt"), ink), None),
         ("nascar", nascar_parts(state.get("nascar"), now, ink), None),
         ("pihole", pihole_parts(state.get("pihole"), ink), None),
+        ("agenda", signhome.agenda_parts(event, now, ink), signhome.soon_enough(event, now, conf["lead"])),
+        *signhome.chore_cards(sign, now, ink),
+        *signhome.inside_cards(signhome.rooms(home.get("rooms")),
+                               (state.get("weather") or {}).get("temp"), ink, warmth),
+        ("pi", signhome.pi_parts(state.get("sysnet"), ink), tuple(kind for kind, _ in ill)),
+        ("holiday", signholiday.parts(signholiday.today(now, conf["holidays"])), now.date().isoformat()),
         ("stale", [] if fresh else [("orange", "BOARD NOT UPDATING    ")], None),
     ]
     return [(name, styled(name, parts, conf), news) for name, parts, news in out if parts]
@@ -586,7 +612,7 @@ def styled(name, parts, conf):
     return signpages.turn(parts) if parts and conf["pages"].get(name) else parts
 
 
-def halves(state, forecast, alerts, now, sign=None, stocks=None, news=None):
+def halves(state, forecast, alerts, now, sign=None, stocks=None, news=None, home=None):
     """{card name: a short version, or None if it won't go in half the sign}."""
     ink, state, small = Ink(settings(sign)["colors"]), state or {}, signsplit.small
     out = {"watch %d" % (i + 1): signsplit.watch(n, ink("watch.text")) for i, (n, *_) in enumerate(
@@ -654,6 +680,12 @@ def samples(now, ink=INK):
                    (ink("nascar.date"), "SUN 2:30 PM    ")],
         "dirt": [(ink("dirt.track"), "TRACK    "), ("white", "2D 4H TO GATES    ")],
         "pihole": pihole_parts({"total": 1, "pct": 21}, ink),
+        "agenda": signhome.agenda_parts((now.replace(hour=18, minute=0) if now.hour < 18 else
+                                         now + dt.timedelta(minutes=45), "Dentist", False), now, ink),
+        "chore": signhome.chore_parts("TRASH TONIGHT", ink),
+        "inside": signhome.inside_cards([("INSIDE", 70, 41)], 28, ink, warmth)[0][1],
+        "pi": signhome.pi_parts({"temp_c": 82}, ink),
+        "holiday": signholiday.parts(("christmas", ("red", "green"), "tree", "MERRY CHRISTMAS")),
     }
 
 
@@ -751,8 +783,8 @@ class Director:
             if news is None or self.seen.get(name) == news:
                 continue
             self.seen[name] = news
-            if name == "soon" and night:
-                continue                  # rain can wait for morning
+            if base(name) in DAYTIME and night:
+                continue
             if name == "outage" or not first_look:
                 self.waiting[name] = parts
         present = {name for name, _, _ in deck}
@@ -879,7 +911,7 @@ class Sources:
         self.stocks = signstocks.Movers(STOCKS_KEY, saved.get("stocks"))
         self.live, self.live_at, self.racing = None, None, False
         self.live_got = 0
-        self.fetch_at = self.stocks_job = None
+        self.fetch_at = self.stocks_job = self.agenda_at = None
         self.down, self.back, self.back_at = [], [], 0
 
     def _recovered(self, services, ts):
@@ -942,7 +974,10 @@ class Sources:
             self.fetch_at = time.monotonic()
             threading.Thread(target=_fetch, daemon=True).start()
         args = (state, self.forecast, alerts, now)
-        kw = {"sign": sign, "stocks": self.stocks.data, "news": _file("news.json")}
+        if agenda.links() and (self.agenda_at is None or time.monotonic() - self.agenda_at > AGENDA_EVERY):
+            self.agenda_at = time.monotonic()
+            threading.Thread(target=agenda.refresh, daemon=True).start()
+        kw = {"sign": sign, "stocks": self.stocks.data, "news": _file("news.json"), "home": home_now(now)}
         show = sign.get("show")
         if show and 0 <= now.timestamp() - show["at"] < 600:
             real = {c[0]: c[1] for c in reversed(all_cards(*args, **kw))}
@@ -953,7 +988,7 @@ class Sources:
             show = {**show, "parts": parts} if parts else None
         else:
             show = None
-        return Now(face(state, now, Ink(conf["colors"])), cards(*args, conf=conf, **kw), race, sign, conf, show)
+        return Now(face(state, now, Ink(conf["colors"]), signholiday.today(now, conf["holidays"])), cards(*args, conf=conf, **kw), race, sign, conf, show)
 
 
 def with_jellyfin(state):
@@ -971,14 +1006,20 @@ def with_jellyfin(state):
     return {**state, "jellyfin": got}
 
 
-def face(state, now, ink=INK):
-    """The clock, with the weather if the board's is recent."""
+def home_now(now):
+    """What the cards about the house need that isn't in state.json."""
+    return {"events": agenda.events(now), "rooms": _file("homekit.json")}
+
+
+def face(state, now, ink=INK, holiday=None):
+    """The clock, with the weather if the board's is recent, in the colors of
+    the day if it's a holiday."""
     stamp = _when((state or {}).get("generated"))
     fresh = stamp and (now - stamp).total_seconds() < STATE_OLD
     wx = ((state or {}).get("weather") or {}) if fresh else {}
     code = wx.get("code")
     return clock_parts(wx.get("temp"), now, sky(code)[1] if code is not None else None,
-                       ink)
+                       ink, holiday and holiday[1])
 
 
 def message_parts(message):
@@ -1012,6 +1053,9 @@ def choose(n, now, director):
     if n.sign.get("off") or not level:
         return ("off",), signlink.Picture([("white", "")], signlink.blank(signlink.WIDTH)), True
     low = level <= DIM
+    party = signholiday.takeover(now) if n.conf["holidays"]["newyear"] else None
+    if party:
+        return party + (True,)
     timer = next(iter(signtimer.live(n.sign, ts)), None)
     if timer:
         got = signtimer.takeover(timer, ts)
@@ -1040,11 +1084,15 @@ def companion(pick, n, ts):
     elif kind == "race":
         cards, key = ["race"], repr(pick[1])          # the same until the flag changes
     timer = next(iter(signtimer.live(n.sign, ts)), None)
+    if kind == "party":                   # the Pixoo counts the last seconds itself
+        at = signholiday.midnight(dt.datetime.fromtimestamp(ts).astimezone())
+        timer = at and {"name": str(at.year), "secs": signholiday.LAST, "ends": at.timestamp()}
+        key = "party"
     return {"mode": n.conf["pixoo"], "off": kind == "off", "cards": cards, "id": key,
             "match": {c: n.conf["match"][c] for c in cards if c in n.conf["match"]},
             "words": [t.strip() for name, parts, _ in n.deck if name == "warning"
                       for _, t in parts][:1],
-            "timer": timer and {k: timer.get(k) for k in ("name", "secs", "ends")}}
+            "timer": timer and {k: timer.get(k) for k in ("name", "secs", "ends")}, "party": kind == "party"}
 
 
 def only_degrees(key, sent):
@@ -1065,7 +1113,7 @@ def label(key):
     if kind == "message":
         who = key[1][0]
         return "Message from %s" % who if who else "Your message"
-    return {"clock": "Clock", "race": "Live NASCAR race", "timer": "Timer", "off": "Dark"}[kind]
+    return {"clock": "Clock", "race": "Live NASCAR race", "timer": "Timer", "off": "Dark", "party": "New Year's"}[kind]
 
 
 def wait_for_time(at="/run/systemd/timesync", longest=180):
@@ -1103,6 +1151,8 @@ def loop():
                 told, told_at = tell, time.time()     # before the sign, which takes a while
                 _save(together.FILE, {"at": told_at, **tell})
             level = level_at(n.conf, now)
+            if pick[0] == "party" and level:
+                level = max(level, n.conf["day"])
             if level <= DIM:
                 level = 1
             if key != sent and not only_degrees(key, sent):
@@ -1117,6 +1167,8 @@ def loop():
                 signlink.dim(SIGN_ADDR, level)
                 lit = level
             rest = signtimer.wake(n.sign, time.time(), TICK)
+            if n.conf["holidays"]["newyear"]:
+                rest = min(rest, signholiday.wake(dt.datetime.now().astimezone(), TICK) or rest)
         except OSError as e:
             print("sign: %s" % e, file=sys.stderr)
             _save("signnow.json", {"at": time.time(), "lost": True})

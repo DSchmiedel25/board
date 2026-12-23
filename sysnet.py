@@ -187,8 +187,11 @@ def disks(mounts):
         # f_bavail, not f_bfree: the difference is the root reserve, which the
         # things writing to this disk cannot touch.
         free = s.f_bavail * s.f_frsize
+        # An unmounted folder answers for the disk it sits on, which would show
+        # a lost media drive as a healthy one.
+        gone = m != "/" and not os.path.ismount(os.path.realpath(m))
         out.append({
-            "mount": m,
+            "mount": m, **({"missing": True} if gone else {}),
             "free_gb": round(free / 1e9, 1),
             "total_gb": round(total / 1e9, 1),
             "pct": round((total - free) / total * 100, 1),

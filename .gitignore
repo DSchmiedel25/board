@@ -8,3 +8,5 @@ www/
 *.zip
 guests.json*
 guests.lock
+calendars.json*
+agenda.json*

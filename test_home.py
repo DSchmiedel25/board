@@ -1,0 +1,318 @@
+"""Calendar, reminders, the Pi's health, inside temperature and holidays."""
+import datetime as dt
+import io
+import json
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import agenda
+import board
+import control
+import guest
+import pixoohome
+import signhome
+import signholiday
+import signlink
+import signpage
+import sysnet
+import ticker
+
+NOW = dt.datetime(2026, 12, 23, 16, 20).astimezone()                      # a Wednesday
+INK = ticker.Ink()
+ICS = """BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//t//t//EN
+X-WR-CALNAME:School
+BEGIN:VEVENT
+UID:1
+DTSTART:20261223T230000Z
+DTEND:20261224T000000Z
+SUMMARY:Health Care Policy
+END:VEVENT
+BEGIN:VEVENT
+UID:2
+DTSTART;TZID=America/New_York:20261202T170000
+DTEND;TZID=America/New_York:20261202T180000
+RRULE:FREQ=WEEKLY
+SUMMARY:Study group
+END:VEVENT
+BEGIN:VEVENT
+UID:3
+DTSTART;VALUE=DATE:20261224
+DTEND;VALUE=DATE:20261226
+SUMMARY:Off work
+END:VEVENT
+BEGIN:VEVENT
+UID:4
+STATUS:CANCELLED
+DTSTART:20261223T220000Z
+DTEND:20261223T230000Z
+SUMMARY:Never mind
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+def text(parts):
+    return " ".join("".join(t for _, t in parts).split())
+
+
+class Reply:
+    status_code = 200
+
+    def __init__(self, blob):
+        self.blob = blob
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def iter_content(self, n):
+        yield self.blob
+
+
+class Home(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = d = tmp.name
+        for mod, name, value in (
+                (signpage, "DATA_DIR", d), (ticker, "DATA_DIR", d), (board, "DATA_DIR", d), (control, "DATA_DIR", d),
+                (signpage, "SIGN", os.path.join(d, "sign.json")), (guest, "GUESTS", os.path.join(d, "guests.json")),
+                (agenda, "LINKS", os.path.join(d, "c.json")), (agenda, "EVENTS", os.path.join(d, "a.json")),
+                (agenda, "ICS_URL", ""), (control, "HOMEKIT_FILE", os.path.join(d, "homekit.json")),
+                (control, "HOMEKIT_TOKEN", "t")):
+            p = patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def assertFits(self, parts):
+        self.assertIsInstance(parts, signlink.Picture)
+        self.assertEqual(len(parts.columns), signlink.WIDTH)
+        self.assertTrue(all(len(c) == signlink.HEIGHT for c in parts.columns))
+
+    # ---- calendar
+    def test_calendar(self):
+        with patch("requests.get", lambda link, **k: Reply(ICS.encode())) as _:
+            self.assertEqual(agenda.add("webcal://example.com/x.ics"), "")
+            self.assertEqual(agenda.saved(), [("School", "https://example.com/x.ics")])
+            self.assertIn("already", agenda.add("https://example.com/x.ics"))
+            self.assertIn("Paste", agenda.add("file:///etc/passwd"))
+            agenda.refresh(NOW)
+        got = agenda.events(NOW)
+        self.assertEqual([(a.strftime("%a %H"), t, d) for a, t, d in got[:3]],
+                         [("Wed 17", "Study group", False), ("Wed 18", "Health Care Policy", False),
+                          ("Thu 00", "Off work", True)])
+        self.assertNotIn("Never mind", [t for _, t, _ in got])
+        self.assertEqual(agenda.next_up(got, NOW)[1], "Study group")
+        for p in (agenda.LINKS, agenda.EVENTS):
+            self.assertEqual(os.stat(p).st_mode & 0o77, 0)                # the links are private
+        with patch("requests.get", lambda link, **k: Reply(b"<html>")):
+            self.assertIn("isn't a calendar", agenda.add("https://example.com/page"))
+            agenda.refresh(NOW)                                           # the site broke
+        self.assertEqual(len(agenda.events(NOW)), len(got))
+        self.assertEqual(agenda.failing(), {"School"})
+        self.assertEqual(agenda.events(NOW + dt.timedelta(days=3)), [])   # too old to trust
+        agenda.remove("School")
+        self.assertEqual((agenda.saved(), agenda.events(NOW)), ([], []))
+
+    def test_calendar_card(self):
+        at = lambda h, m=0, d=0: NOW.replace(hour=h, minute=m) + dt.timedelta(days=d)
+        for event, want in (((at(18), "Dentist", False), "DENTIST TODAY 6 PM"),
+                            ((at(17), "Dentist", False), "DENTIST IN 40 MIN"),
+                            ((at(9, 30, 1), "Parent Teacher's", False), "PARENT TEACHER'S THU 9:30 AM"),
+                            ((at(0), "Off work", True), "OFF WORK TODAY")):
+            parts = signhome.agenda_parts(event, NOW, INK)
+            self.assertEqual(text(parts), want)
+            self.assertFits(parts)
+        long = signhome.agenda_parts((at(18), "Health Care Policy \u2014 week 3 \U0001f600", False), NOW, INK)
+        self.assertNotIsInstance(long, signlink.Picture)                  # scrolls
+        self.assertIsNone(signhome.soon_enough((at(18), "X", False), NOW, 60))
+        self.assertTrue(signhome.soon_enough((at(17), "X", False), NOW, 60))
+        self.assertIsNone(signhome.soon_enough((at(17), "X", False), NOW, 0))
+
+    # ---- reminders
+    def test_reminders(self):
+        self.assertIn("name", signpage.handle({"do": "chore", "name": "", "at": "18:00"}))
+        self.assertIn("time", signpage.handle({"do": "chore", "name": "x", "at": "25:00"}))
+        c = {"id": "a", "name": "TRASH", "at": "18:00", "days": [2]}      # Wednesdays
+        sign, on = {"chores": [c]}, lambda day, h: dt.datetime(2026, 12, day, h).astimezone()
+        self.assertEqual([len(signhome.due(sign, on(23, h))) for h in (17, 18, 23)], [0, 1, 1])
+        self.assertEqual([len(signhome.due(sign, on(24, h))) for h in (1, 5, 6, 19)], [1, 1, 0, 0])
+        self.assertTrue(signhome.finish(sign, "a", on(24, 1)))            # after midnight, still last night's
+        self.assertEqual(signhome.due(sign, on(24, 1)), [])
+        self.assertFalse(signhome.finish(sign, "a", on(24, 1)))
+        self.assertEqual(len(signhome.due(sign, on(30, 18))), 1)          # and back next week
+        once = {"chores": [{"id": "b", "name": "CALL", "at": "09:00", "days": [], "date": "2026-12-24"}]}
+        self.assertEqual([len(signhome.due(once, on(d, 10))) for d in (23, 24, 26)], [0, 1, 1])
+        self.assertTrue(signhome.finish(once, "b", on(26, 10)))
+        self.assertEqual(once["chores"], [])
+        self.assertEqual(signhome.due({"chores": [{"id": "x"}, {"id": "y", "at": "zz", "days": [1]}]}, NOW), [])
+        for name in ("TRASH", "TRASH TONIGHT", "FEED THE DOGS DINNER NOW"):
+            self.assertFits(signhome.chore_parts(name, INK))
+
+    def test_reminder_from_the_page(self):
+        now = dt.datetime.now().astimezone()
+        ago = (now - dt.timedelta(minutes=2)).strftime("%H:%M")
+        self.assertEqual(signpage.handle({"do": "chore", "name": "trash", "at": ago,
+                                          **{"day%d" % i: "on" for i in range(7)}}), "")
+        self.assertEqual(signhome.due(signpage.load(), now), [])          # starts with the next one
+        with signpage.changing() as d:
+            d["chores"] = [{"id": "z", "name": "DOGS <b>", "at": ago, "days": list(range(7))}]
+        page = signpage.page()
+        self.assertIn("DOGS &lt;b&gt;", page)
+        self.assertNotIn("{{", page)
+        guest.add("Sam")
+        token = guest.guests()[0]["token"]
+        if ago < now.strftime("%H:%M"):                                   # not just after midnight
+            self.assertNotIn("DOGS", guest.page(token, "n"))
+            self.assertIn("can't", guest.finish(token, {"id": "z"}))
+            signpage.handle({"do": "rules", "name": "Sam", "on": "on", "chores": "on"})
+            self.assertIn("DOGS &lt;b&gt;", guest.page(token, "n"))
+            self.assertEqual(guest.finish(token, {"id": "z"}), "")
+            self.assertEqual(signhome.due(signpage.load(), now), [])
+        signpage.handle({"do": "unchore", "name": "z"})
+        self.assertEqual(signpage.load()["chores"], [])
+
+    # ---- the Pi
+    def test_pi(self):
+        kinds = lambda s: [k for k, _ in signhome.troubles(s)]
+        fine = {"temp_c": 62, "disks": [{"mount": "/", "pct": 60}, {"mount": "/mnt/media", "pct": 95}],
+                "throttled": {"uv_now": False, "uv_ever": True}, "net": {"wan": {"loss": 0}, "tailscale": {"up": True}}}
+        self.assertEqual(kinds(fine), [])
+        for s in ({}, None, fine):
+            self.assertEqual(signhome.pi_parts(s, INK), [])
+        bad = {"temp_c": 83, "disks": [{"mount": "/", "pct": 93}, {"mount": "/mnt/media", "pct": 0, "missing": True}],
+               "throttled": {"uv_now": True}, "net": {"wan": {"loss": 100}, "tailscale": {"up": False}}}
+        self.assertEqual(kinds(bad), ["power", "hot", "full PI", "gone MEDIA", "internet", "tailscale"])
+        for one in ({"temp_c": 83}, {"disks": bad["disks"]}, {"disks": [{"mount": "/", "pct": 100}]}):
+            self.assertFits(signhome.pi_parts(one, INK))
+        for s in ({}, fine, bad):
+            self.assertEqual(pixoohome.pi_screen(board, s).size, (64, 64))
+        self.assertTrue([d for d in sysnet.disks([self.dir]) if d["missing"]])
+        self.assertNotIn("missing", sysnet.disks(["/"])[0])
+        with open(os.path.join(self.dir, "state.json"), "w") as f:
+            json.dump({"sysnet": bad}, f)
+        rows = control.pi_rows()
+        for words in ("83", "Too low", "93% full", "Missing", "Down"):
+            self.assertIn(words, rows)
+
+    # ---- inside
+    def post(self, **doc):
+        h, body = object.__new__(control.Handler), json.dumps({"token": "t", "id": "living", **doc}).encode()
+        h.path, h.headers, h.rfile = "/homekit/reading", {"Content-Length": str(len(body))}, io.BytesIO(body)
+        with patch.object(h, "_send") as send:
+            h.do_POST()
+        return send.call_args[0][0]
+
+    def test_inside(self):
+        for sent, want in (("70.6\u00b0F", 70.6), (71, 71), ("21\u00b0C", 69.8), ("21,5 \u00b0C", 70.7)):
+            self.assertIn(b"ok", self.post(temp_f=sent, humidity="41%", label="Living Room"))
+            self.assertEqual(control.homekit_readings()["living"]["temp_f"], want)
+        self.assertIn(b"missing", self.post(temp_f="warm"))
+        got = signhome.rooms(control.homekit_readings())
+        self.assertEqual(got, [("LIVING ROOM", 71, 41)])
+        self.assertIn("Living Room", control.room_rows())
+        cards = signhome.inside_cards(got, 28, INK, ticker.warmth)
+        self.assertEqual(text(cards[0][1]), "INSIDE 71\u00b0 OUTSIDE 28\u00b0")
+        for rooms in (got, got + [("BED", 66, None)], [("X", 100, 100)]):
+            for out in (None, -12, 101):
+                for _, parts, _ in signhome.inside_cards(rooms, out, INK, ticker.warmth):
+                    self.assertFits(parts)
+        self.assertEqual(signhome.rooms({"a": {"label": "X", "temp_f": 70, "ts": 5}, "b": 3}), [])
+
+    # ---- holidays
+    def test_holidays(self):
+        on, d = signholiday.choices(None), dt.date
+        self.assertFalse(on["hanukkah"])
+        for day, key, words in (
+                (d(2026, 12, 16), None, None), (d(2026, 12, 17), "christmas", ""), (d(2026, 12, 25), "christmas", "MERRY CHRISTMAS"),
+                (d(2026, 12, 26), None, None), (d(2026, 12, 31), "newyear", "NEW YEAR'S EVE"), (d(2027, 1, 1), "newyear", "HAPPY NEW YEAR"),
+                (d(2027, 3, 28), "easter", "HAPPY EASTER"), (d(2028, 4, 16), "easter", "HAPPY EASTER"), (d(2027, 5, 31), "memorial", "MEMORIAL DAY"),
+                (d(2027, 9, 6), "labor", "LABOR DAY"), (d(2026, 11, 26), "thanksgiving", "HAPPY THANKSGIVING"),
+                (d(2026, 10, 26), "halloween", ""), (d(2027, 7, 5), None, None)):
+            got = signholiday.today(day, on)
+            self.assertEqual((got and got[0], got and got[3]), (key, words), day)
+        both = signholiday.choices({"hanukkah": True, "christmas": False})
+        self.assertEqual(signholiday.today(d(2027, 12, 25), both)[0], "hanukkah")
+        day = d(2026, 1, 1)
+        while day.year < 2028:                                            # every one can be drawn
+            found = signholiday.today(day, {**on, "hanukkah": True})
+            if found:
+                self.assertEqual(len(signholiday.art(found[2])), 16)
+                if found[3]:
+                    self.assertFits(signholiday.parts(found))
+                frames, _ = pixoohome.holiday_screen(board, found)
+                self.assertEqual({f.size for f in frames}, {(64, 64)})
+                self.assertLessEqual(len(frames), 60)                     # as many as the Pixoo takes
+            day += dt.timedelta(days=1)
+
+    def test_holiday_clock_still_changes_at_once(self):
+        state = lambda t: {"generated": t.isoformat(), "weather": {"temp": 32, "code": 73}}
+        for day in (dt.date(2026, 12, 25), dt.date(2027, 7, 4), dt.date(2026, 11, 26)):
+            found = signholiday.today(day, signholiday.choices(None))
+            for minute in range(0, 1440, 7):
+                t = dt.datetime.combine(day, dt.time(minute // 60, minute % 60)).astimezone()
+                columns, _ = signlink.arrange(ticker.face(state(t), t, INK, found), True)
+                sent = signlink.encode(signlink._items(signlink.as_letters(columns)), still=True)
+                self.assertLess(sum(map(len, sent)), signlink.QUICK)
+
+    def test_midnight(self):
+        year = dt.datetime(2027, 1, 1).astimezone()
+        at = lambda s: year + dt.timedelta(seconds=s)
+        self.assertEqual([bool(signholiday.takeover(at(s))) for s in (-61, -60, -1, 0, 299, 300)],
+                         [False, True, True, True, True, False])
+        self.assertEqual([signholiday.takeover(at(s))[0][2] for s in (-60, -45, -10, -3)], ["1:00", "0:50", "0:10", "0:10"])
+        for s in range(-60, 300, 5):
+            columns, _ = signlink.arrange(signholiday.takeover(at(s))[1], True)
+            self.assertTrue(signlink.as_letters(columns), s)
+        t, looks = at(-75), []
+        while t < at(310):
+            t += dt.timedelta(seconds=min(10, signholiday.wake(t, 10) or 10))
+            looks.append((t - year).total_seconds())
+        self.assertTrue(any(0 <= x < .2 for x in looks))                  # on the stroke
+        n = ticker.Now([("white", "11:59 PM")], [], None, {"settings": {}}, ticker.settings(None), None)
+        for off, want in ((None, "party"), ({"settings": {"holidays": {"newyear": False}}}, "clock")):
+            n.conf = ticker.settings(off)
+            pick, _, _ = ticker.choose(n, at(5), ticker.Director())
+            self.assertEqual(pick[0], want)
+        n.conf = ticker.settings(None)
+        said = ticker.companion(("party", 2027, 1), n, at(-30).timestamp())
+        self.assertEqual((said["timer"]["ends"], said["timer"]["name"], said["party"]), (year.timestamp(), "2027", True))
+        n.sign = {"off": True}
+        self.assertEqual(ticker.choose(n, at(5), ticker.Director())[0][0], "off")
+        for left in (60, 9.4, .2):
+            self.assertEqual(pixoohome.party_picture(board, "2027", left).size, (64, 64))
+
+    # ---- together
+    def test_on_the_sign_and_the_pixoo(self):
+        with patch("requests.get", lambda link, **k: Reply(ICS.encode())):
+            agenda.add("https://example.com/x.ics")
+            agenda.refresh(NOW)
+        sign = {"chores": [{"id": "a", "name": "TRASH", "at": "16:00", "days": [2]}]}
+        with open(signpage.SIGN, "w") as f:
+            json.dump(sign, f)
+        state = {"generated": NOW.isoformat(), "weather": {"temp": 28, "code": 73}, "sysnet": {"temp_c": 90}}
+        home = {"events": agenda.events(NOW), "rooms": {"a": {"label": "L", "temp_f": 70, "ts": 9e12}}}
+        deck = {n: (text(p), news) for n, p, news in ticker.cards(state, None, None, NOW, sign=sign, home=home)}
+        self.assertEqual((deck["agenda"][0], deck["chore 1"][0], deck["pi"][0]),
+                         ("STUDY GROUP IN 40 MIN", "TRASH", "PI IS HOT 90\u00b0C"))
+        self.assertIn("inside 1", deck)
+        self.assertNotIn("holiday", deck)                                 # two days early
+        self.assertEqual([p[:2] for p in pixoohome.plans(self.dir, NOW)],
+                         [("chore", ""), ("today", "5:00"), ("today", "6:00"), ("tomorrow", "")])
+        self.assertEqual(pixoohome.today_screen(board, self.dir, NOW).size, (64, 64))
+        for name in ("agenda", "pi", "holiday"):
+            board.SCREENS[name]({}, {}, {}, {})
+        # A reminder at night waits for morning; the card has its own turn by day.
+        d, night = ticker.Director(), NOW.replace(hour=2)
+        key = lambda t: d.pick(t, [("white", "x")], [("chore 1", [("white", "T")], "1")], None)[0][0]
+        self.assertEqual([key(night), key(night + dt.timedelta(seconds=10))], ["clock", "clock"])
+
+
+if __name__ == "__main__":
+    unittest.main()

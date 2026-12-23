@@ -146,6 +146,10 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signtimer.py` / `signrain.py` | Kitchen timers, and rain or a freeze on the way |
 | `signpages.py` | Long text as screens of two small lines instead of scrolling |
 | `signsplit.py` | Two smaller cards sharing the LED sign |
+| `agenda.py` | Reads your calendars for the sign and the Pixoo |
+| `signhome.py` | Sign cards for the calendar, reminders, Pi health and room temperature |
+| `signholiday.py` | Holiday colors, greetings and the New Year's countdown |
+| `pixoohome.py` | The Pixoo's Today, Pi health and Holiday screens |
 | `together.py` | Lets the Pixoo match whatever the sign is showing |
 | `safefile.py` | Saves settings so a power cut can't wipe them |
 | `signstocks.py` | The day's biggest stock movers |
@@ -282,6 +286,26 @@ it cycles through available grids and results. The compact context shows
 CUP, XFN or TRK. Finished results are saved separately for each series.
 Live order refreshes every 60 seconds, including while the screen is pinned.
 Install board.py, nascar.py and control.py together for all-series support.
+
+### Calendar, reminders and holidays
+
+All set on the page at `:8081`. Calendar links open everything on that calendar, so
+they're kept beside the code (`calendars.json`, never in git), not in the web folder.
+If a calendar won't add, run `pip3 install --break-system-packages icalendar recurring-ical-events`.
+
+### Inside temperature from a HomePod
+
+Apple doesn't share a HomePod's sensors with the Pi, so a shortcut sends them.
+
+1. On the Pi, make a password for it: `python3 -c "import secrets; print(secrets.token_hex(16))"`.
+   Put it in `local_config.py` as `HOMEKIT_TOKEN = "..."`, then `sudo systemctl restart control`.
+2. In the Home app, add an automation for a time of day, choose the HomePod, then
+   **Convert to Shortcut**.
+3. Add **Get the state of** the HomePod's temperature, and again for its humidity.
+4. Add **Get Contents of URL**: `http://<the Pi's address>:8081/homekit/reading`, method POST,
+   JSON body with `token` (the password), `id` (`livingroom`), `label` (`Living Room`),
+   `temp_f` (the temperature) and `humidity` (the humidity).
+5. Repeat it for each time you want. A reading older than 3 hours comes off the sign.
 
 ### LED sign clock and ticker
 

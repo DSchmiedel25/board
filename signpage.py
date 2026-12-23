@@ -528,9 +528,20 @@ OWNER_SCRIPT = r"""
   const dim = document.getElementById("bright");
   dim.querySelector(".save").hidden = true;
   dim.addEventListener("submit", e => e.preventDefault());
-  dim.addEventListener("input", e => { const o = document.getElementById("v_" + e.target.name);
-    if (o) o.textContent = e.target.value + "%"; });
-  dim.addEventListener("change", () => { if (dim.checkValidity()) send(new FormData(dim), "Saved"); });
+  let typed = 0, kept = "";
+  const keep = () => { clearTimeout(typed); const data = new FormData(dim), all = new URLSearchParams(data).toString();
+    if (all === kept || !data.get("from") || !data.get("to")) return;
+    kept = all; send(data, "Saved").then(ok => { if (!ok) kept = ""; }); };
+  kept = new URLSearchParams(new FormData(dim)).toString();
+  dim.addEventListener("input", e => { const c = e.target, o = document.getElementById("v_" + c.name);
+    if (o) o.value = c.value;
+    if (c.dataset.slide){ clearTimeout(typed);               // typed: the slider follows, and it saves once you stop
+      if (c.value !== ""){ document.getElementById(c.dataset.slide).value = c.value; typed = setTimeout(keep, 900); } } });
+  dim.addEventListener("change", e => { const c = e.target;
+    if (c.dataset.slide) c.value = document.getElementById(c.dataset.slide).value;      // blank or over 100 goes back in range
+    keep(); });
+  dim.querySelectorAll("[data-slide]").forEach(c => { c.addEventListener("focus", () => c.select());
+    c.addEventListener("keydown", e => { if (e.key === "Enter") c.blur(); }); });
   // The Pixoo's own settings.
   const pix = document.getElementById("pixoo"), hint = document.getElementById("porder"),
         pairs = document.getElementById("pairs"), mode = form.elements.pixoo;
@@ -735,7 +746,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-we
 .hours{display:flex;gap:12px;margin:8px 0 12px}.hours label{flex:1;min-width:0;color:var(--slate);font-size:15px}.hours input{margin-top:6px;-webkit-appearance:none;appearance:none}
 .sl{margin-bottom:14px}.card .sl{margin:12px 0 0}.sl div{display:flex;justify-content:space-between;gap:12px}
 .sl input{width:100%;height:44px;accent-color:var(--sodium)}
-.bright h3{font-size:16px;margin:10px 0 0}.bright .sl{display:flex;align-items:center;gap:12px;margin:0}.bright .sl div{display:contents}.bright label[for]{flex:none;width:3em;color:var(--slate)}.bright .sl input{flex:1;min-width:0;order:1}.bright output{order:2;flex:none;width:3em;text-align:right}.bright details{margin-top:6px}
+.bright h3{font-size:16px;margin:10px 0 0}.bright .sl{display:flex;align-items:center;gap:12px;margin:0}.bright .sl div{display:contents}.bright label[for]{flex:none;width:3em;color:var(--slate)}.bright .sl input{flex:1;min-width:0;order:1}.bright .num{order:2;flex:none;display:flex;align-items:center;gap:5px;color:var(--slate)}.bright .num input{flex:none;order:0;width:3.4em;height:44px;min-height:0;margin:0;padding:0 6px;text-align:center;font-size:17px;-moz-appearance:textfield;appearance:textfield}.bright .num input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}.bright .sl+.sl{margin-top:8px}.bright details{margin-top:6px}
 #saved{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:7;width:max-content;max-width:88vw;
   text-align:center;font-weight:600;font-size:15px;color:#12100c;background:#7ddc78;border-radius:22px;pointer-events:none}
 #saved:not(:empty){padding:9px 18px}
@@ -990,7 +1001,14 @@ def bright(old="auto"):
     import ticker
     conf = ticker.settings(load())
     day, night, start, end = pixoohome.levels(conf, old)
-    return "".join('<h3>%s</h3>%s%s' % (name, slider(a, "Day", x, 0, 100, "%"), slider(b, "Night", y, 0, 100, "%"))
+
+    def both(display, key, label, value):
+        """A slider, with its number in a box to type in instead."""
+        return re.sub("<output.*?</output>", (
+            '<span class="num"><input type="number" id="v_%s" data-slide="s_%s" min="0" max="100" step="1" value="%d" '
+            'inputmode="numeric" aria-label="%s %s brightness, percent">%%</span>' % (
+                key, key, value, display, label.lower())), slider(key, label, value, 0, 100, "%"))
+    return "".join('<h3>%s</h3>%s%s' % (name, both(name, a, "Day", x), both(name, b, "Night", y))
                    for name, a, x, b, y in (("Sign", "day", conf["day"], "night", conf["night"]),
                                             ("Pixoo", "pixoo_day", day, "pixoo_night", night))) + (
         '<details id="d_night"><summary>Night hours</summary><div class="hours">%s</div>'

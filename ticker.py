@@ -35,6 +35,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 
 import signlink
@@ -79,6 +80,7 @@ LIVE_IDLE = 60                        # live feed poll when no race is on
 FEED_OLD = 600                        # live feed not updated: race is over
 STATE_OLD = 2700                      # state.json not updated: board is stuck
 ALERTS_OLD = 3600
+FETCH_LATE, FETCH_AGAIN = 1200, 600   # seconds: cron's is every 900
 
 GAP = " " * 4                         # between sections of a scrolling card
 
@@ -812,6 +814,16 @@ class Now:
         self.sign, self.conf, self.show = sign, conf, show
 
 
+def _fetch():
+    """What cron runs: weather alerts and headlines."""
+    import fetch
+    try:
+        fetch.write_alerts()
+        fetch.headlines()
+    except Exception as e:                # it's in the background: say and go on
+        print("fetch: %r" % e, file=sys.stderr)
+
+
 class Sources:
     """signdata.json keeps the forecast and stocks, for the settings page and
     for the next restart."""
@@ -823,6 +835,7 @@ class Sources:
         self.stocks = signstocks.Movers(STOCKS_KEY, saved.get("stocks"))
         self.live, self.live_at, self.racing = None, None, False
         self.live_got = 0
+        self.fetch_at = None
 
     def look(self, now):
         clock, news = time.monotonic(), False
@@ -859,7 +872,14 @@ class Sources:
         state = _file("state.json") or {}
         if conf["cards"]["playing"]:
             state = with_jellyfin(state)
-        args = (state, self.forecast, _file("alerts.json"), now)
+        alerts = _file("alerts.json")
+        # Cron should keep this fresh. If it isn't there or isn't running, the
+        # sign would drop a watch still in effect, so it asks for itself.
+        late = now.timestamp() - ((alerts or {}).get("ts") or 0) > FETCH_LATE
+        if late and (self.fetch_at is None or time.monotonic() - self.fetch_at > FETCH_AGAIN):
+            self.fetch_at = time.monotonic()
+            threading.Thread(target=_fetch, daemon=True).start()
+        args = (state, self.forecast, alerts, now)
         kw = {"sign": sign, "stocks": self.stocks.data, "news": _file("news.json")}
         show = sign.get("show")
         if show and 0 <= now.timestamp() - show["at"] < 600:

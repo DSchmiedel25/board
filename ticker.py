@@ -248,6 +248,9 @@ def clock_parts(temp, now, word=None, ink=INK, colors=None):
     """Time on the left, temperature on the right, and the sky between them if
     there's room."""
     t = "%d:%02d %s" % (now.hour % 12 or 12, now.minute, now.strftime("%p"))
+    if colors:                            # each letter takes the next color every minute
+        turn = now.minute % len(colors)
+        colors = colors[turn:] + colors[:turn]
     if temp is None:
         return signholiday.paint(t, colors) if colors else [(ink("clock.time"), t)]
     parts = [(ink("clock.time"), t), (ink("clock.temp", warmth(temp)), "%d\u00b0" % temp)]

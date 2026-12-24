@@ -34,14 +34,16 @@ SCREENS = [
 ]
 RANK = {"warning": WARNING, "outage": OUTAGE, "race": RACE}
 # Sign card -> [Pixoo screen, seconds] until the owner picks others. "" means
-# no match, so photos. "alert" is what the sign is saying, large.
+# no match, so photos. "alert" is what the sign is saying, large, and "message"
+# is what somebody sent, with their name.
 USUAL = {"warning": ["alert", 60], "outage": ["services", 30], "race": ["podium", 30],
          "soon": ["alert", 30], "watch": ["alert", 30], "now": ["weather", 20],
          "weather": ["weather", 20], "weather 2": ["weather", 20], "freeze": ["weather", 20],
          "playing": ["jellyfin", 20], "nascar": ["nascar", 20], "dirt": ["flag", 20], "agenda": ["agenda", 30],
          "chore": ["agenda", 30], "inside": ["weather", 20], "pi": ["pi", 30], "holiday": ["holiday", 30],
-         "power": ["power", 30]}
+         "power": ["power", 30], "message": ["message", 30]}
 ALERTS = ("warning", "watch", "soon")
+SAYS = ("alert", "message")           # screens made of the sign's own words
 SECONDS = (10, 20, 30, 45, 60, 90, 120)
 # The sign's cards come and go, so each showing counts as new. A race is one
 # long showing, so it comes back this often, and at once for a new flag.
@@ -54,7 +56,8 @@ def match(saved, card):
     got = saved.get(card) if isinstance(saved, dict) else None
     if not (isinstance(got, list) and len(got) == 2 and isinstance(got[0], str)):
         return usual
-    known = {k for k, _, _ in SCREENS if k != "photo"} | {""} | ({"alert"} if card in ALERTS else set())
+    known = {k for k, _, _ in SCREENS if k != "photo"} | {""} | (
+        {"alert"} if card in ALERTS else {"message"} if card == "message" else set())
     return [got[0] if got[0] in known else usual[0], got[1] if got[1] in SECONDS else usual[1]]
 
 
@@ -73,7 +76,7 @@ class Partner:
     def __init__(self, path):
         self.path, self.doc, self.read_at = path, None, None
         self.had = {}                 # showing -> when it was last matched
-        self.saying = []              # the words for each alert screen handed out
+        self.saying = []              # the words for each screen of them handed out
 
     def look(self, ts):
         """What the sign says, or None if there's nothing to go with."""
@@ -97,7 +100,7 @@ class Partner:
             name, secs = (doc.get("match") or {}).get(card) or ("", 0)
             words = doc.get("words")
             words = (words.get(card) or []) if isinstance(words, dict) else []
-            if name == "alert":       # a screen for each, sharing the time, or none if there's nothing to say
+            if name in SAYS:          # a screen for each, sharing the time, or none if there's nothing to say
                 steps = [(name, max(10, secs // len(words)), rank) for _ in words]
             else:
                 steps = [(name, secs, rank)] if name and can(name) else []
@@ -125,6 +128,6 @@ class Partner:
             return []
         self.had = {k: t for k, t in self.had.items() if ts - t < 3600}
         self.had[got[2]] = ts
-        if got[1][0][0] == "alert":
+        if got[1][0][0] in SAYS:
             self.saying = list(got[3])
         return got[1]

@@ -71,7 +71,7 @@ class Together(unittest.TestCase):
             def say(doc):
                 with open(os.path.join(d, together.FILE), "w") as f:
                     json.dump({"at": clock.now, "mode": "photos", "off": False, "cards": [], "id": "x",
-                               "words": {c: [c.upper()] for c in doc.get("cards", []) if c in together.ALERTS}, "timer": None,
+                               "words": {c: [c.upper()] for c in doc.get("cards", []) if c in (*together.ALERTS, "message")}, "timer": None,
                                "match": {c: together.USUAL.get(c, ["", 30]) for c in doc.get("cards", [])},
                                **doc}, f)
             for at, doc in says:
@@ -85,6 +85,7 @@ class Together(unittest.TestCase):
             with patch.object(board, "time", clock), patch.object(board, "DATA_DIR", d), \
                     patch.object(board, "SCREENS", {n: draw(n) for n in board.SCREENS}), \
                     patch.object(board, "alert_picture", draw("alert")), \
+                    patch.object(board, "message_picture", draw("message")), \
                     patch.object(board, "timer_picture", draw("timer")), \
                     patch.object(board, "fetch", lambda: (dirt or {}, {}, wx, {})), \
                     patch.object(board, "fetch_jellyfin", lambda: bath or {}), \
@@ -117,7 +118,7 @@ class Together(unittest.TestCase):
 
     def test_each_card_has_the_right_screen(self):
         for card, want in (("weather", "weather"), ("freeze", "weather"), ("soon", "alert"), ("watch", "alert"),
-                           ("outage", "services"), ("race", "podium"), ("nascar", "nascar"), ("dirt", "flag")):
+                           ("message", "message"), ("outage", "services"), ("race", "podium"), ("nascar", "nascar"), ("dirt", "flag")):
             self.assertEqual(self.names(60, [(0, {"cards": [card]})]), [want, "photo"], card)
         self.assertEqual(self.names(60, [(0, {"cards": ["freeze", "pihole"]})]), ["weather", "photo"])
         self.assertEqual(self.names(60, [(0, {"cards": ["playing"]})]), ["photo"])
@@ -151,6 +152,39 @@ class Together(unittest.TestCase):
         # Picked by hand on the page when there isn't one: the example's words.
         n = ticker.Now([], [], None, {}, conf, {"card": "soon", "parts": ticker.samples(now)["soon"]}, [])
         self.assertEqual(ticker.companion(("show", "soon", 1), n, now.timestamp())["words"], {"soon": ["RAIN IN 20 MIN"]})
+
+    def test_messages_come_with_their_name(self):
+        now = dt.datetime(2026, 12, 21, 12).astimezone()
+        ts, conf = now.timestamp(), ticker.settings(None)
+        msgs = [{"text": t, "color": "red", "sent": ts + i, "until": ts + 900, "from": w, "who": ""}
+                for i, (t, w) in enumerate((("HI", "Sam"), ("YO", "Sam"), ("MINE", "")))]
+        n = ticker.Now([], [], None, {"messages": msgs}, conf, None)
+        for m in msgs:
+            got = ticker.companion(("message", (m["from"], m["sent"]), ts, True), n, ts)
+            self.assertEqual((got["cards"], got["match"]), (["message"], {"message": ["message", 30]}))
+            self.assertEqual(got["words"], {"message": [{"text": m["text"], "color": "red", "who": m["from"]}]})
+        # Switched to photos on the Match tab, it leaves the Pixoo alone.
+        picked = ticker.settings({"settings": {"match": {"message": ["", 30], "now": ["message", 30]}}})["match"]
+        self.assertEqual((picked["message"], picked["now"]), (["", 30], ["weather", 30]))
+
+    def test_message_pictures(self):
+        import pixoomodern
+        from signemoji import EMOJI
+        from signfont import GLYPHS
+        for text in ("HI", "I <3 U", "LOVE YOU \u2764", "W" * 90, "GOOD NIGHT " * 8, "".join(EMOJI), " ".join(EMOJI),
+                     "".join(sorted(GLYPHS)), "A \u2764 " * 22):
+            for who in ("", "Sam", "Christopher Alexander", "W" * 30):
+                img = pixoomodern.message(board, {"text": text, "color": "blue", "who": who})
+                pages = img[0] if isinstance(img, tuple) else [img]
+                self.assertTrue(1 <= len(pages) <= 8)
+                for page in pages:                                  # nothing runs off an edge
+                    self.assertEqual(page.size, (64, 64))
+                    down = 14 if who else 0
+                    for x, y in [(x, y) for x in (0, 63) for y in range(down, 64)] + [(x, 63) for x in range(64)]:
+                        self.assertLess(max(page.getpixel((x, y))), 130, (text, who, x, y))
+        for size in (10, 12, 14, 18):
+            have = pixoomodern.pixootype._face(pixoomodern.face(size, True))
+            self.assertEqual([c for c in GLYPHS if c not in have], [])
 
     def test_a_screen_for_each_alert(self):
         with tempfile.TemporaryDirectory() as d:
@@ -218,7 +252,7 @@ class Together(unittest.TestCase):
         self.assertEqual(say("news", "warning", now)["words"], {"warning": ["HIGH WIND WARNING"]})
         json.dumps(say("news", "warning", now))
         for card in together.USUAL:
-            self.assertIn(card, {k for k, _, _ in ticker.CARDS})
+            self.assertIn(card, {"message", *(k for k, _, _ in ticker.CARDS)})
         self.assertEqual(say("news", "warning", now)["match"], {"warning": ["alert", 60]})
         for odd in (None, 5, {"now": "x"}, {"now": ["rm -rf", 3]}, {"now": [None, 20]}, {"now": ["alert", 20]}):
             self.assertEqual(ticker.settings({"settings": {"match": odd}})["match"]["now"], ["weather", 20])
@@ -262,6 +296,9 @@ class Together(unittest.TestCase):
             self.assertEqual([k for k in conf()["order"] if k in ("stocks", "now", "weather")], ["stocks", "now", "weather"])
             self.assertEqual((conf()["match"]["news"], conf()["match"]["now"], conf()["pixoo"]),
                              (["nascar", 45], ["weather", 20], "mix"))
+            signpage.handle({"do": "settings", "m_message": "", "ms_message": "45"})
+            self.assertEqual(conf()["match"]["message"], ["", 45])
+            self.assertIn('name="m_message"', signpage.page())
             signpage.handle({"do": "settings", "t_now": "30"})         # an old page says nothing about it
             self.assertEqual((conf()["order"][0], conf()["match"]["news"][0]), ("stocks", "nascar"))
 
@@ -288,7 +325,7 @@ class Together(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             def say(i, card):
                 with open(os.path.join(d, together.FILE), "w") as f:
-                    json.dump({"at": clock.now, "mode": "mix", "cards": [card], "id": str(i), "words": {card: ["TORNADO WARNING", "FLOOD WATCH THU 1AM"]},
+                    json.dump({"at": clock.now, "mode": "mix", "cards": [card], "id": str(i), "words": {card: [{"text": "HI " * 30, "color": "red", "who": "Sam"}] if card == "message" else ["TORNADO WARNING", "FLOOD WATCH THU 1AM"]},
                                "timer": {"name": "EGGS", "secs": 60, "ends": T0 + 390} if i > 11 else None,
                                "match": {card: together.USUAL[card]}}, f)
             clock.events = [(T0 + 30 * i, lambda i=i, c=c: say(i, c)) for i, c in enumerate(together.USUAL)]

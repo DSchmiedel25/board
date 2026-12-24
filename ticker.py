@@ -589,7 +589,7 @@ def settings(sign):
             "sign_days": signholiday.shown(s, "sign"),
             "pixoo_days": signholiday.shown(s, "pixoo"),
             "order": together.in_order(s.get("order"), [k for k, _, _ in CARDS]),
-            "match": {k: together.match(s.get("match"), k) for k, _, _ in CARDS},
+            "match": {k: together.match(s.get("match"), k) for k in [*(k for k, _, _ in CARDS), "message"]},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
 
 
@@ -1155,6 +1155,10 @@ def companion(pick, n, ts):
             text, held = " ".join(text.split()), words.setdefault(base(name), [])
             if text and text not in held:
                 held.append(text)
+    if kind == "message":
+        cards = ["message"]
+        words["message"] = [{"text": m["text"], "color": m["color"], "who": m.get("from", "")}
+                            for m in signpage.messages(n.sign) if (m.get("from", ""), m["sent"]) == pick[1]]
     timer = next(iter(signtimer.live(n.sign, ts)), None)
     # The Pixoo counts the last seconds itself, whether or not the sign joins in.
     at = signholiday.midnight(dt.datetime.fromtimestamp(ts).astimezone()) if n.conf["pixoo_days"]["newyear"] else None

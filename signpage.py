@@ -29,13 +29,14 @@ from signfont import GLYPHS
 
 SIGN = os.path.join(DATA_DIR, "sign.json")
 MAX_TEXT, MAX_NAME, MAX_COUNTDOWNS = 90, 30, 10
+MAX_MESSAGES = 100                    # from one person at a time
 COLORS = ("white", "red", "orange", "yellow", "green", "cyan", "blue", "purple")
 STAY = (("5", "5 min"), ("30", "30 min"), ("120", "2 hours"), ("0", "When I clear it"))
 FOREVER = 10 * 365 * 24 * 60
 
 
 def messages(d):
-    """Everyone's messages, one each, oldest first."""
+    """Everyone's messages, oldest first."""
     return d["messages"] if "messages" in d else [d["message"]] if d.get("message") else []
 
 
@@ -87,9 +88,16 @@ def post(text, color, minutes, sender="", now=None, who="", wait=False):
     now = now or time.time()
     try:
         with changing() as d:
-            # Theirs replaces their last. Others' stay, bar any long since over.
-            d["messages"] = [m for m in d["messages"] if m.get("from", "") != sender
-                             and m["until"] > now - 600] + [
+            # Each stays until its own time is up. The same words again just
+            # start that one over.
+            kept = [m for m in d["messages"] if m["until"] > now - 600 and (
+                m.get("from", ""), m["text"], m["color"]) != (sender, text, color)]
+            theirs = {m["sent"] for m in kept if m.get("from", "") == sender}
+            if sum(m["until"] > now for m in kept if m.get("from", "") == sender) >= MAX_MESSAGES:
+                return "That's %d messages already. Try again once some have run out." % MAX_MESSAGES
+            while now in theirs:              # when it was sent is how it's told apart
+                now += .001
+            d["messages"] = kept + [
                 {"text": text, "color": color, "sent": now, "until": now + minutes * 60,
                  "from": sender, "who": who, "wait": wait}]
     except OSError as e:
@@ -271,8 +279,9 @@ def _handle(form, do):
             new["festive"] = {k: "f_" + k in form for k in ("sign", "pixoo")}
         if form.get("order"):
             new["order"] = form["order"].split(",")
+        new_match = ticker.settings(load())["match"]
         new["match"] = {**ticker.settings(load())["match"], **{
-            k: [form["m_" + k], int(form["ms_" + k])] for k, _, _ in ticker.CARDS
+            k: [form["m_" + k], int(form["ms_" + k])] for k in new_match
             if "m_" + k in form and form.get("ms_" + k, "").isdigit()}}
         for key in ("from", "to"):
             if form.get(key):
@@ -346,8 +355,9 @@ def _handle(form, do):
     if do in ("clear", "remove"):
         with changing() as d:
             if do == "clear":
-                d["messages"] = [m for m in d["messages"]
-                                 if m.get("from", "") != form.get("name", "")]
+                # One of them, or all of somebody's, or everything.
+                d["messages"] = [m for m in d["messages"] if "all" not in form and (
+                    m.get("from", "") != form.get("name", "") or form.get("sent", repr(m["sent"])) != repr(m["sent"]))]
             else:
                 d["countdowns"] = [c for c in d["countdowns"] if c["name"] != form.get("name")]
         return ""
@@ -933,12 +943,12 @@ def _chips(name, options, chosen):
             label) for value, label in options)
 
 
-def _item(title, small, do, button, name=""):
+def _item(title, small, do, button, name="", more=""):
     e = html.escape
     return ('<div class="item"><div>%s<small>%s</small></div><form method="post" action="/sign">'
-            '<input type="hidden" name="do" value="%s"><input type="hidden" name="name" value="%s">'
+            '<input type="hidden" name="do" value="%s"><input type="hidden" name="name" value="%s">%s'
             '<button class="quiet" aria-label="%s %s">%s</button></form></div>' % (
-                e(title), e(small), do, e(name), button, e(title), button))
+                e(title), e(small), do, e(name), more, button, e(title), button))
 
 
 def _calendars():
@@ -1076,15 +1086,16 @@ def _settings(d):
                   "pages" if conf["pages"][key] else "scroll") if key in conf["pages"] else "")
         + inks(key)) for key in conf["order"])
     screens = [("", "Photos")] + [(k, label) for k, label, _ in together.SCREENS if k != "photo"]
+    named = {**words, "message": "Messages"}
     pairs = "".join(
         '<div class="pair2"><strong id="m_%s">%s</strong><div>'
         '<select name="m_%s" aria-labelledby="m_%s">%s</select>'
         '<select name="ms_%s" aria-label="How long, for %s">%s</select></div></div>' % (
-            key.replace(" ", "_"), words[key], key, key.replace(" ", "_"),
-            _options(([("alert", "The alert")] if key in together.ALERTS else []) + screens,
-                     conf["match"][key][0]), key, words[key],
+            key.replace(" ", "_"), named[key], key, key.replace(" ", "_"),
+            _options(([("alert", "The alert")] if key in together.ALERTS else [("message", "The message")] if key == "message" else []) + screens,
+                     conf["match"][key][0]), key, named[key],
             _options([(n, _time(n)) for n in together.SECONDS], conf["match"][key][1]))
-        for key in conf["order"])
+        for key in ["message", *conf["order"]])
     return (("CARDS", rows), ("ORDER", ",".join(conf["order"])), ("PAIRS", pairs), ("CLOCKINKS", inks("clock")), ("CLOCKTIME", slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)),
             ("GUESTSON", " checked" if conf["guests"] else ""),
             ("MSGTIMES", slider("msg_for", "Shows for", conf["msg_for"], 10, 300, step=10)
@@ -1195,7 +1206,12 @@ def page(err="", note="", pixoo=None):
         who = "From %s. " % msg["from"] if msg.get("from") else ""
         up += _item(msg["text"], who + "Until you clear it" if left > 60 * 24 * 365
                     else who + "Erased at " + dt.datetime.fromtimestamp(
-                        msg["until"]).strftime("%-I:%M %p"), "clear", "Clear", msg.get("from", ""))
+                        msg["until"]).strftime("%-I:%M %p"), "clear", "Clear", msg.get("from", ""),
+                    '<input type="hidden" name="sent" value="%r">' % msg["sent"])
+    many = sum(m["until"] > now for m in d["messages"])
+    if many > 1:
+        up += ('<form method="post" action="/sign" data-sure="Clear all %d messages?"><input type="hidden" name="do" value="clear">'
+               '<input type="hidden" name="all" value="1"><button class="quiet" style="margin:12px 0">Clear all</button></form>' % many)
     rows = ""
     for c in sorted(d["countdowns"], key=lambda c: c["date"]):
         date = dt.date.fromisoformat(c["date"])

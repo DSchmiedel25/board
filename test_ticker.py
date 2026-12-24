@@ -767,16 +767,49 @@ class Messages(Guests):
         # New ones cut in, each still seen, then it's one at a time.
         self.assertEqual(got[:9], [["AL", 20], ["BO", 10], ["CY", 60], ["-", 30], ["AL", 60],
                                    ["-", 30], ["BO", 60], ["-", 30], ["CY", 60]])
-        # One each: theirs replaces their last, and clearing one leaves the rest.
+        # Every one stays, and clearing by name takes only theirs.
         for text, who in (("A", "Al"), ("MINE", ""), ("B", "Bo"), ("A2", "Al")):
             signpage.post(text, "red", 60, who, now=ts)
-        self.assertEqual([m["text"] for m in signpage.load()["messages"]], ["MINE", "B", "A2"])
+        self.assertEqual([m["text"] for m in signpage.load()["messages"]], ["A", "MINE", "B", "A2"])
         signpage.handle({"do": "clear", "name": "Bo"})
-        self.assertEqual([m["text"] for m in signpage.load()["messages"]], ["MINE", "A2"])
+        self.assertEqual([m["text"] for m in signpage.load()["messages"]], ["A", "MINE", "A2"])
         signpage.handle({"do": "clear", "name": ""})
-        self.assertEqual([m["text"] for m in signpage.load()["messages"]], ["A2"])
+        self.assertEqual([m["text"] for m in signpage.load()["messages"]], ["A", "A2"])
         self.assertEqual(signpage.messages({"message": three[0]}), three[:1])       # old file
         self.assertEqual(signpage.messages({"message": None}), [])
+
+    def test_kept_until_each_runs_out(self):
+        ts = self.NOON.timestamp()
+        up = lambda: [m["text"] for m in signpage.load()["messages"]]
+        for i, (text, mins) in enumerate((("ONE", 60), ("TWO", 5), ("THREE", 30))):
+            self.assertEqual(signpage.post(text, "red", mins, "Al", now=ts + i), "")
+        self.assertEqual(up(), ["ONE", "TWO", "THREE"])
+        signpage.post("ONE", "red", 60, "Al", now=ts + 9)                   # said again, so it starts over
+        self.assertEqual(up(), ["TWO", "THREE", "ONE"])
+        # Each gets its turn on the sign, and stops once its time is up.
+        seen, d, conf = {}, ticker.Director(), self.conf(msg_for=30, msg_gap=30)
+        for t in range(10, 5400, 10):
+            key, parts, _ = d.pick(self.NOON + dt.timedelta(seconds=t), [("white", "x")], [], None,
+                                   signpage.messages(signpage.load()), conf)
+            if key[0] == "message":
+                seen.setdefault(parts[-1][1].strip(), []).append(t)
+        self.assertEqual(sorted(seen), ["ONE", "THREE", "TWO"])
+        for text, mins in (("TWO", 5), ("THREE", 30), ("ONE", 60)):
+            self.assertTrue(0 <= mins * 60 - seen[text][-1] < 200 or 0 < seen[text][-1] - mins * 60 < 40, text)
+        # The page clears one at a time, or the lot.
+        now = time.time()
+        for i, text in enumerate(("A", "B", "C")):
+            signpage.post(text, "red", 60, "Al", now=now)                   # the same instant, still told apart
+        page = signpage.page()
+        self.assertIn("Clear all", page)
+        b = signpage.load()["messages"][-2]
+        self.assertIn('name="sent" value="%r"' % b["sent"], page)
+        signpage.handle({"do": "clear", "name": "Al", "sent": repr(b["sent"])})
+        self.assertEqual(up()[-2:], ["A", "C"])
+        signpage.handle({"do": "clear", "all": "1"})
+        self.assertEqual(up(), [])
+        with patch.object(signpage, "MAX_MESSAGES", 2):
+            self.assertEqual([bool(signpage.post(t, "red", 5, "Al")) for t in "ABC"], [False, False, True])
 
     def test_erased_but_never_cut_off(self):
         conf = self.conf(msg_for=30, msg_gap=20)

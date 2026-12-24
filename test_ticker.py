@@ -1036,9 +1036,9 @@ class GuestRules(Guests):
         self.assertEqual(guest.send(jo, {"text": "hi"}, self.noon + 9000), "")      # not theirs
         self.assertEqual(self.send(at=self.noon + 86400), "")                       # a new day
         g = guest.guests()[0]
-        self.assertEqual(guest.allowance(g, self.noon + 86400), "One message every 5 min. 2 left today.")
-        self.assertIn("One message every", guest.page(self.token, "n"))
-        self.assertNotIn("One message every", guest.page(jo, "n"))
+        self.assertEqual(guest.allowance(g, self.noon + 86400), "One every 5 min. 2 left today. Messages and photos both count.")
+        self.assertIn("One every", guest.page(self.token, "n"))
+        self.assertNotIn("One every", guest.page(jo, "n"))
         self.assertEqual([guest._span(s) for s in (30, 60, 3600, 21600, 5400)],
                          ["30 sec", "1 min", "1 hr", "6 hr", "1 hr 30 min"])
         self.save(on="on", gap="7", daily="x")                   # junk changes nothing
@@ -1050,8 +1050,8 @@ class GuestRules(Guests):
             self.assertEqual(self.send(at=self.noon + at), "")
         self.assertIn("this hour. Try again in 20 min", self.send(at=self.noon + 2400))
         g = guest.guests()[0]
-        self.assertEqual(guest.allowance(g, self.noon + 2400), "0 left this hour.")
-        self.assertEqual(guest.allowance(g, self.noon + 3600), "3 left this hour.")
+        self.assertEqual(guest.allowance(g, self.noon + 2400), "0 left this hour. Messages and photos both count.")
+        self.assertEqual(guest.allowance(g, self.noon + 3600), "3 left this hour. Messages and photos both count.")
         self.assertEqual(self.send(at=self.noon + 3600), "")
         self.assertIn("Sent this hour", signpage.page())
         self.save(on="on", per="day")

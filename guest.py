@@ -3,8 +3,8 @@ guest.py — the one page of this board that may be reached from outside.
 
     python3 guest.py              # what guest.service runs, on 127.0.0.1:8082
 
-A guest gets a private link and can do one thing with it: put a short message
-on the LED sign. This is its own process on its own port, listening only on
+A guest gets a private link and can do two things with it: put a short message
+on the LED sign, and a photo on the Pixoo (see guestphotos.py). This is its own process on its own port, listening only on
 this machine, so that `tailscale funnel` can publish it without publishing
 control.py, which has no password.
 
@@ -27,6 +27,8 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl
 
+import guestphotos
+import photoedit
 import safefile
 import signpage
 
@@ -36,7 +38,7 @@ GUESTS = os.path.join(HERE, "guests.json")
 MAX_BODY, MAX_TEXT, MAX_GUESTS = 4096, 60, 10
 MOST_AT_ONCE = 24                     # visitors
 LONGEST = 120                         # minutes a message can last
-TOKEN = re.compile(r"/([A-Za-z0-9_-]{22,64})(/preview)?")
+TOKEN = re.compile(r"/([A-Za-z0-9_-]{22,64})(/preview|/photo)?")
 
 
 # ---------------------------------------------------------------- the list
@@ -98,6 +100,7 @@ def rules(g, several=None):
             "per": "hour" if g.get("per") == "hour" else "day",
             "ends": number("ends", 1 << 40),              # when the link stops; 0s are never
             "chores": bool(g.get("chores", False)),       # may check off reminders
+            "photos": g.get("photos") if g.get("photos") in ("ask", "off") else "show",
             "sign": bool(g.get("sign", several)),         # their name on the sign
             "most": max(5, min(LONGEST, int(most))) if isinstance(most, (int, float)) else LONGEST}
 
@@ -189,11 +192,49 @@ def allowance(g, now):
     """What the page says about this link's limits, or ""."""
     can, says = rules(g, False), []
     if can["gap"]:
-        says.append("One message every %s." % _span(can["gap"]))
+        says.append("One every %s." % _span(can["gap"]))
     if can["daily"]:
         says.append("%d left %s." % (max(0, can["daily"] - used(g, now)),
                                      "this hour" if can["per"] == "hour" else "today"))
+    if says and can["photos"] != "off":
+        says.append("Messages and photos both count.")
     return " ".join(says)
+
+
+_photos = threading.Lock()
+
+
+def send_photo(token, blob, now=None):
+    """(what went wrong or "", what to tell them)."""
+    now = now or time.time()
+    g = find(token)
+    if not g:
+        return "This link has been turned off.", ""
+    can = rules(g)
+    if not can["on"]:
+        return PAUSED, ""
+    if can["ends"] and now >= can["ends"]:
+        return ENDED, ""
+    if can["photos"] == "off":
+        return "This link can't send photos.", ""
+    import ticker
+    if not ticker.settings(signpage.load())["guests"]:
+        return "Photos are turned off right now. Try again later.", ""
+    img = guestphotos.read(blob)
+    if not img:
+        return "That photo didn't come through. Try another.", ""
+    with _photos:                         # counted and kept one at a time
+        if guestphotos.full(g["name"], now):
+            return "That's all the photos there's room for today. Try again tomorrow.", ""
+        why = _count(token, now)
+        if why:
+            return why, ""
+        first = can["photos"] == "ask"
+        try:
+            guestphotos.keep(img, g["name"], guestphotos.WAITING if first else guestphotos.SHOWN, now)
+        except OSError:
+            return "That couldn't be saved. Try again later.", ""
+    return "", "Sent! It gets a quick look before it goes up." if first else "Sent! It will be up soon."
 
 
 def send(token, form, now=None):
@@ -264,13 +305,41 @@ def pace():
 
 
 
+PHOTO_JS = r"""
+photoEditor({add: async canvas => {
+  const say = document.getElementById("upstat");
+  const blob = await new Promise(ok => canvas.toBlob(ok, "image/png"));
+  const r = await fetch(document.getElementById("photo").dataset.to, {method: "POST", body: blob});
+  const got = await r.json();
+  say.textContent = got.say;
+  say.className = got.ok ? "ok" : "err";
+  return got.ok;
+}});
+"""
+
+
+def photo_box(token, can):
+    """Where to pick and crop a photo, if this guest may send them now."""
+    if can["photos"] == "off" or not can["on"] or can["ends"] and time.time() >= can["ends"]:
+        return ""
+    editor = photoedit.HTML
+    for old, new in (("Board preview", "How it will look"), (">Skip<", ">Cancel<"), (">Add to board<", ">Send photo<")):
+        editor = editor.replace(old, new)
+    return ('<section id="photo" data-to="/%s/photo"><h2>Send a photo</h2>'
+            '<p class="hint">It goes on a small square screen, 64 dots across, so close-ups work best. It\'s deleted '
+            'after 24 hours unless it gets saved.</p><input type="file" id="pick" accept="image/*">'
+            '<label for="pick" class="filebtn">Choose a photo</label>%s<p id="upstat" role="status"></p></section>'
+            % (token, editor))
+
+
 def page(token, nonce, err="", sent=False):
     g = find(token) or {"name": ""}
     can, limits = rules(g), allowance(g, time.time())
     if not err:
         err = (PAUSED if not can["on"] else
                ENDED if can["ends"] and time.time() >= can["ends"] else "")
-    style = signpage.PAGE[signpage.PAGE.index("<style>"):signpage.PAGE.index("</style>") + 8]
+    style = signpage.PAGE[signpage.PAGE.index("<style>"):signpage.PAGE.index("</style>") + 8].replace("{{PIXOOCSS}}", photoedit.CSS)
+    photo = photo_box(token, can) if g.get("token") else ""
     note = ('<p class="err" role="alert">%s</p>' % html.escape(err) if err else
             '<p class="ok" role="status">Sent! It will be up shortly.</p>'
             if sent else "")
@@ -285,14 +354,14 @@ def page(token, nonce, err="", sent=False):
             '<input type="text" id="text" name="text" maxlength="%d" autocomplete="off" required>%s'
             '<fieldset><legend>Color</legend><div class="chips">%s%s</div></fieldset>'
             '<div style="margin-top:18px">%s</div>'
-            '%s%s<button>Send to sign</button></form></section>'
+            '%s%s<button>Send to sign</button></form></section>%s'
             '<script nonce="%s">%s</script></body></html>' % (
                 token, token, MAX_TEXT, signpage.PICKER, signpage._chips("color", [(c, c.capitalize())
                                                     for c in signpage.COLORS], "white"), signpage.CUSTOM,
                 signpage.slider("stay", "Erase it after", min(30, can["most"]), 5, can["most"], " min", step=5)
                 if can["most"] > 5 else '<p class="hint">It stays up for 5 min.</p>', signpage.PREVIEW,
-                '<p class="hint">%s</p>' % limits if limits else "", nonce,
-                signpage.SCRIPT))
+                '<p class="hint">%s</p>' % limits if limits else "", photo, nonce,
+                signpage.SCRIPT + (photoedit.JS + PHOTO_JS if photo else "")))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -311,7 +380,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
                          "default-src 'none'; style-src 'unsafe-inline'; "
-                         + ("script-src 'nonce-%s'; connect-src 'self'; " % nonce
+                         + ("script-src 'nonce-%s'; connect-src 'self'; img-src blob:; " % nonce
                             if nonce else "") +
                          "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
@@ -320,7 +389,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _guest(self):
         m = TOKEN.fullmatch(self.path.split("?")[0])
-        if m and find(m.group(1)) and (self.command != "POST" or not m.group(2)):
+        if m and find(m.group(1)) and m.group(2) != (
+                "/photo" if self.command != "POST" else "/preview"):
             return m.group(1)
         self.close_connection = True
         self._reply(404, "Not found")
@@ -346,9 +416,13 @@ class Handler(BaseHTTPRequestHandler):
         if not token:
             return
         n = self.headers.get("Content-Length") or ""
-        if not n.isdigit() or int(n) > MAX_BODY:
+        photo = self.path.partition("?")[0].endswith("/photo")
+        if not n.isdigit() or int(n) > (guestphotos.MAX_BYTES if photo else MAX_BODY):
             self.close_connection = True
             return self._reply(413, "Too large")
+        if photo:
+            err, say = send_photo(token, self.rfile.read(int(n)))
+            return self._reply(400 if err else 200, json.dumps({"ok": not err, "say": err or say}), kind="application/json")
         form = dict(parse_qsl(self.rfile.read(int(n)).decode("utf-8", "replace")))
         done = form.get("do") == "done"
         err = finish(token, form) if done else send(token, form)

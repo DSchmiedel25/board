@@ -219,12 +219,21 @@ def _handle(form, do):
         for key, choices in (("gap", GAPS), ("daily", DAILY)):
             if form.get(key) in {str(v) for v, _ in choices}:
                 new[key] = int(form[key])
+        if form.get("photos") in dict(PHOTOS):
+            new["photos"] = form["photos"]
         if form.get("per") in ("hour", "day"):
             new["per"] = form["per"]
         if form.get("ends") in {str(v) for v, _ in ENDS}:       # or leave it be
             wait = int(form["ends"])
             new["ends"] = int(time.time()) + wait if wait else 0
         return guest.set_rules(name, **new)
+    if do == "guestphoto":
+        import guestphotos
+        act, state, name = (form.get(k, "") for k in ("act", "state", "f"))
+        if act == "delete":
+            return guestphotos.delete(state, name)
+        after = {"show": guestphotos.SHOWN, "save": guestphotos.SAVED}.get(act)
+        return guestphotos.move(name, state, after) if after else "That didn't work. Try again."
     if do == "brightness":
         import ticker
         new = {k: int(form[k]) for k in ("day", "night", "pixoo_day", "pixoo_night") if form.get(k, "").isdigit()}
@@ -794,7 +803,7 @@ fieldset+.hint{margin-top:12px}
 <div class="tp" id="p_now" role="tabpanel" aria-labelledby="tab_now">
 <section class="bright"><h2>Brightness</h2><form id="bright" method="post" action="/sign"><input type="hidden" name="do" value="brightness">
 {{BRIGHT}}<button class="save">Save</button></form></section>
-<section><label class="tog"><span>Sign<small id="onoff" role="status">{{ONOFF}}</small></span><input type="checkbox" id="power"{{POWER}}></label>
+{{NEWSHOTS}}<section><label class="tog"><span>Sign<small id="onoff" role="status">{{ONOFF}}</small></span><input type="checkbox" id="power"{{POWER}}></label>
 <canvas id="live" width="768" height="128" role="img" aria-label="What the sign shows now"></canvas>
 <p class="hint">Showing: <span id="what" role="status"></span></p>
 <div class="quick">{{QUICK}}</div></section>
@@ -815,7 +824,7 @@ fieldset+.hint{margin-top:12px}
 <fieldset><legend>Erase it after</legend><div class="chips">{{STAY}}</div></fieldset>
 {{PREVIEW}}<button>Send to sign</button></form></details></section>
 <section><details id="d_guests"><summary><h2>Guest links</h2></summary>
-<p class="hint">Lets someone send messages from anywhere, and nothing else. Anyone who has the link can use it.</p>{{GUESTS}}
+<p class="hint">Lets someone send messages and photos from anywhere, and nothing else. Anyone who has the link can use it.</p>{{GUESTS}}
 <form method="post" action="/sign">
 <input type="hidden" name="do" value="guest">
 <label class="f" for="guest">Their name</label>
@@ -899,7 +908,9 @@ fieldset+.hint{margin-top:12px}
 <ul class="order">{{PIXOOROWS}}</ul></section>
 <button class="save">Save</button></form>
 <section><h2>Photos and clips</h2>
-<p class="hint">These go to the Pixoo and the wall board.</p>{{PHOTOS}}</section></div>
+<p class="hint">These go to the Pixoo and the wall board.</p>{{PHOTOS}}</section>
+<section><h2>Guest photos</h2>
+<p class="hint">Each one is deleted after 24 hours unless you keep it. These only go to the Pixoo.</p>{{GUESTSHOTS}}</section></div>
 <div class="tp" data-with="more" hidden>
 <section><h2>Pi health</h2>{{PI}}</section>
 <section><h2>Inside temperature</h2>{{ROOMS}}</section>
@@ -1111,11 +1122,14 @@ def select(name, label, choices, current):
         label, name, "" if label else ' aria-label="What the Pixoo shows"', _options(choices, current))
 
 
-GUEST_RULES = (("on", "Can send messages", "Turning this off takes theirs down. The link still opens."),
+GUEST_RULES = (("on", "Can send", "Turning this off takes their messages down. The link still opens."),
                ("night", "Can send at night", ""),
                ("now", "New ones show right away", "Off, they wait for a turn."),
                ("chores", "Can check off reminders", "They see the ones that are due."),
                ("sign", "Show their name", "At the start of new messages."))
+
+
+PHOTOS = (("show", "Show right away"), ("ask", "Check first"), ("off", "Off"))
 
 
 def _guests():
@@ -1147,8 +1161,9 @@ def _guests():
         if ends:
             when = dt.datetime.fromtimestamp(ends).strftime("%b %-d, %-I:%M %p")
             choices = (("keep", ("Ended " if over else "") + when),) + ENDS
-        limits = (select("gap", "Wait between messages", GAPS, can["gap"])
-                  + select("daily", "Most messages", DAILY, can["daily"])
+        limits = (select("photos", "Photos for the Pixoo", PHOTOS, can["photos"])
+                  + select("gap", "Wait between sends", GAPS, can["gap"])
+                  + select("daily", "Most sends", DAILY, can["daily"])
                   + select("per", "Counted per", (("hour", "Hour"), ("day", "Day")), can["per"])
                   + select("ends", "Link stops working", choices, "keep" if ends else 0)
                   + '<p class="hint">Sent %s: %d</p>' % (
@@ -1190,7 +1205,7 @@ def page(err="", note="", pixoo=None):
                 0: "today", 1: "tomorrow"}.get(days, "%d days" % days)),
                 "remove", "Remove", c["name"])
     out = PAGE
-    pixoo = {**dict.fromkeys(("PI", "ROOMS", "PIXOOROWS", "PIXOOORDER", "PIN", "PHOTOS", "HEALTH",
+    pixoo = {**dict.fromkeys(("PI", "ROOMS", "NEWSHOTS", "GUESTSHOTS", "PIXOOROWS", "PIXOOORDER", "PIN", "PHOTOS", "HEALTH",
                               "PIXOOCSS", "PIXOOJS"), ""), **(pixoo or {"BRIGHT": bright()})}
     for key, value in (
             *pixoo.items(),

@@ -138,7 +138,9 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `ticker.py` | Clock and info ticker on the Bluetooth LED sign |
 | `signlink.py` / `signfont.py` | Talks to the sign; also puts any text on it |
 | `signpage.py` | The panel's `/sign` page: everything the sign can be told |
-| `guest.py` | Message-only page for people with a private link, reachable from outside |
+| `guest.py` | Messages and photos from people with a private link, reachable from outside |
+| `guestphotos.py` | Guests' photos for the Pixoo, in `guest_photos/`, deleted after a day unless kept |
+| `photoedit.py` | The crop editor both pages use |
 | `signemoji.py` | Pixel emoji for messages |
 | `pictest.py` | Checks whether the sign can scroll in full color |
 | `qrtest.py` | Checks whether a phone can read a QR code off the Pixoo |
@@ -321,7 +323,7 @@ To put up your own text, stop the service, then
 
 #### Letting someone send messages from anywhere
 
-`guest.py` is a separate page that can only post a short message. It listens on
+`guest.py` is a separate page that can only post a short message or a 64x64 photo for the Pixoo. It listens on
 this machine alone; Tailscale Funnel gives it a public address. **Never point
 Funnel at 8081** — the control panel has no password.
 

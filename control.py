@@ -34,7 +34,9 @@ except ImportError:
 # The wall board's grid lives in its own module: it has nothing to do with
 # the Pixoo rotation this file otherwise manages, and keeping the editor's
 # markup out of here stops one page's bug from taking the other down.
+import guestphotos
 import layout as _layout
+import photoedit as _photoedit
 import signpage as _signpage
 import together
 import wallmedia as _wall
@@ -418,6 +420,36 @@ def gallery():
         % (f, f) for f in shots)
 
 
+def _guest_shot(state, name):
+    """One photo a guest sent, with what can be done about it."""
+    who, sent = guestphotos.about(state, name)
+    who, left = html.escape(who or "a guest"), guestphotos.hours_left(name)
+    until = ("Kept" if state == guestphotos.SAVED else "%s in %s" % (
+        "Not up yet. Deleted" if state == guestphotos.WAITING else "Deleted",
+        "%d hr" % round(left) if left >= 1.5 else "about an hour" if left > .75 else "under an hour"))
+    acts = "".join(
+        '<form method="post" action="/sign"%s><input type="hidden" name="do" value="guestphoto">'
+        '<input type="hidden" name="act" value="%s"><input type="hidden" name="state" value="%s">'
+        '<input type="hidden" name="f" value="%s"><button class="quiet" aria-label="%s the photo from %s">%s</button></form>'
+        % (sure, act, state, name, label, who, label) for act, label, sure in (
+            ("show", "Show it", ""), ("save", "Keep", ""),
+            ("delete", "Delete", ' data-sure="Delete this photo from %s?"' % who))
+        if not (act == "show" and state != guestphotos.WAITING or act == "save" and state == guestphotos.SAVED))
+    return ('<div class="gshot"><img src="/guestphoto/%s/%s" alt="" loading="lazy"><div>From %s\'s link<small>%s</small>'
+            '<small>%s</small></div><div class="acts">%s</div></div>' % (state, name, who, "Sent " + time.strftime(
+                "%b %-d, %-I:%M %p", time.localtime(sent)) if sent else "", until, acts))
+
+
+def guest_shots(*states):
+    return "".join(_guest_shot(state, name) for state in states for name in reversed(guestphotos.listing(state)))
+
+
+def new_shots():
+    """For the first tab: the ones waiting to be looked at."""
+    rows = guest_shots(guestphotos.WAITING)
+    return "<section><h2>Photos to check</h2>%s</section>" % rows if rows else ""
+
+
 def health_rows():
     try:
         with open(os.path.join(DATA_DIR, "state.json")) as f:
@@ -436,7 +468,7 @@ def health_rows():
     return "".join(rows) or '<div class="hrow"><span class="hname">no data yet</span></div>'
 
 
-PIXOO_CSS = r"""
+PIXOO_CSS = _photoedit.CSS + r"""
 #mirror{display:block;width:192px;height:192px;margin:12px auto;border-radius:10px;
         image-rendering:pixelated;background:var(--sunk)}
 .hrow{display:flex;align-items:center;gap:10px;padding:7px 0;
@@ -446,35 +478,7 @@ PIXOO_CSS = r"""
 .dot.ok{background:var(--green);padding:0;margin:0;border-radius:50%} .dot.bad{background:var(--red)}
 .hname{flex:1;color:var(--dust)}
 .hval{color:var(--slate);font-size:13px}
-/* Photo editor */
-.edhead{display:flex;gap:10px;align-items:baseline;margin:14px 0 8px;
-        font-family:inherit;font-size:12px;
-        color:var(--slate);}
-#edname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.edstage{position:relative;width:300px;max-width:100%;margin:0 auto;
-         aspect-ratio:1;background:#000;border-radius:12px;overflow:hidden;
-         touch-action:none}      /* drag must not scroll the page */
-#edcanvas{width:100%;height:100%;display:block;cursor:grab}
-.edframe{position:absolute;inset:0;pointer-events:none;border-radius:12px;
-  box-shadow:inset 0 0 0 2px rgba(255,255,255,.5)}
-.edframe::before,.edframe::after{content:"";position:absolute;inset:0;
-  border:1px dashed rgba(255,255,255,.22)}
-.edframe::before{border-width:0 1px;left:33.33%;right:33.33%}
-.edframe::after{border-width:1px 0;top:33.33%;bottom:33.33%}
-.edmodes{display:flex;gap:8px;margin:12px 0 8px}
-.mode{flex:1;margin:0;padding:11px;background:var(--sunk);color:var(--slate);
-      font-size:15px}
-.mode.on{background:var(--sodium);color:#12100c}
-#edzoom{width:100%;accent-color:var(--sodium)}
-.edprev{display:flex;align-items:center;gap:12px;margin:12px 0}
-#edout{width:64px;height:64px;image-rendering:pixelated;border-radius:8px;
-       background:var(--sunk)}
-
 /* Photos */
-#pick{position:absolute;opacity:0;width:0;height:0}
-.filebtn{display:block;text-align:center;padding:15px;border-radius:13px;
-  background:var(--sunk);color:var(--dust);font-size:19px;font-weight:700;
-  cursor:pointer}
 .gal{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
 .shot{position:relative;aspect-ratio:1}
 .shot img{width:100%;height:100%;border-radius:9px;image-rendering:pixelated;
@@ -483,9 +487,10 @@ PIXOO_CSS = r"""
   margin:0;padding:0;background:none;color:#fff;font-size:18px;line-height:1}
 .shot button span{display:block;width:26px;margin:0 2px 14px auto;line-height:26px;
   border-radius:50%;background:#b3392f}
-.pair{display:flex;gap:10px}.pair button{margin-top:0}
-.ghost{background:var(--sunk);color:var(--dust)}
-.sub{color:var(--slate);font-size:15px}
+.gshot{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--rail);flex-wrap:wrap}
+.gshot img{width:96px;height:96px;border-radius:9px;image-rendering:pixelated;flex:none}
+.gshot div{flex:1;min-width:0;overflow-wrap:anywhere}.gshot small{display:block;color:var(--slate);font-size:15px}
+.gshot .acts{flex:0 0 100%;margin:0}
 .empty{color:var(--slate);font-size:14px;padding:10px 0}
 """
 
@@ -494,92 +499,17 @@ PIXOO_CSS = r"""
 PIXOO_JS = r"""
 setInterval(() => { if (!document.hidden)
   document.getElementById("mirror").src = "/frame.png?t=" + Date.now(); }, 2000);
-(function editor(){
-  const pick = document.getElementById("pick");
-  const box = document.getElementById("editor");
-  if (!pick || !box) return;
-
-  const stage = document.getElementById("edcanvas");
-  const cx = stage.getContext("2d");
-  const out = document.getElementById("edout");
-  const ox = out.getContext("2d");
-  const zoom = document.getElementById("edzoom");
-
-  let queue = [], img = null, mode = "fill", current = null;
-  let scale = 1, base = 1, tx = 0, ty = 0;
-
-  function reset(){
-    const S = stage.width;
-    base = (mode === "fill")
-      ? Math.max(S / img.width, S / img.height)     // cover the square
-      : Math.min(S / img.width, S / img.height);    // whole photo inside it
-    scale = base;
-    zoom.value = 100;
-    tx = (S - img.width * scale) / 2;
-    ty = (S - img.height * scale) / 2;
-    draw();
-  }
-
-  function clamp(){
-    if (mode !== "fill") return;                   // fit mode may sit centred
-    const S = stage.width, w = img.width * scale, h = img.height * scale;
-    tx = Math.min(0, Math.max(tx, S - w));
-    ty = Math.min(0, Math.max(ty, S - h));
-  }
-
-  function paint(ctx, size){
-    const k = size / stage.width;
-    ctx.clearRect(0, 0, size, size);
-    if (mode === "fit"){
-      // blurred copy behind, so the gaps carry the photo's colour rather
-      // than black bars — same treatment the posters get
-      const cover = Math.max(size / img.width, size / img.height);
-      ctx.save();
-      ctx.filter = "blur(" + Math.max(2, size / 14) + "px) brightness(.55)";
-      ctx.drawImage(img, (size - img.width * cover) / 2,
-                    (size - img.height * cover) / 2,
-                    img.width * cover, img.height * cover);
-      ctx.restore();
-    }
-    ctx.drawImage(img, tx * k, ty * k, img.width * scale * k,
-                  img.height * scale * k);
-  }
-
-  function draw(){ clamp(); paint(cx, stage.width); paint(ox, 64); }
-
-  function load(file){
-    document.getElementById("edname").textContent = file.name;
-    document.getElementById("edcount").textContent =
-      queue.length ? (queue.length + 1) + " left" : "";
-    const fr = new FileReader();
-    fr.onload = () => {
-      img = new Image();
-      img.onload = () => { box.hidden = false; reset(); };
-      img.src = fr.result;
-    };
-    fr.readAsDataURL(file);
-  }
-
-  function next(){
-    if (!queue.length){ box.hidden = true; img = null; current = null; return; }
-    current = queue.shift();
-    load(current);
-  }
-
-  pick.addEventListener("change", async () => {
-    const all = Array.from(pick.files || []);
-    /* The crop editor draws into a canvas, which can only take an image.
-       Clips and GIFs have no 64x64 crop to choose anyway — the Pixoo isn't
-       their destination — so they bypass the editor and post straight to
-       /upload, where ffmpeg handles them. */
+"""+ _photoedit.JS + r"""
+photoEditor({
+  /* A canvas can only take an image. Clips and GIFs have no 64x64 crop to
+     choose anyway, so they post straight to /upload, where ffmpeg handles them. */
+  first: async all => {
     const isClip = f => /^video\//.test(f.type) || /\.(gif|mp4|mov|m4v|webm)$/i.test(f.name);
-    const clips = all.filter(isClip);
-    queue = all.filter(f => !isClip(f));
-
+    const clips = all.filter(isClip), rest = all.filter(f => !isClip(f));
     if (clips.length){
       const st = document.getElementById("upstat");
       st.textContent = "Uploading " + clips.length + " clip" +
-                       (clips.length === 1 ? "" : "s") + " — transcoding, this can take a minute…";
+                       (clips.length === 1 ? "" : "s") + ". This can take a minute.";
       const fd = new FormData();
       clips.forEach(f => fd.append("pic", f));
       try{
@@ -588,88 +518,25 @@ setInterval(() => { if (!document.hidden)
       }catch(e){
         st.textContent = "Clip upload failed";
       }
-      if (!queue.length){ location.reload(); return; }
+      if (!rest.length) location.reload();
     }
-    if (!queue.length) return;
-    document.querySelector(".plainup").hidden = true;
-    next();
-  });
-
-  zoom.addEventListener("input", () => {
-    const S = stage.width, cxp = S / 2, cyp = S / 2;
-    const old = scale;
-    scale = base * (zoom.value / 100);
-    // zoom about the middle of the frame, not the top-left corner
-    tx = cxp - (cxp - tx) * (scale / old);
-    ty = cyp - (cyp - ty) * (scale / old);
-    draw();
-  });
-
-  document.querySelectorAll(".mode").forEach(btn => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".mode").forEach(b => b.classList.remove("on"));
-      btn.classList.add("on");
-      mode = btn.dataset.mode;
-      if (img) reset();
-    });
-  });
-
-  let dragging = false, lx = 0, ly = 0;
-  stage.addEventListener("pointerdown", e => {
-    dragging = true; lx = e.clientX; ly = e.clientY;
-    stage.setPointerCapture(e.pointerId);
-  });
-  stage.addEventListener("pointermove", e => {
-    if (!dragging || !img) return;
-    const k = stage.width / stage.getBoundingClientRect().width;
-    tx += (e.clientX - lx) * k; ty += (e.clientY - ly) * k;
-    lx = e.clientX; ly = e.clientY;
-    draw();
-  });
-  stage.addEventListener("pointerup", () => { dragging = false; });
-
-  document.getElementById("edskip").addEventListener("click", next);
-
-  document.getElementById("edadd").addEventListener("click", async () => {
+    return rest;
+  },
+  add: async (canvas, file) => {
     const body = new URLSearchParams();
-    body.set("img", out.toDataURL("image/png"));
-    body.set("name", document.getElementById("edname").textContent || "photo");
+    body.set("img", canvas.toDataURL("image/png"));
+    body.set("name", file.name || "photo");
     await fetch("/crop", {method: "POST", body,
       headers: {"Content-Type": "application/x-www-form-urlencoded"}});
-    /* The crop path only ever produced the 64x64 Pixoo tile, so photos added
-       this way never reached the wall gallery. Post the untouched original
-       too — the wall wants the full-resolution frame, not the crop. */
-    if (current){
-      const fd = new FormData();
-      fd.append("pic", current);
-      try { await fetch("/wall/add", {method: "POST", body: fd}); } catch (e) {}
-    }
-    if (queue.length) next(); else location.reload();
-  });
-})();
+    /* The wall wants the full-resolution frame, not the crop. */
+    const fd = new FormData();
+    fd.append("pic", file);
+    try { await fetch("/wall/add", {method: "POST", body: fd}); } catch (e) {}
+    return true;
+  },
+  done: () => location.reload()
+});
 """
-
-EDITOR = r"""
-  <div id="editor" hidden>
-    <div class="edhead"><span id="edcount"></span><span id="edname"></span></div>
-    <div class="edstage">
-      <canvas id="edcanvas" width="300" height="300"></canvas>
-      <div class="edframe"></div>
-    </div>
-    <div class="edmodes">
-      <button type="button" class="mode on" data-mode="fill">Crop to fill</button>
-      <button type="button" class="mode" data-mode="fit">Whole photo</button>
-    </div>
-    <input type="range" id="edzoom" min="100" max="400" value="100">
-    <div class="edprev">
-      <canvas id="edout" width="64" height="64"></canvas>
-      <span class="sub">Board preview</span>
-    </div>
-    <div class="pair">
-      <button type="button" class="ghost" id="edskip">Skip</button>
-      <button type="button" id="edadd">Add to board</button>
-    </div>
-  </div>"""
 
 PHOTOS = """<form method="post" enctype="multipart/form-data" action="/upload">
 <!-- image/* alone hides video in the phone picker. HEIC needs naming on iOS. -->
@@ -749,7 +616,9 @@ def pixoo_parts():
             "PIN": _signpage.select("pin", "Hold one screen", [("", "Off")] + [
                 (k, label) for k, label, _ in SCREENS], cfg["pin"] or ""),
             "BRIGHT": _signpage.bright(cfg["brightness"]),
-            "PHOTOS": PHOTOS + EDITOR + '<div class="gal">%s</div>' % gallery(),
+            "PHOTOS": PHOTOS + _photoedit.HTML + '<div class="gal">%s</div>' % gallery(),
+            "NEWSHOTS": new_shots(),
+            "GUESTSHOTS": guest_shots(guestphotos.SHOWN, guestphotos.SAVED) or '<div class="empty">None right now.</div>',
             "HEALTH": health_rows(), "PI": pi_rows(), "ROOMS": room_rows(), "PIXOOCSS": PIXOO_CSS, "PIXOOJS": PIXOO_JS}
 
 
@@ -776,6 +645,14 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with open(os.path.join(PHOTO_DIR, name), "rb") as f:
                     self._send(f.read(), ctype)
+            except OSError:
+                self.send_error(404)
+            return
+        if path.startswith("/guestphoto/"):
+            state, _, name = path[len("/guestphoto/"):].partition("/")
+            try:
+                with open(guestphotos.path(state, name) or "", "rb") as f:
+                    self._send(f.read(), "image/png")
             except OSError:
                 self.send_error(404)
             return

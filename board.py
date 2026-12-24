@@ -22,6 +22,7 @@ import time
 import requests
 from PIL import Image
 
+import guestphotos
 import pixoohome
 import pixoomodern
 import together
@@ -130,10 +131,32 @@ def photo_list():
     """
     try:
         d = os.path.join(DATA_DIR, PHOTO_DIR)
-        return sorted(f for f in os.listdir(d)
-                       if f.endswith(".png") or f.endswith(".gif"))
+        own = sorted(f for f in os.listdir(d)
+                     if f.endswith(".png") or f.endswith(".gif"))
     except OSError:
-        return []
+        own = []
+    return own + guestphotos.paths()      # whole paths, since they live elsewhere
+
+
+_met = [None]                             # guests' photos that have had a turn
+_just = [None]                            # one that was let in ahead of its turn
+
+
+def _next_photo(shots):
+    """The next in line, unless a guest just sent one. That goes first."""
+    theirs = {os.path.basename(s): s for s in shots if os.path.isabs(s)}
+    if _met[0] is None:                   # starting up, so none is news
+        _met[0] = set(theirs)
+    new = sorted(set(theirs) - _met[0])
+    _met[0] = _met[0] & set(theirs) | set(new[:1])
+    if new:
+        _photo_at[0] -= 1                 # the line picks up where it was
+        _just[0] = theirs[new[0]]
+        return _just[0]
+    if shots[_photo_at[0] % len(shots)] == _just[0]:       # its place in line came right after
+        _photo_at[0] += 1
+    _just[0] = None
+    return shots[_photo_at[0] % len(shots)]
 
 
 def screen_photo(dirt, bath, wx, cal, phase=0):
@@ -148,7 +171,7 @@ def screen_photo(dirt, bath, wx, cal, phase=0):
     if not shots:
         return pixoomodern.empty("No photos", "Add some", "purple")
     img = Image.new("RGB", (64, 64))
-    pick = shots[_photo_at[0] % len(shots)]
+    pick = _next_photo(shots)
     try:
         if pick.endswith(".gif"):
             src = Image.open(os.path.join(DATA_DIR, PHOTO_DIR, pick))
@@ -921,10 +944,10 @@ def run(dev):
             race_visits += 1
         if name == "photo":
             _photo_at[0] += 1             # next one each time round
-            if len(photo_list()) == 1:    # leave it up rather than send it again
-                if alone:
-                    return nap(dwell, rank)
-                alone = True
+            shots = photo_list()
+            if len(shots) == 1 and shots == alone:         # leave it up rather than send it again
+                return nap(dwell, rank)
+            alone = shots
         if name != "photo":
             alone = None
 

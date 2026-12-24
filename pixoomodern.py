@@ -43,7 +43,7 @@ def face(size, bold=False):
     for least, name in ((26, "helvB24"), (18, "helvB18"), (14, "helvB14"), (12, "helvB10"), (10, "helvB08")):
         if bold and size >= least:
             return name
-    return "small"
+    return "tiny" if size == 6 else "small"
 
 
 def wide(text, size, bold=False):
@@ -678,13 +678,15 @@ def message(b, said):
     top = 15 if who else 2
     room = 63 - top
     # How far down to the next line, and how tall a capital is.
-    step, cap = {18: 21, 14: 16, 12: 13, 10: 11}, {18: 19, 14: 14, 12: 11, 10: 8}
+    step, cap = {18: 21, 14: 16, 12: 13, 10: 11, 6: 8}, {18: 19, 14: 14, 12: 11, 10: 8, 6: 6}
     high = lambda line, size: max(18, step[size]) if any(p in EMOJI for p, _ in line[0]) else step[size]
     text = " ".join(str(said.get("text") or "").split())
-    for size in (18, 14, 12, 10):
+    for size in (18, 14, 12, 10, 6):
         lines, neat = _wrap(text, size, 60)
         if neat and sum(high(x, size) for x in lines) <= room:
             break
+    else:
+        step[6] = 7                                           # closer together, if that's what it takes
 
     def split(limit):
         out = [[]]

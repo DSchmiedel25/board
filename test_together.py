@@ -182,7 +182,11 @@ class Together(unittest.TestCase):
                     down = 14 if who else 0
                     for x, y in [(x, y) for x in (0, 63) for y in range(down, 64)] + [(x, 63) for x in range(64)]:
                         self.assertLess(max(page.getpixel((x, y))), 130, (text, who, x, y))
-        for size in (10, 12, 14, 18):
+        # As many words as a guest can send, or the owner, fit without turning a page.
+        for text, who in (("PICK UP MILK, EGGS AND BREAD ON THE WAY HOME PLEASE AND TNX", "Mom"),
+                          ("THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG AND THEN RUNS ALL THE WAY BACK HOME AGAIN NOW", "")):
+            self.assertNotIsInstance(pixoomodern.message(board, {"text": text, "color": "red", "who": who}), tuple)
+        for size in (6, 10, 12, 14, 18):
             have = pixoomodern.pixootype._face(pixoomodern.face(size, True))
             self.assertEqual([c for c in GLYPHS if c not in have], [])
 

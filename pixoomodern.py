@@ -23,6 +23,7 @@ import signholiday
 import signhome
 import signlink
 import signpower
+from signemoji import EMOJI
 
 BIG = 8
 WHITE, SOFT, DIM = (255, 255, 255), (184, 196, 218), (134, 146, 172)
@@ -623,6 +624,101 @@ def alert(b, words):
     for i, line in enumerate(foot):
         write(img, 32, 59 - 11 * (len(foot) - 1 - i), fit(line, 63, 9), 9, tint if i else blend(tint, WHITE, .3), align="m")
     return img
+
+
+def _tokens(text):
+    """Words and emoji: (what it is, whether it follows a space)."""
+    out, spaced = [], False
+    for ch in text:
+        if ch == " ":
+            spaced = True
+        elif ch in EMOJI or not out or spaced or out[-1][0] in EMOJI:
+            out.append([ch, spaced])
+            spaced = False
+        else:
+            out[-1][0] += ch
+    return out
+
+
+def _wrap(text, size, room):
+    """Lines of [(piece, x)], each with how wide it is. None if a word won't fit."""
+    lines, x, neat = [[]], 0, True
+    for piece, spaced in _tokens(text):
+        while piece:
+            w = 16 if piece in EMOJI else wide(piece, size, True)
+            gap = (4 if spaced else 2 if piece in EMOJI or lines[-1][-1][0] in EMOJI else 1) if lines[-1] else 0
+            if x + gap + w <= room:
+                lines[-1].append((piece, x + gap))
+                x += gap + w
+                break
+            if w > room:                                      # one long word: break it where it fills
+                neat, n = False, len(piece)
+                if lines[-1]:
+                    lines.append([])
+                while wide(piece[:n], size, True) > room:
+                    n -= 1
+                lines[-1].append((piece[:n], 0))
+                x, piece = wide(piece[:n], size, True), piece[n:]
+                if not piece:
+                    break
+                lines.append([])
+                x = 0
+                continue
+            lines.append([])
+            x = 0
+    ends = lambda line: line[-1][1] + (16 if line[-1][0] in EMOJI else wide(line[-1][0], size, True))
+    return [(line, ends(line)) for line in lines if line], neat
+
+
+def message(b, said):
+    """Somebody's message in the color they picked, under their name. As large
+    as fits, or a few pages if it's long."""
+    who, ink = " ".join(str(said.get("who") or "").split()), signlink.rgb_of(said.get("color") or "white")
+    ink = blend(ink, WHITE, .3 if ink[2] > 150 and max(ink[:2]) < 120 else 0)         # blue is hard to read on dark
+    top = 15 if who else 2
+    room = 63 - top
+    # How far down to the next line, and how tall a capital is.
+    step, cap = {18: 21, 14: 16, 12: 13, 10: 11}, {18: 19, 14: 14, 12: 11, 10: 8}
+    high = lambda line, size: max(18, step[size]) if any(p in EMOJI for p, _ in line[0]) else step[size]
+    text = " ".join(str(said.get("text") or "").split())
+    for size in (18, 14, 12, 10):
+        lines, neat = _wrap(text, size, 60)
+        if neat and sum(high(x, size) for x in lines) <= room:
+            break
+
+    def split(limit):
+        out = [[]]
+        for line in lines:
+            if out[-1] and sum(high(x, size) for x in out[-1]) + high(line, size) > limit:
+                out.append([])
+            out[-1].append(line)
+        return out
+    fewest = len(split(room))                                 # and about as much on each
+    pages = next(p for p in map(split, range(1, room + 1)) if len(p) == fewest)
+    name = nice(who)
+    if wide(name, 10, True) > 62:                             # too long, so just the first
+        name = name.split(" ")[0]
+    out = []
+    for page in pages:
+        img = _gradient(blend((18, 22, 44), ink, .16), (7, 8, 18)).copy()
+        if who:
+            with Shapes(img) as s:
+                s.pill(0, 0, 64, 12, (*blend((10, 12, 22), ink, .3), 255), 0)
+            write(img, 32, 9, fit(name, 62, 10, True), 10, WHITE, True, "m")
+        y = top + (room - sum(high(x, size) for x in page)) // 2
+        for line, w in page:
+            h, left = high((line, w), size), 32 - w // 2
+            for piece, x in line:
+                if piece in EMOJI:
+                    for dx, column in enumerate(signlink.typeset([("white", piece)])[:16]):
+                        for dy, dot in enumerate(column):
+                            if any(dot) and 0 <= left + x + dx < 64 and 0 <= y + 1 + dy < 64:
+                                img.putpixel((left + x + dx, y + 1 + dy), tuple(dot))
+                else:
+                    write(img, left + x, y + (h + cap[size]) // 2, piece, size, ink, True)
+            y += h
+        out.append(img)
+    return out[0] if len(out) == 1 else (out[:8], 4000)
 
 
 def timer(b, t, now):

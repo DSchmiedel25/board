@@ -849,6 +849,10 @@ def alert_picture(words):
     return pixoomodern.alert(sys.modules[__name__], words)
 
 
+def message_picture(said):
+    return pixoomodern.message(sys.modules[__name__], said)
+
+
 def timer_picture(timer, now):
     return pixoomodern.timer(sys.modules[__name__], timer, now)
 
@@ -871,7 +875,7 @@ def run(dev):
 
     def can(name):
         """Whether a screen is switched on and has something to show."""
-        if name in ("alert", "timer"):
+        if name in ("alert", "message", "timer"):
             return True
         if cfg["screens"] is not None and name not in cfg["screens"]:
             return False
@@ -935,8 +939,9 @@ def run(dev):
         nonlocal race_visits, alone
         if name == "timer":
             return count_down()
-        if name == "alert":
-            push(dev, alert_picture(partner.saying[:1]), cfg["brightness"])
+        if name in together.SAYS:
+            push(dev, alert_picture(partner.saying[:1]) if name == "alert" else message_picture(partner.saying[0]),
+                 cfg["brightness"])
             del partner.saying[:1]
             return nap(dwell, rank)
         if name == "podium":

@@ -254,6 +254,14 @@ class Home(unittest.TestCase):
                 self.assertLessEqual(len(frames), 60)                     # as many as the Pixoo takes
             day += dt.timedelta(days=1)
 
+    def test_holiday_clock_colors_take_turns(self):
+        at = lambda h, m: [c for c, _ in ticker.clock_parts(None, dt.datetime(2026, 12, 24, h, m), colors=("red", "green"))]
+        self.assertEqual(at(9, 10)[:4], ["red", "green", "red", "green"])
+        self.assertEqual(at(9, 11)[:4], ["green", "red", "green", "red"])
+        self.assertEqual([at(9, 58)[0], at(9, 59)[0], at(10, 0)[0], at(10, 1)[0]], ["red", "green", "red", "green"])
+        three = [ticker.clock_parts(None, dt.datetime(2027, 7, 4, 8, m), colors=signholiday.RWB)[0][0] for m in range(4)]
+        self.assertEqual(three, [*signholiday.RWB, signholiday.RWB[0]])
+
     def test_holiday_clock_still_changes_at_once(self):
         state = lambda t: {"generated": t.isoformat(), "weather": {"temp": 32, "code": 73}}
         for day in (dt.date(2026, 12, 25), dt.date(2027, 7, 4), dt.date(2026, 11, 26)):

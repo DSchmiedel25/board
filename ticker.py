@@ -39,6 +39,7 @@ import threading
 import time
 
 import agenda
+import backon
 import safefile
 import signholiday
 import signhome
@@ -606,6 +607,7 @@ def settings(sign):
         v = s.get(key, default)
         return max(low, min(high, int(v))) if isinstance(v, (int, float)) else default
     chosen = s.get("cards") or {}
+    back = backon.saved(s.get("back"), [k for k, _, _ in CARDS])
     pages = s.get("pages") if isinstance(s.get("pages"), dict) else {}
     share = s.get("split") if isinstance(s.get("split"), dict) else {}
     secs = s.get("secs") if isinstance(s.get("secs"), dict) else {}
@@ -636,7 +638,7 @@ def settings(sign):
             "typeface": s["typeface"] if s.get("typeface") in dict(TYPEFACES) else "vga",
             "pages": {k: bool(pages.get(k, False)) for k in signpages.CAN},
             "split": {k: bool(share.get(k, on)) for k, on in signsplit.CAN.items()},
-            "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
+            "cards": {k: backon.is_on(chosen.get(k, on), back.get(k), time.time()) for k, _, on in CARDS}, "back": back,
             "lead": s["lead"] if s.get("lead") in (0, 15, 30, 60, 120) else 60,
             "holidays": signholiday.choices(s.get("holidays")),
             "festive": {k: bool((s.get("festive") if isinstance(s.get("festive"), dict) else {}).get(k, True)) for k in ("sign", "pixoo")},

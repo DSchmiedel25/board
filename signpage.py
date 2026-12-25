@@ -257,6 +257,9 @@ def _handle(form, do):
                    k: "c_" + k in form for k, _, _ in ticker.CARDS if "t_" + k in form}},
                "animate": "animate" in form,
                "colors": {k: form.get("k_" + k, "").lower() for k in ticker.SLOTS}}
+        import backon
+        new["back"] = backon.update(ticker.settings(load())["back"], form, [k for k in new["cards"] if "t_" + k in form],
+                                    lambda k: new["cards"][k])
         for key in ("day", "night", "clock", "scrolls"):
             if form.get(key, "").isdigit():
                 new[key] = int(form[key])
@@ -583,6 +586,20 @@ OWNER_SCRIPT = r"""
       : v === "mix" ? "Between matches, these go top to bottom." : "These go top to bottom.")
       + " Drag the dots to move one. Tap a name for its time."; }
   mode.addEventListener("change", modes); modes();
+  // Off for a while: say when each one comes back.
+  document.querySelectorAll(".backon").forEach(b => {
+    const on = b.previousElementSibling.querySelector("input[type=checkbox]"), pick = b.querySelector("select"),
+          at = b.querySelector("input"), hint = b.querySelector(".hint");
+    const say = () => { const d = new Date(), v = pick.value; at.hidden = v !== "at";
+      if (v === "1h" || v === "4h") d.setTime(+d + parseInt(v) * 36e5);
+      else if (v === "am"){ d.setDate(d.getDate() + 1); d.setHours(7, 0, 0, 0); }
+      else if (v === "7d") d.setDate(d.getDate() + 7);
+      const t = v === "at" ? new Date(at.value) : d, gone = v === "at" && t <= new Date();
+      hint.textContent = !v || isNaN(t) ? "" : gone ? "That time has already passed." : "Back on " +
+        (t.toDateString() === new Date().toDateString() ? "" : t.toLocaleDateString("en-US", {weekday: "short", month: "short", day: "numeric"}) + ", ") +
+        t.toLocaleTimeString("en-US", {hour: "numeric", minute: "2-digit"}).replace(":00", ""); };
+    on.addEventListener("change", () => { pick.value = ""; at.value = ""; say(); });      // these run before it's saved
+    pick.addEventListener("change", say); at.addEventListener("change", say); });
   // Dragging things into order, or the arrow keys.
   document.querySelectorAll(".order").forEach(ul => {
     const f = ul.closest("form"), box = f.querySelector("input[name=order]");
@@ -801,6 +818,7 @@ fieldset+.hint{margin-top:12px}
 .nm{flex:1;min-width:0;width:auto;margin:0;min-height:52px;background:none;color:inherit;text-align:left;font-weight:600}
 .nm small{display:block;font-weight:400;font-size:15px;color:var(--slate)}
 .top .tog{flex:none}
+.backon{display:none;padding:0 0 14px 44px}.top:has(.tog input:not(:checked))+.backon{display:block}.backon .pick{margin:0}.backon .pick select{max-width:none}.backon .hint{margin:8px 0 0}.backon .hint:empty{display:none}.backon input{width:100%;margin:10px 0 0;min-height:46px;padding:0 12px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);color:inherit;font:inherit;color-scheme:dark}
 .more{padding:2px 0 16px}
 .more .sl{margin:12px 0 0}.pair2{padding:12px 0;border-bottom:1px solid var(--rail)}.pair2 div{display:flex;gap:8px;margin-top:8px}.pair2+.hint{margin-top:12px}
 .pair2 select{min-height:46px;min-width:0;padding:0 10px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);color:inherit;font:inherit}
@@ -1043,18 +1061,19 @@ def bright(old="auto"):
             for x in (("Starts", "from", start), ("Ends", "to", end))))
 
 
-def row(key, label, slug, on, secs, name, inside):
+def row(key, label, slug, on, secs, name, inside, back=None):
     """One line of a list that can be dragged into order: tap it for the rest."""
+    import backon
     slug, e = slug.replace(" ", "_"), html.escape
     return ('<li data-key="%s"><div class="top"><button type="button" class="grip" '
             'aria-label="Move %s. Use the arrow keys, or drag."><i></i></button>'
             '<button type="button" class="nm" aria-expanded="false" aria-controls="x_%s">'
             '<span>%s<small id="w_%s">%s</small></span></button>'
-            '<label class="tog"><input type="checkbox" name="%s"%s aria-label="Show %s"></label></div>'
+            '<label class="tog"><input type="checkbox" name="%s"%s aria-label="Show %s"></label></div>%s'
             '<div class="more" id="x_%s" hidden>%s</div></li>' % (
                 key, e(label), slug + name[0], e(label), name.replace(" ", "_"), _time(secs),
                 ("c_" if name[0] == "t" else "") + key, " checked" if on else "", e(label),
-                slug + name[0], inside))
+                backon.line(key, label, back), slug + name[0], inside))
 
 
 def _settings(d):
@@ -1092,7 +1111,7 @@ def _settings(d):
         + (select("p_" + key, "Long text", (("scroll", "Scrolls"), ("pages", "Pages")),
                   "pages" if conf["pages"][key] else "scroll") if key in conf["pages"] else "")
         + (weather if key == "now" else "")
-        + inks(key)) for key in conf["order"])
+        + inks(key), conf["back"].get(key)) for key in conf["order"])
     screens = [("", "Photos")] + [(k, label) for k, label, _ in together.SCREENS if k != "photo"]
     named = {**words, "message": "Messages"}
     pairs = "".join(

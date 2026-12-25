@@ -30,6 +30,7 @@ import needed
 import pixoohome
 import pixoomodern
 import shownow
+import sundown
 import together
 
 from config import (
@@ -37,7 +38,6 @@ from config import (
     PIHOLE_HOST, PIHOLE_PASSWORD, PIHOLE_TOKEN,
     SYS_MOUNTS, SYS_WAN_HOST, SYS_TAILSCALE, SYS_NET_EVERY,
     JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER,
-    NIGHT_START, NIGHT_END,
     MORNING, RACE_DAYS, RACE_WINDOW,
 )
 
@@ -108,22 +108,22 @@ MARQUEE_MAX = 34         # seconds; cap so one long title can't own the board
 ORDER_STEP = 1           # animation frames per vertical pixel
 
 
-def sky_name(code, hour=None):
-    """Open-Meteo weather code -> which sky. Night wins over clear, because a
-    blue noon sky at 11pm looks broken."""
-    hour = dt.datetime.now().hour if hour is None else hour
-    dark = hour >= NIGHT_START or hour < NIGHT_END
+def is_dark():
+    return sundown.is_dark(dt.datetime.now().astimezone())
+
+
+def sky_name(code):
+    """Open-Meteo weather code -> which sky. A clear one after sundown is night.
+    The rest keep their names, and whoever draws them asks is_dark() too."""
     if code in (95, 96, 99):
         return "storms"
     if code in (71, 73, 75, 77, 85, 86):
         return "snow"
     if 51 <= code <= 67 or code in (80, 81, 82):
         return "rain"
-    if dark:
-        return "night"
     if code in (2, 3, 45, 48):
         return "cloudy"
-    return "clear"
+    return "night" if is_dark() else "clear"
 
 
 PHOTO_DIR = "photos"
@@ -478,6 +478,7 @@ def snapshot(dirt, bath, wx, path=None):
         "jellyfin": {k: v for k, v in bath.items() if k != "art"},
     }
     doc["weather"]["sky"] = sky_name(wx.get("code", 0)) if "code" in wx else None
+    doc["weather"]["dark"] = is_dark()
 
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)

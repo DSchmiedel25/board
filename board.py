@@ -960,7 +960,8 @@ def run(dev):
             alone = None
 
         if name == "weather":
-            pixoomodern.next_look(cfg["weather_look"])
+            pixoomodern.next_look(cfg["weather_look"], partner.style == "typed")
+            partner.style = ""
         # A long title has to move to be read, which means pushing frames
         # instead of one still. Only when it doesn't fit.
         if pixoomodern.slides(name, bath, wx) or pixoomodern.moves(sys.modules[__name__], name, wx):

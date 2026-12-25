@@ -289,13 +289,14 @@ def day_kind(day):
             else "cloud" if code >= 3 else "part" if code == 2 else "sun")
 
 
-LOOK = {"typed": False, "seed": 0}      # how the weather looks this time
+LOOK = {"typed": False, "seed": 0, "asked": False}     # how the weather looks this time
 
 
-def next_look(style):
+def next_look(style, asked=False):
     """Called as the weather comes up. style: "modern", "typed", or "both" to
-    take turns."""
-    LOOK["typed"] = style == "typed" or style != "modern" and not LOOK["typed"]
+    take turns. asked: the sign just typed the command, so go straight to the answer."""
+    LOOK["asked"] = asked
+    LOOK["typed"] = asked or style == "typed" or style != "modern" and not LOOK["typed"]
     LOOK["seed"] += LOOK["typed"]         # a new remark each time
 
 
@@ -303,7 +304,7 @@ def weather(b, dirt, bath, wx, phase=0):
     if wx.get("status") in ("OFFLINE", "UNKNOWN") or "temp" not in wx:
         return empty("No weather", "Trying again")
     if LOOK["typed"]:
-        return pixooterm.screen(write, wide, wx, phase * b.WEATHER_STEP, LOOK["seed"],
+        return pixooterm.screen(write, wide, wx, phase * b.WEATHER_STEP + (1.3 if LOOK["asked"] else 0), LOOK["seed"],
                                 b.sky_name(0) == "night", THEME and THEME[0])
     kind = b.sky_name(wx.get("code", 0))
     img = _gradient(*SKY[kind]).copy()

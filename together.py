@@ -70,6 +70,10 @@ def in_order(saved, keys):
     return out
 
 
+def doc_typed(doc, steps):
+    return (doc or {}).get("look") == "typed" and steps[0][0] == "weather"
+
+
 class Partner:
     """The Pixoo's view of the sign."""
 
@@ -77,6 +81,7 @@ class Partner:
         self.path, self.doc, self.read_at = path, None, None
         self.had = {}                 # showing -> when it was last matched
         self.saying = []              # the words for each screen of them handed out
+        self.style = ""               # how the weather handed out should look, if the sign cares
 
     def look(self, ts):
         """What the sign says, or None if there's nothing to go with."""
@@ -104,6 +109,8 @@ class Partner:
                 steps = [(name, max(10, secs // len(words)), rank) for _ in words]
             else:
                 steps = [(name, secs, rank)] if name and can(name) else []
+            if name == "weather" and 0 < (doc.get("after") or 0) - ts < 120:
+                continue              # the sign is still typing
             key = "%s %s" % (card, doc.get("id"))
             if steps and (key not in self.had or again and ts - self.had[key] >= again):
                 return rank, steps, key, words
@@ -117,7 +124,8 @@ class Partner:
         if rank > TIMER and self.timer(ts):
             return True
         got = self._match(ts, can)
-        return bool(got and got[0] < min(rank, TIMER))
+        # A photo gives way to the answer the sign is waiting for.
+        return bool(got and (got[0] < min(rank, TIMER) or rank == FILL and doc_typed(self.doc, got[1])))
 
     def take(self, ts, can, worst=FILL):
         """The next screens to show, [(name, seconds, rank)], or []."""
@@ -130,4 +138,5 @@ class Partner:
         self.had[got[2]] = ts
         if got[1][0][0] in SAYS:
             self.saying = list(got[3])
+        self.style = "typed" if doc_typed(self.doc, got[1]) else ""
         return got[1]

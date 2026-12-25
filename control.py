@@ -615,6 +615,7 @@ def pixoo_parts():
                            DWELL_MIN, DWELL_MAX)
         + ('<fieldset><legend>Scroll speed</legend><div class="chips">%s</div></fieldset>' % speed
            if k == "podium" else _signpage.select("weather_look", "Style", LOOKS, cfg["weather_look"])
+           + '<p class="hint">For the sign too. When it\'s typed out, the sign goes first and the Pixoo answers.</p>'
            if k == "weather" else "")) for k in cfg["order"])
     return {"PIXOOROWS": rows, "PIXOOORDER": ",".join(cfg["order"]),
             "PIN": _signpage.select("pin", "Hold one screen", [("", "Off")] + [

@@ -589,6 +589,10 @@ OWNER_SCRIPT = r"""
       document.querySelectorAll("img[data-look]").forEach(i => { const p = all[i.dataset.look]; if (!p) return;
         if (i.src !== p.src) i.src = p.src; i.nextElementSibling.hidden = !p.sample; }); } catch (e) {} }
   // One that shows the sign's own words is on when the Match tab says to go along.
+  // One that starts off goes with its card on the sign once it's switched on.
+  document.querySelectorAll("[data-brings]").forEach(c => c.addEventListener("change", () => {
+    const p = form.elements["m_" + c.dataset.brings];
+    if (c.checked && p && !p.value){ p.value = c.dataset.brings; p.dispatchEvent(new Event("change", {bubbles: true})); } }));
   document.querySelectorAll("[data-says]").forEach(c => {
     const picks = c.dataset.says.split(",").map(k => form.elements["m_" + k]);
     c.addEventListener("change", () => picks.forEach(p => { p.value = c.checked ? c.dataset.to : ""; }));

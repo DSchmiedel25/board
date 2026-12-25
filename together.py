@@ -31,7 +31,9 @@ SCREENS = [
     ("pi",       "Pi health",   "Temperature, storage and memory"),
     ("holiday",  "Holiday",     "Only on or near one"),
     ("power",    "Power risk",  "How likely the weather is to knock it out"),
+    ("pihole",   "Pi-hole",     "How much it has blocked in the last day"),
 ]
+STARTS_OFF = {"pihole"}               # until somebody switches them on
 RANK = {"warning": WARNING, "outage": OUTAGE, "race": RACE}
 # Sign card -> [Pixoo screen, seconds] until the owner picks others. "" means
 # no match, so photos. "alert" is what the sign is saying, large, and "message"
@@ -41,7 +43,7 @@ USUAL = {"warning": ["alert", 60], "outage": ["services", 30], "race": ["podium"
          "weather": ["weather", 20], "weather 2": ["weather", 20], "freeze": ["weather", 20],
          "playing": ["jellyfin", 20], "nascar": ["nascar", 20], "dirt": ["flag", 20], "agenda": ["agenda", 30],
          "chore": ["agenda", 30], "inside": ["weather", 20], "pi": ["pi", 30], "holiday": ["holiday", 30],
-         "power": ["power", 30], "message": ["message", 30]}
+         "power": ["power", 30], "pihole": ["pihole", 20], "message": ["message", 30]}
 ALERTS = ("warning", "watch", "soon")
 SAYS = ("alert", "message")           # screens made of the sign's own words
 SECONDS = (10, 20, 30, 45, 60, 90, 120)

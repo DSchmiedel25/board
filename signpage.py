@@ -258,6 +258,8 @@ def _handle(form, do):
                "animate": "animate" in form,
                "colors": {k: form.get("k_" + k, "").lower() for k in ticker.SLOTS}}
         import backon
+        import needed
+        new["always"] = needed.update(ticker.settings(load())["always"], form, needed.CARDS)
         new["back"] = backon.update(ticker.settings(load())["back"], form, [k for k in new["cards"] if "t_" + k in form],
                                     lambda k: new["cards"][k])
         for key in ("day", "night", "clock", "scrolls"):
@@ -1077,6 +1079,7 @@ def row(key, label, slug, on, secs, name, inside, back=None):
 
 
 def _settings(d):
+    import needed
     import signlink
     import ticker
     conf = ticker.settings(d)
@@ -1106,6 +1109,7 @@ def _settings(d):
         '<div class="under"><span class="hint" id="n_%s" hidden>%s</span>'
         '<button type="button" class="quiet" data-show="%s">Show it now</button></div>' % (
             key, words[key], key, QUIET[key], key)
+        + needed.choice(key, needed.CARDS, conf["always"])
         + slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10)
         + '<p class="hint" id="l_%s" hidden></p>' % key
         + (select("p_" + key, "Long text", (("scroll", "Scrolls"), ("pages", "Pages")),

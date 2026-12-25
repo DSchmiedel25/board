@@ -25,7 +25,7 @@ SCREENS = [
     ("nascar",   "NASCAR",      "Next race for Cup, Xfinity and Trucks"),
     ("podium",   "Race field",  "Live order, grids and finishes"),
     ("photo",    "Photos",      "Your uploads, one per turn"),
-    ("services", "Services",    "Red when something's down"),
+    ("services", "Services",    "What's up and what's down"),
     ("jellyfin", "Now playing", "Only while something is streaming"),
     ("agenda",   "Today",       "Reminders and what's on the calendar"),
     ("pi",       "Pi health",   "Temperature, storage and memory"),

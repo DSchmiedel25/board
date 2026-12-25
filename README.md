@@ -140,6 +140,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signpage.py` | The panel's `/sign` page: everything the sign can be told |
 | `guest.py` | Messages and photos from people with a private link, reachable from outside |
 | `guestphotos.py` | Guests' photos for the Pixoo, in `guest_photos/`, deleted after a day unless kept |
+| `needed.py` | What has to be going on before some screens and cards bother showing |
 | `backon.py` | Switching a card or screen off for a while, and when it comes back |
 | `pixelart.py` | The little weather pictures they both use |
 | `signterm.py` | The same for the sign, in the IBM VGA font: it types, then the Pixoo answers |

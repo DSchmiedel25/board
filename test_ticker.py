@@ -61,7 +61,7 @@ FORECAST = {"daily": {
     "temperature_2m_max": [31.4, 28.6, 25, 30, 41, 33, 36],
     "temperature_2m_min": [20, 15, -4.2, 18, 33, 27, 29],
     "precipitation_probability_max": [10, 80, 0, 5, 65, 40, 20]}}
-ALL = {**ticker.settings(None), "cards": {k: True for k, _, _ in ticker.CARDS}}
+ALL = {**ticker.settings(None), "always": ["pihole", "nascar", "dirt"], "cards": {k: True for k, _, _ in ticker.CARDS}}
 SHOW = {"playing": True, "paused": False, "title": "Severance", "sub": "S2E4",
         "streams": 2}
 

@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from PIL import Image
+
 import agenda
 import board
 import control
@@ -419,6 +421,19 @@ class Home(unittest.TestCase):
         term.screen(spy, wide, {"temp": 5}, 9)                                      # next to nothing known
         self.assertEqual({s for s in seen if s[1] > 64 or not 9 <= s[2] <= 63}, set())
         self.assertIn("HO HO HO!", {s[0] for s in seen})
+
+    def test_small_weather_pictures(self):
+        import pixelart
+        for name, rows in pixelart.SMALL.items():                    # one shape each, so the sign can scroll them
+            self.assertEqual(len({len(r) for r in rows}), 1, name)
+            self.assertTrue(len(rows) <= 16 and len(rows[0]) <= 16, name)
+            self.assertLessEqual(set("".join(rows)), set(".#"), name)
+        for what in ("sun", "night", "part", "cloud", "fog", "rain", "snow", "ice", "storm"):
+            for t in (0, 1, 2.65, 7, 40):
+                img = Image.new("RGB", (64, 64))
+                pixelart.scene(img, what, t, 45, 3, 90)
+                box = img.getbbox()
+                self.assertTrue(box and box[1] >= 2 and box[3] <= pixelart.LOW + 1, (what, box))      # clear of the words
 
     def test_day_pictures_follow_the_forecast(self):
         kind = lambda *day: pixoomodern.day_kind(day)

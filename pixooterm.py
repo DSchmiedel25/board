@@ -1,30 +1,22 @@
 """
 pixooterm.py — the Pixoo's weather, typed out like a terminal.
 
-Clouds and suns made of punctuation, after wttr.in. It takes turns with the
+Solid little pictures over DOS-like lettering, after wttr.in. It takes turns with the
 other weather screen (see pixoomodern.LOOK). It types itself in, the weather
 moves, and now and then somebody goes by.
 """
 
 import math
-import random
 
 from PIL import Image
 
-import pixootype
+import pixelart
 import signsky
 
 BLACK = (5, 6, 10)
 WHITE, GRAY, DIM = (226, 230, 238), (128, 136, 152), (74, 82, 98)
 YELLOW, ORANGE, RED = (255, 214, 84), (255, 166, 77), (255, 104, 92)
 GREEN, CYAN, BLUE, ICE = (110, 226, 130), (90, 222, 232), (92, 160, 255), (160, 212, 255)
-
-CLOUD = ("   .--.    ", " .-(    ). ", "(___.__)__)")
-SUN = (("   \\   /   ", "    .-.    ", " - (   ) - ", "    `-'    ", "   /   \\   "),
-       ("     |     ", "  \\ .-. /  ", "   (   )   ", "  / `-' \\  ", "     |     "))
-MOON = ("     .--.  ", "    /  /   ", "   (  (    ", "    \\  \\   ", "     `--'  ")
-PEEK = ("  \\ | /    ", "   .-.     ", " - ( .--.  ", "  .-(    ).", " (___.__)_)")
-FOG = ("_ - _ - _ -", " _ - _ - _ ", "- _ - _ - _", " _ - _ - _ ", "_ - _ - _ -")
 
 SLEIGH = ("b.b................rr..",
           ".bb...............rrrw.",
@@ -94,96 +86,6 @@ def name(code, dark):
 
 def warmth(t):
     return CYAN if t <= 32 else GREEN if t <= 65 else YELLOW if t <= 80 else ORANGE if t <= 90 else RED
-
-
-def _dots(img, x, y, ch, color, low=2, high=31):
-    """One character, kept inside the picture's part of the screen."""
-    w, dots = pixootype._face("tiny")[ch]
-    for dx, dy in dots:
-        if 0 <= x + dx < 64 and low <= y + dy <= high:
-            img.putpixel((x + dx, y + dy), color)
-    return w
-
-
-def _art(img, rows, color, shift=0, top=6, first=0):
-    """Characters on a grid, five dots by six."""
-    for r, row in enumerate(rows):
-        for i, ch in enumerate(row):
-            if ch != " ":
-                w = pixootype._face("tiny")[ch][0]
-                _dots(img, 4 + i * 5 + (6 - w) // 2 + shift, top + (r + first) * 6, ch, color)
-
-
-def _sky(img, what, t, shown, wind, seed, temp):
-    """The picture: t seconds in, with only the first shown rows typed yet."""
-    rnd = random.Random(seed)
-    blow = max(1, min(4, wind / 7))
-    sway = round(math.sin(t * .9) * min(3, wind / 6))
-    if what == "sun":
-        _art(img, SUN[int(t * 1.6) % 2][:shown], YELLOW)
-        if shown >= 5:                                        # it has a face, and sunglasses when it's hot
-            blink = t % 3.4 < .18
-            if temp >= 80:
-                for x in range(27, 37):
-                    img.putpixel((x, 15), WHITE)
-                for x in (28, 29, 30, 33, 34, 35):
-                    img.putpixel((x, 16), WHITE)
-            elif not blink:
-                img.putpixel((30, 15), YELLOW)
-                img.putpixel((34, 15), YELLOW)
-            for x, y in ((30, 18), (31, 19), (32, 19), (33, 19), (34, 18)):
-                img.putpixel((x, y), YELLOW)
-    elif what == "night":
-        _art(img, MOON[:shown], YELLOW)
-        for i in range(9):
-            x, y = rnd.choice((rnd.randrange(2, 17), rnd.randrange(46, 62))), rnd.randrange(4, 30)
-            glow = math.sin(t * 2.2 + i * 1.7)
-            if shown >= 5 and glow > -.5:
-                if glow > .55 and i % 3 == 0:
-                    for dx, dy in ((0, -1), (-1, 0), (1, 0), (0, 1)):
-                        img.putpixel((x + dx, y + dy), GRAY)
-                img.putpixel((x, y), WHITE if glow > .3 else GRAY)
-    elif what == "fog":
-        for r, row in enumerate(FOG[:shown]):
-            k = int(t * (2 + r % 3)) * (1 if r % 2 else -1)
-            _art(img, [(row[k % 11:] + row[:k % 11])], (GRAY, WHITE)[r % 2], first=r)
-    elif what == "part":
-        _art(img, PEEK[:2] + (PEEK[2][:5],) if shown > 2 else PEEK[:shown], YELLOW)
-        _art(img, [(" " * 5 + PEEK[2][5:]), *PEEK[3:]][:max(0, shown - 2)], WHITE, sway, first=2)
-    else:
-        flash = what == "storm" and t % 2.6 < .5 and t % .2 < .12
-        _art(img, CLOUD[:shown], WHITE if what != "storm" or flash else GRAY, sway, top=12 if what == "cloud" else 6)
-        if shown < 5:
-            return
-        if what == "snow":
-            for i in range(11):
-                y = 21 + (rnd.uniform(0, 12) + t * rnd.uniform(3, 5.5)) % 13
-                x = 5 + (rnd.uniform(0, 56) + math.sin(t * 1.5 + i) * 1.6 + t * blow * .5) % 53
-                if i % 3:
-                    if y < 30:
-                        img.putpixel((int(x), int(y)), ICE)
-                else:
-                    _dots(img, int(x) - 1, int(y) + 3, "*", WHITE, 21, 29)
-            for x in range(64):                               # and it settles
-                deep = min(2, t * .22 * (.55 + .45 * math.sin(x * .37 + seed) + .3 * math.sin(x * 1.3)))
-                for y in range(int(deep + .5)):
-                    img.putpixel((x, 30 - y), WHITE)
-        elif what in ("rain", "storm", "ice"):
-            for i in range(13):
-                y = 21 + (rnd.uniform(0, 11) + t * rnd.uniform(16, 22)) % 11
-                x = 6 + (rnd.uniform(0, 52) - (y - 21) * blow * .3) % 52
-                color = ICE if what == "ice" and i % 2 else BLUE
-                for k in (0, 1):
-                    if y + k < 30:
-                        img.putpixel((int(x), int(y) + k), color)
-                if y > 29.4:                                  # a splash
-                    for dx in (-1, 1):
-                        img.putpixel((max(0, min(63, int(x) + dx)), 30), color)
-            if flash:
-                x = 14 + int(t / 2.6) * 17 % 34
-                for dx, dy in ((4, 0), (3, 1), (3, 2), (2, 3), (1, 4), (2, 4), (3, 4), (4, 4), (3, 5), (2, 6), (2, 7), (1, 8), (0, 9)):
-                    for w in (0, 1):
-                        img.putpixel((x + dx + w, 21 + dy), YELLOW)
 
 
 def _visitor(img, what, t, seed, theme):
@@ -263,7 +165,9 @@ def screen(write, wide, wx, t, seed=0, dark=False, theme=None):
         cursor(x + 1, 10)
         return img
     t -= 1.3
-    _sky(img, what, t, min(5, int(t / .12)), wind, seed, temp)
+    pixelart.scene(img, what, t, wind, seed, temp)
+    if t < .7:                                                # it loads a line at a time, like it used to
+        img.paste(BLACK, (0, 2 + int(t / .7 * 30), 64, 64))
     _visitor(img, what, t, seed, theme)
 
     if wind < 1:

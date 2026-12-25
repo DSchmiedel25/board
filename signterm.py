@@ -1,25 +1,22 @@
 """
 signterm.py — the weather typed out like a terminal, for the LED sign.
 
-One long line that scrolls in from the right, with a cloud or a sun made of
-punctuation. Then the Pixoo shows the answer: see pixooterm.py, which has the
-words both use. The sign scrolls it by itself, so it's sent as shapes up to 16
-dots wide, each in one color.
+One long line that scrolls in from the right, with a picture of the sky. Then
+the Pixoo shows the answer: see pixooterm.py, which has the words both use. The
+sign scrolls it by itself, so it's sent as shapes up to 16 dots wide, each in
+one color.
 """
 
 import functools
 import os
 
+import pixelart
 import pixooterm
-import pixootype
 import signlink
 
 GREEN, WHITE, GRAY, YELLOW = (60, 230, 90), (255, 255, 255), (110, 118, 135), (255, 200, 0)
-RED, ORANGE, CYAN, BLUE, ICE = (255, 30, 20), (255, 100, 0), (0, 220, 255), (40, 110, 255), (90, 170, 255)
+RED, ORANGE, CYAN, BLUE, ICE, MOON = (255, 30, 20), (255, 100, 0), (0, 220, 255), (40, 110, 255), (90, 170, 255), (255, 215, 110)
 
-SUN = ("  \\  |  / ", " --  O  -- ", "  /  |  \\ ")
-MOON = ("   .-. ", "  (  ( ", "   `-' ")
-FOG = ("_ - _ - _ -", " _ - _ - _ ", "_ - _ - _ -")
 DARK = signlink.DARK
 
 
@@ -51,16 +48,12 @@ def lettering(text, color, font="vga"):
     return out
 
 
-def art(rows, color):
-    """Characters on a grid, five dots by five."""
-    out = signlink.blank(max(map(len, rows)) * 5 + 1)
-    for r, row in enumerate(rows):
-        for i, ch in enumerate(row):
-            if ch != " ":
-                w, dots = pixootype._face("tiny")[ch]
-                for dx, dy in dots:
-                    out[i * 5 + (6 - w) // 2 + dx][5 + r * 5 + dy] = color
-    return out
+def art(name, color):
+    """One of the small pictures, in the middle of the sign."""
+    rows = pixelart.SMALL[name]
+    top = (signlink.HEIGHT - len(rows)) // 2
+    return [[color if 0 <= y - top < len(rows) and rows[y - top][x] == "#" else DARK for y in range(signlink.HEIGHT)]
+            for x in range(len(rows[0]))]
 
 
 def shapes(columns):
@@ -93,14 +86,14 @@ def shapes(columns):
 
 
 def sky(what):
-    gap, cloud = signlink.blank(5), art(pixooterm.CLOUD, WHITE)
-    drops = lambda ch, color, n: sum((lettering(ch, color) + signlink.blank(3) for _ in range(n)), [])
-    return {
-        "sun": lambda: art(SUN, YELLOW), "night": lambda: art(MOON, YELLOW) + gap + lettering("*", GRAY),
-        "part": lambda: art(SUN, YELLOW) + gap + cloud, "cloud": lambda: cloud, "fog": lambda: art(FOG, GRAY),
-        "snow": lambda: cloud + gap + drops("*", ICE, 3), "rain": lambda: cloud + gap + drops("'", BLUE, 4),
-        "ice": lambda: cloud + gap + drops("'", BLUE, 2) + drops("*", ICE, 2),
-        "storm": lambda: cloud + gap + lettering("/", YELLOW) + signlink.blank(3) + lettering("/", YELLOW)}[what]()
+    """What it's like out, in pictures."""
+    out = []
+    for name, color in {
+            "sun": [("sun", YELLOW)], "night": [("moon", MOON), ("star", WHITE)], "part": [("sun", YELLOW), ("cloud", WHITE)],
+            "cloud": [("cloud", WHITE), ("cloud", GRAY)], "fog": [("fog", GRAY)], "snow": [("snow", WHITE)], "rain": [("rain", ICE)],
+            "ice": [("rain", ICE), ("snow", WHITE)], "storm": [("rain", ICE), ("bolt", YELLOW)]}[what]:
+        out += (signlink.blank(4) if out else []) + art(name, color)
+    return out
 
 
 def cursor(lit=True):

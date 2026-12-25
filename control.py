@@ -86,7 +86,8 @@ DWELL_HINT = {"flag": 14, "weather": 14, "nascar": 12, "podium": 10,
 
 DEFAULTS = {"screens": {k: True for k in KEYS}, "pin": None,
             "brightness": "auto", "dwell": {}, "race_scroll_speed": 5, "command": None,
-            "command_id": 0}
+            "command_id": 0, "weather_look": "both"}
+LOOKS = (("both", "Take turns"), ("modern", "Picture and forecast"), ("typed", "Typed out"))
 
 
 def load():
@@ -107,6 +108,8 @@ def load():
     speed = saved.get("race_scroll_speed", 5)
     if isinstance(speed, int) and not isinstance(speed, bool):
         out["race_scroll_speed"] = max(2, min(12, speed))
+    if saved.get("weather_look") in dict(LOOKS):
+        out["weather_look"] = saved["weather_look"]
     out["order"] = together.in_order(saved.get("order"), KEYS)
     out["command_id"] = saved.get("command_id") or 0
     return out
@@ -611,7 +614,8 @@ def pixoo_parts():
         + _signpage.slider("d_" + k, "Stays up for", cfg["dwell"].get(k, DWELL_HINT.get(k, 12)),
                            DWELL_MIN, DWELL_MAX)
         + ('<fieldset><legend>Scroll speed</legend><div class="chips">%s</div></fieldset>' % speed
-           if k == "podium" else "")) for k in cfg["order"])
+           if k == "podium" else _signpage.select("weather_look", "Style", LOOKS, cfg["weather_look"])
+           if k == "weather" else "")) for k in cfg["order"])
     return {"PIXOOROWS": rows, "PIXOOORDER": ",".join(cfg["order"]),
             "PIN": _signpage.select("pin", "Hold one screen", [("", "Off")] + [
                 (k, label) for k, label, _ in SCREENS], cfg["pin"] or ""),
@@ -937,6 +941,8 @@ class Handler(BaseHTTPRequestHandler):
             speed = form.get("race_scroll_speed", str(cfg["race_scroll_speed"]))
             if speed.isdigit():
                 cfg["race_scroll_speed"] = max(2, min(12, int(speed)))
+            if form.get("weather_look") in dict(LOOKS):
+                cfg["weather_look"] = form["weather_look"]
             if form.get("order"):
                 cfg["order"] = together.in_order(form["order"].split(","), KEYS)
             cfg["pin"] = form.get("pin") if form.get("pin") in KEYS else None

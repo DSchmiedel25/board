@@ -289,7 +289,8 @@ def settings():
     as a separate process in the first place.
     """
     d = {"screens": None, "pin": None, "brightness": "auto",
-         "dwell": {}, "race_scroll_speed": 5, "command": None, "command_id": 0, "order": None}
+         "dwell": {}, "race_scroll_speed": 5, "command": None, "command_id": 0, "order": None,
+         "weather_look": "both"}
     try:
         with open(os.path.join(DATA_DIR, SCREENS_FILE)) as f:
             saved = json.load(f)
@@ -322,6 +323,8 @@ def settings():
     speed = saved.get("race_scroll_speed", 5)
     if isinstance(speed, int) and not isinstance(speed, bool):
         d["race_scroll_speed"] = max(2, min(12, speed))
+    if saved.get("weather_look") in ("modern", "typed"):
+        d["weather_look"] = saved["weather_look"]
     if isinstance(saved.get("order"), list):
         d["order"] = [k for k in saved["order"] if k in SCREENS]
     d["command"] = saved.get("command")
@@ -956,6 +959,8 @@ def run(dev):
         if name != "photo":
             alone = None
 
+        if name == "weather":
+            pixoomodern.next_look(cfg["weather_look"])
         # A long title has to move to be read, which means pushing frames
         # instead of one still. Only when it doesn't fit.
         if pixoomodern.slides(name, bath, wx) or pixoomodern.moves(sys.modules[__name__], name, wx):
@@ -998,6 +1003,8 @@ def run(dev):
             # Show every position before moving on, even at the default short
             # dwell. No title-length cap here.
             length = max(length, order_span(race_order(wx.get("nascar") or {})[0]) / speed)
+        if name == "weather" and pixoomodern.LOOK["typed"]:
+            length = max(length, 13)      # time to type it all and get to the joke
         interval = WEATHER_STEP if name == "weather" else MARQUEE_STEP
         steps = math.ceil(length / interval)
         started = time.monotonic()

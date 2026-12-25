@@ -41,6 +41,7 @@ except ImportError:                     # older config.py
 
 DEST = os.path.join(DATA_DIR, "news.json")
 ALERTS = os.path.join(DATA_DIR, "alerts.json")
+ABOUT_LONG = 120                      # characters
 TIMEOUT = 20
 UA = {"User-Agent": "board/1.0 (+wall dashboard)"}
 
@@ -167,6 +168,26 @@ def rank(p):
     return (sev, urg)
 
 
+def about(p):
+    """What an alert is about, in a line. "Special Weather Statement" says
+    nothing by itself, but the forecaster writes a headline for each, such as
+    "BLACK ICE THIS MORNING". Failing that, how its text begins."""
+    text = " ".join(str(x) for x in (p.get("parameters") or {}).get("NWSheadline") or [])
+    if not text.strip(" ."):
+        text = " ".join(str(p.get("description") or "").split())
+        said = re.match(r"\.\.\.(.+?)\.\.\.", text)
+        text = said.group(1) if said else re.split(r"(?<=[a-z)]\.)\s(?=[A-Z])", text)[0]
+    text = next((t for t in re.split(r"\.{3,}", " ".join(text.split())) if t.strip(" .")), "").strip(" .")
+    # "500 PM EDT" is 5 PM.
+    text = re.sub(r"\b(\d{1,2}):?(\d\d) ?([AP]M)(?: [ECMPAH][SD]T)?\b",
+                  lambda m: m[1] + (":" + m[2] if m[2] != "00" else "") + " " + m[3], text, flags=re.I)
+    # It was asked for by location, so there's no need for a list of counties.
+    text = re.sub(r"\bwill (?:impact|affect)\b.*\bcount(?:y|ies)\b", "NEARBY", text, flags=re.I)
+    if len(text) > ABOUT_LONG:                # end on a whole word
+        text = text[:ABOUT_LONG - 3].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
+    return text
+
+
 def alerts():
     """Active NWS alerts for the board's point.
 
@@ -196,6 +217,7 @@ def alerts():
             # headline carries the times in plain words; description is
             # paragraphs and has no place on a wall panel.
             "headline": (p.get("headline") or "").strip()[:180],
+            "about": about(p),
             "onset": p.get("onset") or "",
             # Whether it says the power may go out, and how badly.
             "power": signpower.mentions("%s\n\n%s" % (p.get("description") or "", p.get("instruction") or "")),

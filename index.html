@@ -360,6 +360,7 @@ body.no-media #media{display:none}
 #wxAlert .ev{font-size:clamp(14px,calc(9.3 * var(--u)),108px);font-weight:900;letter-spacing:.01em;
              text-transform:uppercase;line-height:1.05;white-space:nowrap;
              overflow:hidden;text-overflow:ellipsis}
+#wxAlert .ev.long{font-size:clamp(11px,calc(7 * var(--u)),80px)}
 #wxAlert .til{margin-left:auto;font-family:"DejaVu Sans Mono",ui-monospace,monospace;
               font-size:clamp(9px,calc(4.5 * var(--u)),26px);
               letter-spacing:.12em;text-transform:uppercase;
@@ -1483,7 +1484,7 @@ function untilText(iso){
 function renderAlerts(doc){
   const el = $("#wxAlert");
   const list = (doc && doc.alerts) || [];
-  const sig = JSON.stringify(list.map(a => [a.event, a.ends])) + (doc && doc.ok);
+  const sig = JSON.stringify(list.map(a => [a.event, a.about, a.ends])) + (doc && doc.ok);
   if(sig === alertSig) return;
   alertSig = sig;
 
@@ -1493,8 +1494,10 @@ function renderAlerts(doc){
   /* A failed fetch keeps the last known alerts rather than clearing the band
      mid-storm, but they stop being presented as current. */
   el.className = (doc.ok === false) ? "stale" : alertClass(a);
+  /* A statement's own headline says what it's about. Its name doesn't. */
+  const name = /statement$/i.test(a.event) && a.about || a.event;
   el.innerHTML =
-    `<span class="ev">${esc(a.event)}</span>` +
+    `<span class="ev${name.length > 32 ? " long" : ""}">${esc(name)}</span>` +
     (list.length > 1 ? `<span class="more">+${list.length - 1}</span>` : "") +
     `<span class="til">${doc.ok === false ? "LAST KNOWN" : esc(untilText(a.ends))}</span>`;
 }

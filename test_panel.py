@@ -13,6 +13,7 @@ from unittest.mock import patch
 import control
 import guest
 import safefile
+import board
 import feeds
 import fetch
 import signpage
@@ -155,6 +156,50 @@ class Panel(unittest.TestCase):
         self.assertEqual({a["event"] for a in got}, {"Flood Watch", "Wind Advisory"})
         doc = {"ts": NOW.timestamp(), "alerts": got}
         self.assertEqual([c[0] for c in ticker.watch_cards(doc, NOW)], ["watch 1", "watch 2"])
+
+    def test_a_statement_says_what_its_about(self):
+        about = lambda headline=None, text="": fetch.about(
+            {"parameters": {"NWSheadline": [headline]} if headline else {}, "description": text})
+        for got, want in (
+                (about("SLICK SPOTS DEVELOPING INTO CHRISTMAS MORNING"), "SLICK SPOTS DEVELOPING INTO CHRISTMAS MORNING"),
+                (about("...BLACK ICE THIS MORNING..."), "BLACK ICE THIS MORNING"),
+                (about("A strong thunderstorm will impact portions of southern Saratoga and\nnorthern Albany Counties "
+                       "through 530 PM EDT"), "A strong thunderstorm NEARBY through 5:30 PM"),
+                (about("SNOW UNTIL 1000 AM EST"), "SNOW UNTIL 10 AM"),
+                (about(None, "...PATCHY DENSE FOG...\n\nFog will lower visibility."), "PATCHY DENSE FOG"),
+                (about(None, "Snow will change to rain by 9 a.m. today. Then it ends."), "Snow will change to rain by 9 a.m. today"),
+                (about(None, ""), ""), (fetch.about({"parameters": None, "description": None}), "")):
+            self.assertEqual(got, want)
+        self.assertLessEqual(len(about("ICY ROADS " * 40)), fetch.ABOUT_LONG)
+
+        doc = lambda *said: {"ts": NOW.timestamp(), "alerts": [
+            {"event": "Special Weather Statement", "about": s, "ends": (NOW + dt.timedelta(minutes=90)).isoformat()} for s in said]}
+        end = "UNTIL " + ticker._hour(NOW + dt.timedelta(minutes=90), NOW)[0]
+        long, short = "Slick spots developing into Christmas morning", "Dense fog"
+        cards = ticker.watch_cards(doc(long, short), NOW)                   # two of them are two cards
+        self.assertEqual([c[1][0][1].strip() for c in cards], [(s.upper() + " " + end) for s in (long, short)])
+        self.assertFalse(hasattr(cards[0][1], "columns"))                   # scrolls, being too long
+        self.assertLessEqual(len(cards[1][1].columns), 96)
+        self.assertEqual(ticker.halves({}, None, doc(long), NOW)["watch 1"], None)      # so it gets the whole sign
+        self.assertEqual(ticker.warning_parts(doc(long, "Tornado nearby"), NOW), [])    # not cause to interrupt
+        said = "SNOW " + end
+        self.assertEqual(ticker.watch_cards(doc(said), NOW)[0][1][0][1].strip(), said)  # not told twice
+        # Nothing to go by, or saved before there was: the name, as ever.
+        for old in ({"about": ""}, {}):
+            d = doc("")
+            d["alerts"][0].pop("about")
+            d["alerts"][0].update(old)
+            self.assertIn("STATEMENT", ticker.watch_cards(d, NOW)[0][1][0][1])
+
+        # The Pixoo is told the same, and it fits.
+        n = ticker.Now([], [], None, {}, ticker.settings(None), None, cards)
+        told = ticker.companion(("card", "watch 1+watch 2", 1.0), n, NOW.timestamp())["words"]["watch"]
+        self.assertEqual(told, [{"about": s.upper(), "when": end} for s in (long, short)])
+        for t in told + [{"about": "ICY ROADS " * 12, "when": ""}, {"about": "FOG"}]:
+            img = board.alert_picture([t])
+            for page in img[0] if isinstance(img, tuple) else [img]:
+                self.assertEqual(page.size, (64, 64))
+        self.assertNotIsInstance(board.alert_picture(told[:1]), tuple)      # all on one page
 
     def test_checks_for_alerts_when_cron_doesnt(self):
         runs, clock, now = [], [1000.], NOW

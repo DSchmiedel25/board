@@ -400,22 +400,54 @@ def playing_parts(jf, ink=INK):
     return parts
 
 
+class Statement(str):
+    """An alert known by its headline, such as BLACK ICE THIS MORNING. "Special
+    weather statement" doesn't say what to look out for."""
+
+
+class Told(list):
+    """A card's parts, with .words for the Pixoo to lay out its own way."""
+
+
+def statement_parts(name, ends, now, color):
+    """The headline and when it's over: still if it fits, or scrolling."""
+    when = ["UNTIL " + t for t in _hour(ends, now)] if ends else []
+    if when and when[0][6:] in name:                          # it says so itself
+        when = []
+    text = name + (" " + when[0] if when else "")
+    parts = Told([(color, text + GAP)])
+    words = text.split()
+    for i in range(1, len(words)):
+        top, bottom = " ".join(words[:i]), " ".join(words[i:])
+        rows = signlink.two_lines(top.center(len(bottom)), bottom.center(len(top)))
+        columns = signlink.ink(rows, signlink.rgb_of(color)) if rows else []
+        if 0 < len(columns) <= signlink.WIDTH and len(top) >= len(bottom) - 6:
+            parts = signlink.Picture(list(parts), signlink.centered(columns))
+            break
+    parts.words = {"about": str(name), "when": when[0] if when else ""}
+    return parts
+
+
 def _alerts(doc, now):
-    """[(name, when it begins, when it ends)], worst first, no repeats."""
+    """[(name, when it begins, when it ends)], worst first, no repeats. A
+    statement goes by what it's about, if that's known: see Statement."""
     if now.timestamp() - ((doc or {}).get("ts") or 0) > ALERTS_OLD:
         return []
     out = {}
     for a in doc.get("alerts") or []:
         ends = _when(a.get("ends"))
         if not (ends and ends < now):
-            out.setdefault(a["event"].upper(), (_when(a.get("onset")), ends))
+            name, about = a["event"].upper(), signpage.tidy(str(a.get("about") or ""), 200)
+            if about and name.endswith("STATEMENT"):
+                name = Statement(about)
+            out.setdefault(name, (_when(a.get("onset")), ends))
     return [(name, *times) for name, times in out.items()]
 
 
 def _minor(name):
     """Worth knowing, not worth interrupting for. Warnings and anything
     unfamiliar are the big ones, and so is a tornado watch."""
-    return name.split()[-1] in ("WATCH", "ADVISORY", "STATEMENT", "OUTLOOK") and \
+    return isinstance(name, Statement) or name.split()[-1] in ("WATCH", "ADVISORY", "STATEMENT", "OUTLOOK") and \
         "TORNADO" not in name or name == "AIR QUALITY ALERT"
 
 
@@ -435,6 +467,8 @@ def _hour(t, now):
 def watch_parts(name, ends, now, ink=INK, starts=None):
     """"WINTER STORM" over "WATCH TO WED 6PM", small and standing still. Before
     it begins, "WATCH WED 1AM" instead."""
+    if isinstance(name, Statement):
+        return statement_parts(name, ends, now, ink("watch.text"))
     what, kind = name.replace("THUNDERSTORM", "T-STORM").rsplit(" ", 1)
     times = [""]
     if starts and starts > now:
@@ -651,7 +685,8 @@ def styled(name, parts, conf):
 def halves(state, forecast, alerts, now, sign=None, stocks=None, news=None, home=None):
     """{card name: a short version, or None if it won't go in half the sign}."""
     ink, state, small = Ink(settings(sign)["colors"]), state or {}, signsplit.small
-    out = {"watch %d" % (i + 1): signsplit.watch(n, ink("watch.text")) for i, (n, *_) in enumerate(
+    out = {"watch %d" % (i + 1): None if isinstance(n, Statement)
+           else signsplit.watch(n, ink("watch.text")) for i, (n, *_) in enumerate(
         x for x in _alerts(alerts, now) if _minor(x[0]))}
     low = signrain.freezing(forecast, now)
     if low is not None:
@@ -1151,6 +1186,9 @@ def companion(pick, n, ts):
     if kind == "show" and n.show:         # one picked by hand may be an example
         said.setdefault(names[0], n.show["parts"])
     for name in names:
+        if base(name) in together.ALERTS and getattr(said.get(name), "words", None):
+            words.setdefault(base(name), []).append(said[name].words)
+            continue
         for _, text in (said.get(name) or []) if base(name) in together.ALERTS else []:
             text, held = " ".join(text.split()), words.setdefault(base(name), [])
             if text and text not in held:

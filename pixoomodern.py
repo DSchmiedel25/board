@@ -585,6 +585,8 @@ def hours(text):
 
 def alert(b, words):
     """What the sign is saying about the weather, large."""
+    if words and isinstance(words[0], dict):
+        return statement(b, words[0])
     text = " ".join(" ".join(words).split())
     found = KIND.match(text)
     if found:
@@ -670,18 +672,14 @@ def _wrap(text, size, room):
     return [(line, ends(line)) for line in lines if line], neat
 
 
-def message(b, said):
-    """Somebody's message in the color they picked, under their name. As large
-    as fits, or a few pages if it's long."""
-    who, ink = " ".join(str(said.get("who") or "").split()), signlink.rgb_of(said.get("color") or "white")
-    ink = blend(ink, WHITE, .3 if ink[2] > 150 and max(ink[:2]) < 120 else 0)         # blue is hard to read on dark
-    top = 15 if who else 2
-    room = 63 - top
+def spread(text, ink, top, room, sizes, ground):
+    """Words as large as fits between top and top + room, or a few pages if
+    there are a lot. ground() draws what's behind them."""
     # How far down to the next line, and how tall a capital is.
     step, cap = {18: 21, 14: 16, 12: 13, 10: 11, 6: 8}, {18: 19, 14: 14, 12: 11, 10: 8, 6: 6}
     high = lambda line, size: max(18, step[size]) if any(p in EMOJI for p, _ in line[0]) else step[size]
-    text = " ".join(str(said.get("text") or "").split())
-    for size in (18, 14, 12, 10, 6):
+    text = " ".join(str(text or "").split())
+    for size in sizes:
         lines, neat = _wrap(text, size, 60)
         if neat and sum(high(x, size) for x in lines) <= room:
             break
@@ -697,16 +695,9 @@ def message(b, said):
         return out
     fewest = len(split(room))                                 # and about as much on each
     pages = next(p for p in map(split, range(1, room + 1)) if len(p) == fewest)
-    name = nice(who)
-    if wide(name, 10, True) > 62:                             # too long, so just the first
-        name = name.split(" ")[0]
     out = []
     for page in pages:
-        img = _gradient(blend((18, 22, 44), ink, .16), (7, 8, 18)).copy()
-        if who:
-            with Shapes(img) as s:
-                s.pill(0, 0, 64, 12, (*blend((10, 12, 22), ink, .3), 255), 0)
-            write(img, 32, 9, fit(name, 62, 10, True), 10, WHITE, True, "m")
+        img = ground()
         y = top + (room - sum(high(x, size) for x in page)) // 2
         for line, w in page:
             h, left = high((line, w), size), 32 - w // 2
@@ -721,6 +712,42 @@ def message(b, said):
             y += h
         out.append(img)
     return out[0] if len(out) == 1 else (out[:8], 4000)
+
+
+def message(b, said):
+    """Somebody's message in the color they picked, under their name."""
+    who, ink = " ".join(str(said.get("who") or "").split()), signlink.rgb_of(said.get("color") or "white")
+    ink = blend(ink, WHITE, .3 if ink[2] > 150 and max(ink[:2]) < 120 else 0)         # blue is hard to read on dark
+    name = nice(who)
+    if wide(name, 10, True) > 62:                             # too long, so just the first
+        name = name.split(" ")[0]
+
+    def ground():
+        img = _gradient(blend((18, 22, 44), ink, .16), (7, 8, 18)).copy()
+        if who:
+            with Shapes(img) as s:
+                s.pill(0, 0, 64, 12, (*blend((10, 12, 22), ink, .3), 255), 0)
+            write(img, 32, 9, fit(name, 62, 10, True), 10, WHITE, True, "m")
+        return img
+    top = 15 if who else 2
+    return spread(said.get("text"), ink, top, 63 - top, (18, 14, 12, 10, 6), ground)
+
+
+def statement(b, told):
+    """A weather statement: what it's about, and when it's over."""
+    when = hours(str(told.get("when") or ""))
+
+    def ground():
+        img = back("amber")
+        with Shapes(img) as s:
+            s.line([(32, 2.6), (37.6, 11.6), (26.4, 11.6), (32, 2.6)], AMBER, 1.4)
+            s.shape([(32, 2.6), (37.6, 11.6), (26.4, 11.6)], AMBER)
+            s.line([(32, 5.6), (32, 8.2)], (40, 24, 4), 1.2)
+            s.dot(32, 10.4, .7, (40, 24, 4))
+        if when:
+            write(img, 32, 61, fit(when, 63, 9), 9, blend(AMBER, WHITE, .45), align="m")
+        return img
+    return spread(told.get("about"), WHITE, 14, 39 if when else 49, (12, 10, 6), ground)
 
 
 def timer(b, t, now):

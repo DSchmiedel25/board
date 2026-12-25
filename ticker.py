@@ -49,6 +49,7 @@ import signpower
 import signrain
 import signsky
 import signsplit
+import signterm
 import signstocks
 import signtimer
 import signweather
@@ -307,12 +308,18 @@ def now_parts(wx, now, ink=INK):
         out.then = signsky.today_picture(
             [(color, "NOW %d %s TODAY HIGH %d LOW %d%s" % (temp, label, high, low, GAP))], word, night, temp, heat,
             high, low, [signlink.rgb_of(ink("weather." + k)) for k in ("high", "low")])
+    out.typed = signterm.line(wx, night)
     return out
 
 
-def second_half(pick, conf, ts):
-    """What a card with two sides shows by now. pick is Director.pick's."""
+def second_half(pick, conf, ts, typing=0):
+    """What a card with two sides shows by now. pick is Director.pick's.
+    typing is how many seconds it spends typing itself out first, if it does:
+    then it leaves a cursor blinking, for the Pixoo to answer."""
     key, parts, still = pick
+    if typing:
+        done = ts - key[2] >= typing - .05
+        return key + ("prompt" if done else "typed",), parts.typed.prompt if done else parts.typed, False
     other = getattr(parts, "then", None)
     if other is None or key[0] not in ("card", "show") or ts - key[2] < conf["secs"][base(key[1])] / 2 - 1:
         return pick
@@ -779,12 +786,28 @@ class Director:
         self.saying, self.quiet = None, 0     # the one up now, or when one last was
         self.slot = None              # the race turn that's up
         self.back = None              # when "Clock" was last tapped
+        self.look = (None, False)     # the weather card last up, and whether it typed itself
+        self.done = 0                 # when that finishes
+
+    def typing(self, name, parts, began, conf):
+        """Seconds the weather spends typing itself out, or 0. It takes turns
+        with the usual card, unless the owner picked one."""
+        typed, style = getattr(parts, "typed", None), conf.get("look", "modern")
+        if not typed or style == "modern":
+            return 0
+        if began != self.look[0]:
+            self.look = began, style == "typed" or not self.look[1]
+        if not self.look[1]:
+            return 0
+        took = SEND_TIME + signlink.travel(typed) / conf["pps"]
+        self.done = began + took
+        return took
 
     def _card_busy(self, ts, conf, deck):
         if not self.card:
             return False
         name, parts, began = self.card
-        return (ts - began < max(conf["secs"][base(name)], least(parts, conf)) - 1
+        return (ts - began < self.typing(name, parts, began, conf) + max(conf["secs"][base(name)], least(parts, conf)) - 1
                 and name in {c[0] for c in deck})
 
     def _next_news(self, now, present, conf):
@@ -867,7 +890,8 @@ class Director:
         self.seen[""] = True
 
         if show and 0 <= now.timestamp() - show["at"] < max(
-                conf["secs"][show["card"]], least(show["parts"], conf)):
+                conf["secs"][show["card"]], least(show["parts"], conf)) + self.typing(
+                show["card"], show["parts"], show["at"], conf):
             self.card, self.clock_at = None, now.timestamp()          # asked for
             return ("show", show["card"], show["at"]), show["parts"], False
 
@@ -1030,7 +1054,8 @@ class Sources:
         if self.forecast and now.timestamp() - self.forecast_at > FORECAST_OLD:
             self.forecast = None
         sign = _file("sign.json") or {}
-        conf = settings(sign)
+        # The Pixoo tab's choice of weather is for both, since they do it together.
+        conf = {**settings(sign), "look": (_file("screens.json") or {}).get("weather_look") or "both"}
         if conf["cards"]["stocks"]:
             # Dozens of small requests, so not while the clock waits.
             if self.stocks.due(now) and not (self.stocks_job and self.stocks_job.is_alive()):
@@ -1170,11 +1195,15 @@ def choose(n, now, director):
         messages = [{**m, "dim": True} for m in messages]
         if show and show["card"] != "test":           # that one measures the full size
             show = {**show, "parts": dim(show["parts"])}
-    return second_half(director.pick(now, clock, deck, race, messages, n.conf, show), n.conf, ts)
+    pick = director.pick(now, clock, deck, race, messages, n.conf, show)
+    key = pick[0]
+    return second_half(pick, n.conf, ts, director.typing(key[1], pick[1], key[2], n.conf)
+                       if key[0] in ("card", "show") else 0)
 
 
-def companion(pick, n, ts):
-    """What the Pixoo needs to go with what's on the sign."""
+def companion(pick, n, ts, done=0):
+    """What the Pixoo needs to go with what's on the sign. done:
+    when the weather finishes typing itself. The Pixoo waits, then answers."""
     kind, cards, names, key = pick[0], [], [], repr(pick[:3])
     if kind in ("card", "news", "show"):
         names = pick[1].split("+")
@@ -1205,7 +1234,8 @@ def companion(pick, n, ts):
         key = "party"
     return {"mode": n.conf["pixoo"], "off": kind == "off", "cards": cards, "id": key,
             "match": {c: n.conf["match"][c] for c in cards if c in n.conf["match"]},
-            "words": words,
+            "words": words, "look": pick[-1] in ("typed", "prompt") and "typed" or "",
+            "after": done if pick[-1] in ("typed", "prompt") else 0,
             "timer": timer and {k: timer.get(k) for k in ("name", "secs", "ends")}, "party": bool(at)}
 
 
@@ -1260,7 +1290,7 @@ def loop():
             n = sources.look(now)
             pick, parts, still = choose(n, now, director)
             key = pick + (n.conf["animate"],) if getattr(parts, "frames", None) else pick
-            tell = companion(pick, n, time.time())
+            tell = companion(pick, n, time.time(), director.done)
             if tell != told or time.time() - told_at >= together.BEAT:
                 told, told_at = tell, time.time()     # before the sign, which takes a while
                 _save(together.FILE, {"at": told_at, **tell})
@@ -1281,6 +1311,8 @@ def loop():
                 signlink.dim(SIGN_ADDR, level)
                 lit = level
             rest = signtimer.wake(n.sign, time.time(), TICK)
+            if pick[-1] == "typed":         # leave the cursor blinking as soon as it's gone by
+                rest = max(.1, min(rest, director.done - time.time()))
             if n.conf["sign_days"]["newyear"]:
                 rest = min(rest, signholiday.wake(dt.datetime.now().astimezone(), TICK) or rest)
         except OSError as e:

@@ -88,6 +88,10 @@ def mood(what, temp, wind, theme):
         else "nice" if temp >= 50 else "cold"
 
 
+def name(code, dark):
+    return dark and {0: "CLEAR", 1: "MOSTLY CLEAR"}.get(code) or NAMES.get(code, "WEATHER")
+
+
 def warmth(t):
     return CYAN if t <= 32 else GREEN if t <= 65 else YELLOW if t <= 80 else ORANGE if t <= 90 else RED
 
@@ -262,16 +266,13 @@ def screen(write, wide, wx, t, seed=0, dark=False, theme=None):
     _sky(img, what, t, min(5, int(t / .12)), wind, seed, temp)
     _visitor(img, what, t, seed, theme)
 
-    name = NAMES.get(code, "WEATHER")
-    if dark:
-        name = {0: "CLEAR", 1: "MOSTLY CLEAR"}.get(code, name)
     if wind < 1:
         gust = [("CALM", GREEN)]
     else:
         side = signsky.breeze(wind, wx.get("wind_dir")).split()[:-2]
         gust = ([(side[0] + " ", YELLOW)] if side else []) + [
             (str(wind), GREEN if wind < 15 else YELLOW if wind < 25 else RED), (" MPH", GRAY)]
-    rows = [[(name, WHITE)],
+    rows = [[(name(code, dark), WHITE)],
             [(str(temp), warmth(temp)), ("(%s)" % feels, GRAY), (" \u00b0F", WHITE)],
             gust]
     hi, lo = wx.get("high"), wx.get("low")
@@ -289,8 +290,8 @@ def screen(write, wide, wx, t, seed=0, dark=False, theme=None):
     row = quip if int(turn) % 2 or not last else last
     if since > 0:
         x = line(3, 63, row, int(into * 16))
-        if row is quip or into * 16 < sum(len(w) for w, _ in row):
-            cursor(min(61, x + 1), 63)
+        if x < 61:
+            cursor(x + 1, 63)
     if wx.get("status") == "STALE":
         for x, y in ((60, 60), (61, 60), (60, 61), (61, 61)):
             img.putpixel((x, y), ORANGE)

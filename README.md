@@ -140,6 +140,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signpage.py` | The panel's `/sign` page: everything the sign can be told |
 | `guest.py` | Messages and photos from people with a private link, reachable from outside |
 | `guestphotos.py` | Guests' photos for the Pixoo, in `guest_photos/`, deleted after a day unless kept |
+| `pixooterm.py` | The Pixoo's weather typed out like a terminal, after wttr.in |
 | `photoedit.py` | The crop editor both pages use |
 | `signemoji.py` | Pixel emoji for messages |
 | `pictest.py` | Checks whether the sign can scroll in full color |

@@ -18,6 +18,7 @@ import re
 from PIL import Image, ImageDraw
 
 import pixoohome
+import pixooterm
 import pixootype
 import signholiday
 import signhome
@@ -288,9 +289,22 @@ def day_kind(day):
             else "cloud" if code >= 3 else "part" if code == 2 else "sun")
 
 
+LOOK = {"typed": False, "seed": 0}      # how the weather looks this time
+
+
+def next_look(style):
+    """Called as the weather comes up. style: "modern", "typed", or "both" to
+    take turns."""
+    LOOK["typed"] = style == "typed" or style != "modern" and not LOOK["typed"]
+    LOOK["seed"] += LOOK["typed"]         # a new remark each time
+
+
 def weather(b, dirt, bath, wx, phase=0):
     if wx.get("status") in ("OFFLINE", "UNKNOWN") or "temp" not in wx:
         return empty("No weather", "Trying again")
+    if LOOK["typed"]:
+        return pixooterm.screen(write, wide, wx, phase * b.WEATHER_STEP, LOOK["seed"],
+                                b.sky_name(0) == "night", THEME and THEME[0])
     kind = b.sky_name(wx.get("code", 0))
     img = _gradient(*SKY[kind]).copy()
     with Shapes(img) as s:
@@ -969,4 +983,5 @@ def slides(name, bath, wx):
 def moves(b, name, wx):
     if name == "podium":
         return len(b.race_order(wx.get("nascar") or {})[0]) * FIELD_ROW > 64 - FIELD_TOP
-    return name == "weather" and "temp" in wx and b.sky_name(wx.get("code", 0)) not in ("clear", "cloudy")
+    return name == "weather" and "temp" in wx and (
+        LOOK["typed"] or b.sky_name(wx.get("code", 0)) not in ("clear", "cloudy"))

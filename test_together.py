@@ -57,7 +57,7 @@ class Together(unittest.TestCase):
         clock, seen = Clock(), []
         clock.end = T0 + seconds
         cfg = {"screens": screens, "pin": pin, "dwell": {}, "brightness": "auto", "command_id": 0,
-               "command": None, "race_scroll_speed": 5}
+               "command": None, "race_scroll_speed": 5, "weather_look": "modern"}
         wx = {"rain": 0, "wind": 5, "code": 1, "nascar": {}}
 
         def draw(name):

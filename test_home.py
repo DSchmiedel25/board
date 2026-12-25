@@ -379,6 +379,47 @@ class Home(unittest.TestCase):
         self.assertNotIn("Power outage risk:", signpage.page())
 
     # ---- the Pixoo's lettering
+    def test_weather_takes_turns_with_the_typed_one(self):
+        look = pixoomodern.LOOK
+        with patch.dict(look, typed=False, seed=0):
+            turns = lambda style: [(pixoomodern.next_look(style), look["typed"])[1] for _ in range(4)]
+            self.assertEqual(turns("both"), [True, False, True, False])
+            self.assertEqual((turns("typed"), turns("modern")), ([True] * 4, [False] * 4))
+            look["typed"] = True
+            self.assertTrue(pixoomodern.moves(board, "weather", {**board.DEMO_WX, "code": 0}))
+            self.assertFalse(pixoomodern.moves(board, "weather", {}))
+            pixoomodern.weather(board, {}, {}, {"status": "OFFLINE"})              # still says there's none
+            img = board.SCREENS["weather"]({}, {}, board.DEMO_WX, {}, phase=60)
+            self.assertEqual(getattr(img, "size", None), (64, 64))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(control, "STATE", os.path.join(tmp, "screens.json")), \
+                patch.object(control, "DATA_DIR", tmp), patch.object(board, "DATA_DIR", tmp):
+            self.assertEqual(control.load()["weather_look"], "both")
+            self.assertEqual(control.save({**control.load(), "weather_look": "typed"}), "")
+            self.assertEqual([control.load()["weather_look"], board.settings()["weather_look"]], ["typed", "typed"])
+
+    def test_typed_weather_always_fits(self):
+        import pixooterm as term
+        write, wide = pixoomodern.write, pixoomodern.wide
+        for words in (*term.NAMES.values(), "CLEAR", "MOSTLY CLEAR"):
+            self.assertLessEqual(wide(words, 6, True), 60, words)
+        for words in (w for group in term.QUIPS.values() for w in group):
+            self.assertLessEqual(wide("> " + words, 6, True), 55, words)
+        seen = []
+
+        def spy(img, x, y, text, *a):
+            seen.append((text, x + wide(text, 6, True), y))
+            write(img, x, y, text, *a)
+        for code in (*term.NAMES, 42):
+            for dark in (False, True):
+                for i, theme in enumerate((None, "christmas", "halloween", "july4", "patrick")):
+                    wx = {"code": code, "temp": (-24, 104, 31, 72, 55)[i], "feels": (-40, 112, 20, 72, 55)[i], "high": 104, "low": -24,
+                          "wind": (0, 45, 12, 26, 3)[i], "wind_dir": (None, 315, 225, 90, 0)[i], "status": "STALE" if i == 4 else "OK"}
+                    for t in (0, .5, 1.2, 1.35, 2.2, 3.1, 4.6, 6.3, 7.9, 9.4, 12.8, 40):
+                        self.assertEqual(term.screen(spy, wide, wx, t, i + code, dark, theme).size, (64, 64))
+        term.screen(spy, wide, {"temp": 5}, 9)                                      # next to nothing known
+        self.assertEqual({s for s in seen if s[1] > 64 or not 9 <= s[2] <= 63}, set())
+        self.assertIn("HO HO HO!", {s[0] for s in seen})
+
     def test_day_pictures_follow_the_forecast(self):
         kind = lambda *day: pixoomodern.day_kind(day)
         for code, want in ((0, "sun"), (1, "sun"), (2, "part"), (3, "cloud"), (45, "cloud"), (53, "rain"), (65, "rain"),

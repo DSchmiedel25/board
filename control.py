@@ -34,6 +34,7 @@ except ImportError:
 # The wall board's grid lives in its own module: it has nothing to do with
 # the Pixoo rotation this file otherwise manages, and keeping the editor's
 # markup out of here stops one page's bug from taking the other down.
+import backon
 import guestphotos
 import layout as _layout
 import photoedit as _photoedit
@@ -86,7 +87,7 @@ DWELL_HINT = {"flag": 14, "weather": 14, "nascar": 12, "podium": 10,
 
 DEFAULTS = {"screens": {k: True for k in KEYS}, "pin": None,
             "brightness": "auto", "dwell": {}, "race_scroll_speed": 5, "command": None,
-            "command_id": 0, "weather_look": "both"}
+            "command_id": 0, "weather_look": "both", "back": {}}
 LOOKS = (("both", "Take turns"), ("modern", "Regular"), ("typed", "Typed out"))
 
 
@@ -98,7 +99,8 @@ def load():
         saved = {}
     out = dict(DEFAULTS)
     scr = saved.get("screens")
-    out["screens"] = {k: bool((scr or {}).get(k, True)) for k in KEYS}
+    out["back"] = backon.saved(saved.get("back"), KEYS)
+    out["screens"] = {k: backon.is_on((scr or {}).get(k, True), out["back"].get(k), time.time()) for k in KEYS}
     out["pin"] = saved.get("pin") if saved.get("pin") in KEYS else None
     b = saved.get("brightness", "auto")
     out["brightness"] = b if (b == "auto" or isinstance(b, (int, float))) else "auto"
@@ -616,7 +618,7 @@ def pixoo_parts():
         + ('<fieldset><legend>Scroll speed</legend><div class="chips">%s</div></fieldset>' % speed
            if k == "podium" else _signpage.select("weather_look", "Style", LOOKS, cfg["weather_look"])
            + '<p class="hint">The sign has its own, on the Sign tab. When both are typed out, the sign goes first and the Pixoo answers.</p>'
-           if k == "weather" else "")) for k in cfg["order"])
+           if k == "weather" else ""), cfg["back"].get(k)) for k in cfg["order"])
     return {"PIXOOROWS": rows, "PIXOOORDER": ",".join(cfg["order"]),
             "PIN": _signpage.select("pin", "Hold one screen", [("", "Off")] + [
                 (k, label) for k, label, _ in SCREENS], cfg["pin"] or ""),
@@ -934,6 +936,7 @@ class Handler(BaseHTTPRequestHandler):
             cfg["screens"] = {k: (k in form) for k in KEYS}
             if not any(cfg["screens"].values()):
                 cfg["screens"]["flag"] = True   # a dark board reads as broken
+            cfg["back"] = backon.update(cfg["back"], form, KEYS, lambda k: cfg["screens"][k])
             cfg["dwell"] = {}
             for k in KEYS:
                 v = form.get("d_" + k, "")

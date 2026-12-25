@@ -22,6 +22,7 @@ import time
 import requests
 from PIL import Image
 
+import backon
 import guestphotos
 import pixoohome
 import pixoomodern
@@ -305,7 +306,8 @@ def settings():
     # screen never appeared.
     scr = saved.get("screens")
     if isinstance(scr, dict):
-        off = {k for k, v in scr.items() if not v}
+        back = backon.saved(saved.get("back"), SCREENS)
+        off = {k for k, v in scr.items() if not backon.is_on(v, back.get(k), time.time())}
         keep = set(SCREENS) - off
         if keep:
             d["screens"] = keep
@@ -553,17 +555,6 @@ def fetch():
     if radar:
         wx["radar"] = radar
     wx["services"] = svc or {"offline": True, "reason": "NO ANSWER"}
-
-    # Starlink orbital elements. Twice a day at most, and only while the
-    # screen is on — CelesTrak blocks addresses that pull the same data too
-    # often, and the positions themselves are computed at display time.
-    allowed = settings().get("screens")
-    if allowed is None or "starlink" in allowed:
-        try:
-            import starlink as _starlink
-            _starlink.refresh(DATA_DIR, get=requests.get, note=note_health)
-        except Exception as e:
-            note_health("starlink", False, e)
 
     # Pi-hole. Blank PIHOLE_HOST drops it entirely — pihole.py returns None on
     # any failure rather than partial data, so last-known-good is kept instead

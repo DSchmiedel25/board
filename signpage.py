@@ -271,6 +271,9 @@ def _handle(form, do):
             new["split"] = {k: "h_" + k in form for k in signsplit.CAN}
         if form.get("pixoo"):
             new["pixoo"] = form["pixoo"]
+        for key, choices in (("look", ticker.LOOKS), ("typeface", ticker.TYPEFACES)):
+            if form.get(key) in dict(choices):
+                new[key] = form[key]
         if form.get("lead", "").isdigit():
             new["lead"] = int(form["lead"])
         if "has_days" in form:
@@ -419,7 +422,8 @@ def cards_now():
     out["split"] = {**signlink.preview((both or example)[0][1], False, animate), "sample": not both}
     for key, _, _ in ticker.CARDS:
         parts = real.get(key) or ticker.styled(key, spare[key], conf)
-        out[key] = {**signlink.preview(parts, False, animate), "sample": key not in real,
+        typed = getattr(parts, "typed", None) if ticker.weather_look(conf) != "modern" else None
+        out[key] = {**signlink.preview(typed or parts, False, animate), "sample": key not in real,
                     "least": ticker.least(parts, conf)}
     return json.dumps(out)
 
@@ -1074,6 +1078,9 @@ def _settings(d):
                         "" if picked else " hidden", slot, slot, picked))
         return '<div class="inks">%s</div>' % out if out else ""
     words = {k: label for k, label, _ in ticker.CARDS}
+    weather = (select("look", "Style", ticker.LOOKS, ticker.weather_look(conf))
+               + '<p class="hint">Typed out, it scrolls by like an old computer, then waits while the Pixoo answers.</p>'
+               + select("typeface", "Lettering when it's typed out", ticker.TYPEFACES, conf["typeface"]))
     rows = "".join(row(
         key, words[key], key, conf["cards"][key], conf["secs"][key], "t_" + key,
         '<canvas width="768" height="128" data-card="%s" role="img" aria-label="%s preview"></canvas>'
@@ -1084,6 +1091,7 @@ def _settings(d):
         + '<p class="hint" id="l_%s" hidden></p>' % key
         + (select("p_" + key, "Long text", (("scroll", "Scrolls"), ("pages", "Pages")),
                   "pages" if conf["pages"][key] else "scroll") if key in conf["pages"] else "")
+        + (weather if key == "now" else "")
         + inks(key)) for key in conf["order"])
     screens = [("", "Photos")] + [(k, label) for k, label, _ in together.SCREENS if k != "photo"]
     named = {**words, "message": "Messages"}

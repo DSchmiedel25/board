@@ -7,6 +7,7 @@ words both use. The sign scrolls it by itself, so it's sent as shapes up to 16
 dots wide, each in one color.
 """
 
+import functools
 import os
 
 import pixooterm
@@ -34,9 +35,15 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "ibm
     VGA = f.read()                            # 256 characters, sixteen rows of eight dots each
 
 
-def words(text, color):
-    """The letters of an old DOS PC, dot for dot. They're as tall as the sign."""
+def lettering(text, color, font="vga"):
+    """The letters of an old DOS PC, dot for dot. They're as tall as the sign.
+    Or, if font is "sign", the taller ones it uses for everything else."""
     out = []
+    if font == "sign":
+        for ch in signlink.clean(text):
+            rows = signlink._trim(signlink._rows(ch)) if ch != " " else ["0" * 5] * signlink.HEIGHT
+            out += [[color if row[x] == "1" else DARK for row in rows] for x in range(len(rows[0]))] + signlink.blank(1)
+        return out
     for ch in text:
         code = ch.encode("cp437", "replace")[0]
         rows = bytes(1) + VGA[code * 16:code * 16 + 15]        # one lower, so they sit in the middle
@@ -87,26 +94,27 @@ def shapes(columns):
 
 def sky(what):
     gap, cloud = signlink.blank(5), art(pixooterm.CLOUD, WHITE)
-    drops = lambda ch, color, n: sum((words(ch, color) + signlink.blank(3) for _ in range(n)), [])
+    drops = lambda ch, color, n: sum((lettering(ch, color) + signlink.blank(3) for _ in range(n)), [])
     return {
-        "sun": lambda: art(SUN, YELLOW), "night": lambda: art(MOON, YELLOW) + gap + words("*", GRAY),
+        "sun": lambda: art(SUN, YELLOW), "night": lambda: art(MOON, YELLOW) + gap + lettering("*", GRAY),
         "part": lambda: art(SUN, YELLOW) + gap + cloud, "cloud": lambda: cloud, "fog": lambda: art(FOG, GRAY),
         "snow": lambda: cloud + gap + drops("*", ICE, 3), "rain": lambda: cloud + gap + drops("'", BLUE, 4),
         "ice": lambda: cloud + gap + drops("'", BLUE, 2) + drops("*", ICE, 2),
-        "storm": lambda: cloud + gap + words("/", YELLOW) + signlink.blank(3) + words("/", YELLOW)}[what]()
+        "storm": lambda: cloud + gap + lettering("/", YELLOW) + signlink.blank(3) + lettering("/", YELLOW)}[what]()
 
 
 def cursor(lit=True):
     return [[GREEN if lit and 2 < y < 14 else DARK for y in range(signlink.HEIGHT)] for _ in range(8)]
 
 
-def line(wx, dark=False):
+def line(wx, dark=False, font="vga"):
     """What scrolls by, or None if there's no weather. The Pixoo has the rest,
     so this stays short. Its .prompt is what's left up afterwards: how warm it
     is, and a cursor blinking."""
     if not wx or None in (wx.get("temp"), wx.get("code")):
         return None
     code, temp = int(wx["code"]), wx["temp"]
+    words = functools.partial(lettering, font=font)
     warm = CYAN if temp <= 32 else ORANGE if temp >= 80 else GREEN
     name, gap = pixooterm.name(code, dark), signlink.blank(10)
     ask, degrees = words("> ", GREEN), words(str(temp), warm)

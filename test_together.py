@@ -52,13 +52,13 @@ class Device:
 
 
 class Together(unittest.TestCase):
-    def play(self, seconds, says, photos=("a.png", "b.png"), pin=None, screens=None, bath=None, dirt=None):
+    def play(self, seconds, says, photos=("a.png", "b.png"), pin=None, screens=None, bath=None, dirt=None, always=None):
         """Run the Pixoo for a while. says: [(at, what the sign says)].
         Gives back [(seconds in, screen)], each as it comes up."""
         clock, seen = Clock(), []
         clock.end = T0 + seconds
         cfg = {"screens": screens, "pin": pin, "dwell": {}, "brightness": "auto", "command_id": 0,
-               "command": None, "race_scroll_speed": 5, "weather_look": "modern", "always": list(needed.SCREENS)}
+               "command": None, "race_scroll_speed": 5, "weather_look": "modern", "always": always or []}
         wx = {"rain": 0, "wind": 5, "code": 1, "nascar": {}}
 
         def draw(name):
@@ -92,6 +92,7 @@ class Together(unittest.TestCase):
                     patch.object(board, "fetch_jellyfin", lambda: bath or {}), \
                     patch.object(board, "settings", lambda: cfg), patch.object(board, "mirror"), \
                     patch.object(board, "photo_list", lambda: list(photos)), \
+                    patch.object(needed, "screen", needed.screen if always is not None else lambda *a: True), \
                     patch.object(board.pixoohome, "holiday_now", lambda *a: None), \
                     patch.object(board.pixoohome, "plans", lambda *a: []), \
                     patch.object(board, "race_candidates", lambda nc: [{"rows": [("1", "BELL", "")], "series": "CUP"}]), \
@@ -263,11 +264,35 @@ class Together(unittest.TestCase):
         self.assertEqual(got[got.index("alert") + 1], "photo")
 
     def test_quiet_unless_it_matters(self):
-        with patch.object(needed, "SCREENS", {}):                             # nothing set to always show
-            got = self.names(400, [])
-            self.assertEqual(set(got), {"weather", "photo"})
-            got = self.names(120, [(0, {}), (10, {"cards": ["outage"], "id": "2"})])
-            self.assertIn("services", got)                                    # but the sign can still bring it up
+        self.assertEqual(set(self.names(400, [], always=[])), {"weather", "photo"})
+        got = self.names(120, [(0, {}), (10, {"cards": ["outage"], "id": "2"})], always=[])
+        self.assertIn("services", got)                                        # but the sign can still bring it up
+
+    def test_only_on_for_the_pixoo(self):
+        """What no card on the sign brings up joins the photos, and so does what's set to always show."""
+        got = self.names(400, [(0, {"solo": ["nascar", "flag"]})])
+        self.assertEqual([n for n in got if n != "photo"][:4], ["flag", "nascar", "flag", "nascar"])
+        self.assertEqual(got[:2], ["photo", "flag"])
+        self.assertEqual(self.names(400, [(0, {"solo": ["nascar", "flag"]})], always=[]), ["photo"])   # nothing on this week
+        self.assertEqual(set(self.names(400, [(0, {})], always=["pi", "services"])), {"photo", "services"})     # no Pi readings here
+        self.assertEqual(self.names(400, [(0, {"solo": ["nascar"]})], screens={"photo"}), ["photo"])
+        conf = ticker.settings(None)
+        self.assertEqual(together.solo(conf), ["flag", "nascar", "podium"])   # off on the sign to begin with
+        conf["cards"] = {**conf["cards"], "nascar": True, "pi": False}
+        self.assertEqual(together.solo(conf), ["flag", "podium", "pi"])
+
+    def test_an_alert_only_the_pixoo_shows(self):
+        now = dt.datetime(2026, 12, 21, 12).astimezone()
+        conf = ticker.settings(None)
+        n = lambda **kw: ticker.Now([], [], None, {}, {**conf, **kw}, None, [("warning", [("red", "HIGH WIND WARNING    ")], None)])
+        tell = lambda n: ticker.companion(("clock", [("white", "12:00 PM")]), n, now.timestamp())["also"]
+        off = {**conf["cards"], "warning": False}
+        self.assertEqual(tell(n()), [])                                       # the sign has it
+        self.assertEqual(tell(n(cards=off)), [["warning", 60, ["HIGH WIND WARNING"]]])
+        self.assertEqual(tell(n(cards=off, match={**conf["match"], "warning": ["", 60]})), [])
+        also = {"also": [["warning", 60, ["HIGH WIND WARNING"]]]}
+        got = self.play(900, [(0, {}), (15, also), (100, {**also, "id": "2"})])
+        self.assertEqual([at for at, what in got if what == "alert"], [15, 615])
 
     def test_no_photos_or_nothing_to_show(self):
         self.assertIn("nascar", self.names(200, [(0, {})], photos=()))
@@ -352,7 +377,7 @@ class Together(unittest.TestCase):
             self.assertEqual(board.settings()["screens"], {"nascar", "photo"})
             self.assertEqual((board.settings()["pin"], board.settings()["brightness"]), (None, "auto"))
             self.assertNotIn("{{", page)
-            for tab in ("now", "message", "sign", "pixoo", "match", "more"):
+            for tab in ("now", "message", "modules", "photos", "match", "more"):
                 self.assertIn('id="p_%s"' % tab, page)
 
     def test_real_drawings(self):

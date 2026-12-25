@@ -48,6 +48,7 @@ SECONDS = (10, 20, 30, 45, 60, 90, 120)
 # The sign's cards come and go, so each showing counts as new. A race is one
 # long showing, so it comes back this often, and at once for a new flag.
 AGAIN = {"race": 300}
+ALSO = 600                            # and an alert that's only for the Pixoo, this often
 
 
 def match(saved, card):
@@ -59,6 +60,12 @@ def match(saved, card):
     known = {k for k, _, _ in SCREENS if k != "photo"} | {""} | (
         {"alert"} if card in ALERTS else {"message"} if card == "message" else set())
     return [got[0] if got[0] in known else usual[0], got[1] if got[1] in SECONDS else usual[1]]
+
+
+def solo(conf):
+    """Pixoo screens that no card switched on for the sign would bring up."""
+    with_it = {conf["match"][card][0] for card, on in conf["cards"].items() if on and card in conf["match"]}
+    return [k for k, _, _ in SCREENS if k not in with_it and k not in ("photo", "holiday")]     # that one joins the photos anyway
 
 
 def in_order(saved, keys):
@@ -114,6 +121,10 @@ class Partner:
             key = "%s %s" % (card, doc.get("id"))
             if steps and (key not in self.had or again and ts - self.had[key] >= again):
                 return rank, steps, key, words
+        for card, secs, words in doc.get("also") or []:
+            key, rank = "also %s %s" % (card, words), RANK.get(card, MATCH)
+            if words and (key not in self.had or ts - self.had[key] >= ALSO):
+                return rank, [("alert", max(10, secs // len(words)), rank) for _ in words], key, words
         return None
 
     def timer(self, ts):

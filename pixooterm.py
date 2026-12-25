@@ -46,7 +46,7 @@ QUIPS = {
     "wind": ("HOLD ON!", "WHOOSH!", "HATS OFF!"),
     "nice": ("GO OUTSIDE!", "NICE ONE", "10 OUT OF 10", "GRILL TIME"),
     "gray": ("MEH.", "NAP TIME", "SO GRAY"),
-    "night": ("GO TO BED", "SHH...", "LOOK UP!"),
+    "night": ("STARGAZE?", "SHH...", "LOOK UP!"),
     "christmas": ("HO HO HO!",), "halloween": ("BOO!",), "july4": ("BOOM!",)}
 
 

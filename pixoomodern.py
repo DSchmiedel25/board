@@ -36,6 +36,8 @@ BACK = {"night": ((16, 22, 44), (8, 10, 22)), "green": ((10, 38, 36), (6, 12, 18
 SKY = {"clear": ((36, 112, 210), (120, 186, 240)), "cloudy": ((62, 78, 104), (120, 136, 160)),
        "rain": ((26, 42, 70), (62, 86, 120)), "snow": ((70, 92, 130), (150, 170, 200)),
        "storms": ((24, 22, 52), (74, 62, 108)), "night": ((8, 12, 38), (36, 34, 82))}
+AFTER_DARK = {"cloudy": ((14, 18, 36), (44, 50, 74)), "rain": ((10, 16, 34), (32, 44, 70)),
+              "snow": ((20, 28, 54), (62, 74, 106)), "storms": ((12, 10, 30), (42, 34, 66))}
 
 
 # ---------------------------------------------------------------- tools
@@ -233,7 +235,8 @@ def cloud(s, x, y, k, fill):
     s.pill(x - 10 * k, y + 1 * k, x + 10.6 * k, y + 6.2 * k, fill)
 
 
-def sky_icon(s, kind, x, y, phase=0, k=1.0):
+def sky_icon(s, kind, x, y, phase=0, k=1.0, dark=False, moon=True):
+    """dark: the sun's down, so nothing peeks out but the moon, if moon."""
     if kind == "clear":
         s.dot(x, y, 9 * k, (255, 206, 84, 70))
         s.dot(x, y, 6.4 * k, (255, 206, 84, 255))
@@ -243,9 +246,10 @@ def sky_icon(s, kind, x, y, phase=0, k=1.0):
     elif kind == "night":
         s.dot(x, y, 7.6 * k, (236, 238, 255))
     else:
-        if kind == "cloudy":
-            s.dot(x + 5 * k, y - 4 * k, 5 * k, (255, 206, 84))
-        cloud(s, x, y, k, {"rain": (196, 208, 228), "storms": (164, 168, 198)}.get(kind, (246, 249, 255)))
+        if kind == "cloudy" and (moon or not dark):
+            s.dot(x + 5 * k, y - 4 * k, 5 * k, (236, 238, 255) if dark else (255, 206, 84))
+        cloud(s, x, y, k, {"rain": (150, 162, 190), "storms": (128, 132, 166)}.get(kind, (168, 178, 206)) if dark else
+              {"rain": (196, 208, 228), "storms": (164, 168, 198)}.get(kind, (246, 249, 255)))
         if kind == "storms":
             s.shape([(x + a * k, y + b * k) for a, b in ((1, 5), (-3, 11), (0, 11), (-2, 16), (4, 9), (1, 9), (3, 5))], (255, 214, 74))
 
@@ -305,14 +309,14 @@ def weather(b, dirt, bath, wx, phase=0):
         return empty("No weather", "Trying again")
     if LOOK["typed"]:
         return pixooterm.screen(write, wide, wx, phase * b.WEATHER_STEP + (1.3 if LOOK["asked"] else 0), LOOK["seed"],
-                                b.sky_name(0) == "night", THEME and THEME[0])
-    kind = b.sky_name(wx.get("code", 0))
-    img = _gradient(*SKY[kind]).copy()
+                                b.is_dark(), THEME and THEME[0])
+    kind, dark = b.sky_name(wx.get("code", 0)), b.is_dark()
+    img = _gradient(*(dark and AFTER_DARK.get(kind) or SKY[kind])).copy()
     with Shapes(img) as s:
         falling(s, kind, phase)
         if kind == "storms" and phase % 40 < 3:
             s.pill(0, 0, 64, 31, (210, 214, 255, (90, 50, 24)[phase % 40]), 0)
-        sky_icon(s, kind, 50, 12, phase, .85)
+        sky_icon(s, kind, 50, 12, phase, .85, dark, wx.get("code") == 2)
         s.pill(1, 30, 63, 64, (6, 10, 24, 135), 4)
     if kind == "night":                                       # bite the moon
         big = Image.new("L", (512, 512), 0)

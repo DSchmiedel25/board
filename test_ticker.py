@@ -20,6 +20,7 @@ import signsplit
 import signstocks
 import signtimer
 import signweather
+import sundown
 import ticker
 
 NOW = dt.datetime(2026, 12, 21, 22, 0).astimezone()
@@ -1392,7 +1393,7 @@ class Moving(Base):
 
     def test_moon_comes_out_at_sunset(self):
         utc = dt.timezone.utc
-        with patch.object(ticker, "LAT", 40.7128), patch.object(ticker, "LON", -74.0060):
+        with patch.object(sundown, "LAT", 40.7128), patch.object(sundown, "LON", -74.0060):
             # New York: 7:17 AM to 4:32 PM on Dec 22, 5:25 AM to 8:31 PM on Jun 21.
             for day, rise, sets in ((dt.datetime(2026, 12, 22, tzinfo=utc), 12 * 60 + 17, 21 * 60 + 32),
                                     (dt.datetime(2026, 6, 21, tzinfo=utc), 9 * 60 + 25, 24 * 60 + 31)):

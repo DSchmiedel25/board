@@ -2038,7 +2038,12 @@ const SKIES = {
   rain:["#16222f","#43566b"],  snow:["#303849","#6b7492"],
   storms:["#1b1b2c","#484464"],night:["#080a22","#30244c"],
 };
-let sky="clear", tick=0, drops=[];
+/* The same skies once the sun is down. */
+const AFTER_DARK = {
+  cloudy:["#0e1224","#2c324a"], rain:["#0a1022","#202c46"],
+  snow:["#141c36","#3e4a6a"],   storms:["#0c0a1e","#2a2242"],
+};
+let sky="clear", dark=false, tick=0, drops=[];
 const cv=$("#sky"), cx=cv.getContext("2d");
 
 function seedDrops(){
@@ -2049,7 +2054,7 @@ function seedDrops(){
 }
 function paintSky(){
   const w=cv.width=cv.offsetWidth, h=cv.height=cv.offsetHeight;
-  const p=SKIES[sky]||SKIES.clear;
+  const p=(dark&&AFTER_DARK[sky])||SKIES[sky]||SKIES.clear;
   const g=cx.createLinearGradient(0,0,0,h);
   g.addColorStop(0,p[0]); g.addColorStop(1,p[1]);
   cx.fillStyle=g; cx.fillRect(0,0,w,h);
@@ -2124,6 +2129,7 @@ async function load(){
     renderMedia(s.jellyfin);
     refreshSlots();      // a stream may have just claimed or freed its slot
     const next = (s.weather||{}).sky || "clear";
+    dark = !!(s.weather||{}).dark;
     if(next!==sky){ sky=next; seedDrops(); }
   }catch(e){
     /* The board process writes this file. If it's missing, the board is down,

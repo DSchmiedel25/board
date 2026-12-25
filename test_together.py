@@ -10,6 +10,7 @@ from unittest.mock import patch
 from PIL import Image
 
 import board
+import needed
 import control
 import signpage
 import ticker
@@ -57,7 +58,7 @@ class Together(unittest.TestCase):
         clock, seen = Clock(), []
         clock.end = T0 + seconds
         cfg = {"screens": screens, "pin": pin, "dwell": {}, "brightness": "auto", "command_id": 0,
-               "command": None, "race_scroll_speed": 5, "weather_look": "modern"}
+               "command": None, "race_scroll_speed": 5, "weather_look": "modern", "always": list(needed.SCREENS)}
         wx = {"rain": 0, "wind": 5, "code": 1, "nascar": {}}
 
         def draw(name):
@@ -260,6 +261,13 @@ class Together(unittest.TestCase):
                                (40, {"mode": "mix"})])
         self.assertIn("nascar", got)
         self.assertEqual(got[got.index("alert") + 1], "photo")
+
+    def test_quiet_unless_it_matters(self):
+        with patch.object(needed, "SCREENS", {}):                             # nothing set to always show
+            got = self.names(400, [])
+            self.assertEqual(set(got), {"weather", "photo"})
+            got = self.names(120, [(0, {}), (10, {"cards": ["outage"], "id": "2"})])
+            self.assertIn("services", got)                                    # but the sign can still bring it up
 
     def test_no_photos_or_nothing_to_show(self):
         self.assertIn("nascar", self.names(200, [(0, {})], photos=()))

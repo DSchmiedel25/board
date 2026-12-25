@@ -40,6 +40,7 @@ import time
 
 import agenda
 import backon
+import needed
 import safefile
 import signholiday
 import signhome
@@ -635,6 +636,7 @@ def settings(sign):
             "animate": bool(s.get("animate", False)),
             "pixoo": s["pixoo"] if s.get("pixoo") in dict(together.MODES) else "photos",
             "look": s["look"] if s.get("look") in dict(LOOKS) else None,
+            "always": needed.saved(s.get("always"), needed.CARDS),
             "typeface": s["typeface"] if s.get("typeface") in dict(TYPEFACES) else "vga",
             "pages": {k: bool(pages.get(k, False)) for k in signpages.CAN},
             "split": {k: bool(share.get(k, on)) for k, on in signsplit.CAN.items()},
@@ -735,7 +737,9 @@ def halves(state, forecast, alerts, now, sign=None, stocks=None, news=None, home
 def cards(*args, conf=None, **kw):
     """The ones that are switched on, two to a screen where they may share."""
     conf = conf or settings(kw.get("sign"))
-    deck = [c for c in all_cards(*args, **kw) if conf["cards"].get(base(c[0]), True)]
+    state, now = args[0], args[3]
+    deck = [c for c in all_cards(*args, **kw) if conf["cards"].get(base(c[0]), True)
+            and (c[0] in conf.get("always", []) or needed.card(c[0], state, now))]
     share = conf.get("split") or {}
     if not any(share.values()):
         return deck

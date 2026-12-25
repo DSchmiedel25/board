@@ -24,6 +24,7 @@ from PIL import Image
 
 import backon
 import guestphotos
+import needed
 import pixoohome
 import pixoomodern
 import together
@@ -291,7 +292,7 @@ def settings():
     """
     d = {"screens": None, "pin": None, "brightness": "auto",
          "dwell": {}, "race_scroll_speed": 5, "command": None, "command_id": 0, "order": None,
-         "weather_look": "both"}
+         "weather_look": "both", "always": []}
     try:
         with open(os.path.join(DATA_DIR, SCREENS_FILE)) as f:
             saved = json.load(f)
@@ -325,6 +326,7 @@ def settings():
     speed = saved.get("race_scroll_speed", 5)
     if isinstance(speed, int) and not isinstance(speed, bool):
         d["race_scroll_speed"] = max(2, min(12, speed))
+    d["always"] = needed.saved(saved.get("always"), needed.SCREENS)
     if saved.get("weather_look") in ("modern", "typed"):
         d["weather_look"] = saved["weather_look"]
     if isinstance(saved.get("order"), list):
@@ -882,6 +884,11 @@ def run(dev):
                      "holiday": lambda: pixoohome.holiday_now(DATA_DIR, dt.datetime.now()),
                      }.get(name, lambda: True)())
 
+    def worth(name):
+        """Whether it should take a turn by itself. What goes with the sign
+        doesn't have to pass: the sign only brings up what matters."""
+        return can(name) and (name in cfg.get("always", []) or needed.screen(name, dirt, wx, dt.datetime.now()))
+
     def cut(rank):
         shine(dev, cfg["brightness"], check=True)              # a slider moved, or night fell
         return partner.cuts(time.time(), rank, can)
@@ -924,7 +931,7 @@ def run(dev):
         for _ in range(2):                # what's left of this round, then a new one
             while plan:
                 name, secs = plan.pop(0)
-                if can(name):
+                if worth(name):
                     return name, secs, together.FILL
             plan = rotation(dwell=cfg["dwell"], order=cfg.get("order"))
         return None

@@ -37,6 +37,7 @@ except ImportError:
 import backon
 import guestphotos
 import layout as _layout
+import needed
 import photoedit as _photoedit
 import signpage as _signpage
 import together
@@ -87,7 +88,7 @@ DWELL_HINT = {"flag": 14, "weather": 14, "nascar": 12, "podium": 10,
 
 DEFAULTS = {"screens": {k: True for k in KEYS}, "pin": None,
             "brightness": "auto", "dwell": {}, "race_scroll_speed": 5, "command": None,
-            "command_id": 0, "weather_look": "both", "back": {}}
+            "command_id": 0, "weather_look": "both", "back": {}, "always": []}
 LOOKS = (("both", "Take turns"), ("modern", "Regular"), ("typed", "Typed out"))
 
 
@@ -99,6 +100,7 @@ def load():
         saved = {}
     out = dict(DEFAULTS)
     scr = saved.get("screens")
+    out["always"] = needed.saved(saved.get("always"), needed.SCREENS)
     out["back"] = backon.saved(saved.get("back"), KEYS)
     out["screens"] = {k: backon.is_on((scr or {}).get(k, True), out["back"].get(k), time.time()) for k in KEYS}
     out["pin"] = saved.get("pin") if saved.get("pin") in KEYS else None
@@ -612,7 +614,7 @@ def pixoo_parts():
     about = {k: (label, more) for k, label, more in SCREENS}
     rows = "".join(_signpage.row(
         k, about[k][0], k, cfg["screens"][k], cfg["dwell"].get(k, DWELL_HINT.get(k, 12)), "d_" + k,
-        '<p class="hint">%s</p>' % about[k][1]
+        '<p class="hint">%s</p>' % about[k][1] + needed.choice(k, needed.SCREENS, cfg["always"])
         + _signpage.slider("d_" + k, "Stays up for", cfg["dwell"].get(k, DWELL_HINT.get(k, 12)),
                            DWELL_MIN, DWELL_MAX)
         + ('<fieldset><legend>Scroll speed</legend><div class="chips">%s</div></fieldset>' % speed
@@ -936,6 +938,7 @@ class Handler(BaseHTTPRequestHandler):
             cfg["screens"] = {k: (k in form) for k in KEYS}
             if not any(cfg["screens"].values()):
                 cfg["screens"]["flag"] = True   # a dark board reads as broken
+            cfg["always"] = needed.update(cfg["always"], form, needed.SCREENS)
             cfg["back"] = backon.update(cfg["back"], form, KEYS, lambda k: cfg["screens"][k])
             cfg["dwell"] = {}
             for k in KEYS:

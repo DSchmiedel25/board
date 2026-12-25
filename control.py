@@ -86,9 +86,9 @@ DWELL_MIN, DWELL_MAX = 4, 90
 # writes a value once you move it, so untouched screens keep following the
 # race-night / morning schedules.
 DWELL_HINT = {"flag": 14, "weather": 14, "nascar": 12, "podium": 10,
-              "photo": 12, "services": 10, "jellyfin": 18, "agenda": 12, "pi": 8, "holiday": 12, "power": 12}
+              "photo": 12, "services": 10, "jellyfin": 18, "agenda": 12, "pi": 8, "holiday": 12, "power": 12, "pihole": 12}
 
-DEFAULTS = {"screens": {k: True for k in KEYS}, "pin": None,
+DEFAULTS = {"screens": {k: k not in together.STARTS_OFF for k in KEYS}, "pin": None,
             "brightness": "auto", "dwell": {}, "race_scroll_speed": 5, "command": None,
             "command_id": 0, "weather_look": "both", "back": {}, "always": []}
 LOOKS = (("both", "Take turns"), ("modern", "Regular"), ("typed", "Typed out"))
@@ -104,7 +104,7 @@ def load():
     scr = saved.get("screens")
     out["always"] = needed.saved(saved.get("always"), needed.SCREENS)
     out["back"] = backon.saved(saved.get("back"), KEYS)
-    out["screens"] = {k: backon.is_on((scr or {}).get(k, True), out["back"].get(k), time.time()) for k in KEYS}
+    out["screens"] = {k: backon.is_on((scr or {}).get(k, DEFAULTS["screens"][k]), out["back"].get(k), time.time()) for k in KEYS}
     out["pin"] = saved.get("pin") if saved.get("pin") in KEYS else None
     b = saved.get("brightness", "auto")
     out["brightness"] = b if (b == "auto" or isinstance(b, (int, float))) else "auto"
@@ -626,7 +626,8 @@ def pixoo_sides(cfg):
         on, secs = cfg["screens"][k], cfg["dwell"].get(k, DWELL_HINT.get(k, 12))
         extra = {"podium": '<fieldset><legend>Scroll speed</legend><div class="chips">%s</div></fieldset>' % speed,
                  "weather": _signpage.select("weather_look", "Style", LOOKS, cfg["weather_look"])}.get(k, "")
-        out[k] = (for_pixoo(modules.switch("Pixoo", k, on, "Show %s on the Pixoo" % label)), backon.note(k, cfg["back"].get(k)),
+        out[k] = (for_pixoo(modules.switch(
+            "Pixoo", k, on, "Show %s on the Pixoo" % label, ' data-brings="%s"' % k if k in together.STARTS_OFF else "")), backon.note(k, cfg["back"].get(k)),
                   for_pixoo('<p class="hint">%s.</p>' % about + backon.line(k, label + " on the Pixoo", k, on, cfg["back"].get(k))
                             + needed.choice(k, needed.SCREENS, cfg["always"])
                             + _signpage.slider("d_" + k, "Stays up for", secs, DWELL_MIN, DWELL_MAX) + extra))

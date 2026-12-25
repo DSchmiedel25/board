@@ -79,6 +79,9 @@ DEMO_WX = {
                           {"name": "PI-HOLE", "up": True, "uptime": 100.0},
                           {"name": "INTERNET", "up": True, "uptime": 99.9}],
                  "total": 4, "up": 3, "down": ["BATHROOMREPORT"], "ok": False},
+    "pihole": {"total": 41870, "blocked": 8925, "pct": 21.3, "clients": 24, "enabled": True,
+               "history": [(int(180 + 150 * math.sin(i / 23 - 2) + i * 37 % 60), int(40 + 32 * math.sin(i / 23 - 2) + i * 13 % 22))
+                           for i in range(144)]},
     "nascar": {"live": False, "venue": "RICHMOND",
         "podium": {"venue": "IOWA", "top": [("1","GIBBS"),("2","BELL"),("3","BLANEY")]},
         "rows": [
@@ -297,7 +300,7 @@ def settings():
     never be able to stop the board — that is the whole reason the panel runs
     as a separate process in the first place.
     """
-    d = {"screens": None, "pin": None, "brightness": "auto",
+    d = {"screens": set(SCREENS) - together.STARTS_OFF, "pin": None, "brightness": "auto",
          "dwell": {}, "race_scroll_speed": 5, "command": None, "command_id": 0, "order": None,
          "weather_look": "both", "always": []}
     try:
@@ -308,14 +311,14 @@ def settings():
     if not isinstance(saved, dict):
         return d
 
-    # A screen is on unless it was explicitly switched off. Building the set
+    # A screen is on unless it was explicitly switched off, or starts that way. Building the set
     # from only the keys present meant any screen added after the last save
     # was invisible until the panel got saved again — which is how the photo
     # screen never appeared.
     scr = saved.get("screens")
     if isinstance(scr, dict):
         back = backon.saved(saved.get("back"), SCREENS)
-        off = {k for k, v in scr.items() if not backon.is_on(v, back.get(k), time.time())}
+        off = {k for k, v in {**dict.fromkeys(together.STARTS_OFF, False), **scr}.items() if not backon.is_on(v, back.get(k), time.time())}
         keep = set(SCREENS) - off
         if keep:
             d["screens"] = keep
@@ -364,7 +367,7 @@ def rotation(now=None, dwell=None, order=None):
         plan = [("flag", 14), ("weather", 14), ("nascar", 12), ("podium", 10), ("photo", 12), ("services", 10),
                 ("jellyfin", 18)]
 
-    plan += [("agenda", 12), ("holiday", 12), ("power", 12), ("pi", 8)]
+    plan += [("agenda", 12), ("holiday", 12), ("power", 12), ("pi", 8), ("pihole", 12)]
     if order:
         order = together.in_order(order, [name for name, _ in plan])
         plan.sort(key=lambda p: order.index(p[0]))
@@ -890,6 +893,7 @@ def run(dev):
                      "pi": lambda: (wx.get("sysnet") or {}).get("temp_c") or (wx.get("sysnet") or {}).get("disks"),
                      "power": lambda: pixoohome.power_now(DATA_DIR, dt.datetime.now().astimezone()),
                      "holiday": lambda: pixoohome.holiday_now(DATA_DIR, dt.datetime.now()),
+                     "pihole": lambda: (wx.get("pihole") or {}).get("total"),
                      }.get(name, lambda: True)())
 
     def worth(name):

@@ -16,8 +16,8 @@ WEEK = "When there's a race within a week."
 # What counts, for the Pixoo's screens and the sign's cards.
 SCREENS = {"services": "When something's down, or Uptime Kuma doesn't answer.",
            "pi": "When it's hot, low on power or space, or has lost the internet.",
-           "flag": "When one of the tracks has a race within a week.", "nascar": WEEK, "podium": WEEK}
-CARDS = {"pihole": "When its blocking is paused.", "nascar": WEEK, "dirt": "When one of the tracks has a race within a week."}
+           "flag": "When one of the tracks has a race within a week.", "nascar": WEEK, "podium": WEEK, "pihole": "When its blocking is paused."}
+CARDS = {"pihole": SCREENS["pihole"], "nascar": WEEK, "dirt": "When one of the tracks has a race within a week."}
 PICKS = (("needed", "When needed"), ("always", "Always"))
 
 
@@ -75,7 +75,8 @@ def screen(name, dirt, wx, now):
                  "pi": lambda: signhome.troubles(wx.get("sysnet")),
                  "flag": lambda: dirt_soon(dirt, now),
                  "nascar": lambda: nascar_soon(wx.get("nascar"), now),
-                 "podium": lambda: nascar_soon(wx.get("nascar"), now)}.get(name, lambda: True)())
+                 "podium": lambda: nascar_soon(wx.get("nascar"), now),
+                 "pihole": lambda: not (wx.get("pihole") or {}).get("enabled", True)}.get(name, lambda: True)())
 
 
 def card(name, state, now):

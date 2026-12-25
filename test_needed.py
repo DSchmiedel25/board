@@ -36,8 +36,10 @@ class Needed(unittest.TestCase):
         self.assertTrue(show("services", services={"offline": True}))            # nobody's watching
         self.assertFalse(show("pi", sysnet=well))
         self.assertTrue(show("pi", sysnet={**well, "temp_c": 85}))
-        for name in ("flag", "nascar", "podium"):
+        for name in ("flag", "nascar", "podium", "pihole"):
             self.assertFalse(show(name))
+        self.assertFalse(show("pihole", pihole={"total": 9, "enabled": True}))
+        self.assertTrue(show("pihole", pihole={"total": 9, "enabled": False}))
         for name in ("weather", "photo", "jellyfin", "agenda", "holiday", "power"):
             self.assertTrue(show(name))                                          # these have rules of their own
 

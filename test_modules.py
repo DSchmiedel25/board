@@ -95,6 +95,29 @@ class Modules(unittest.TestCase):
             pixoolook._had[1] = None
             self.assertEqual(control.pixoo_looks(), "{}")
 
+    def test_pihole_starts_off(self):
+        off = lambda: "pihole" not in board.settings()["screens"] and not control.load()["screens"]["pihole"]
+        self.assertTrue(off())                                               # nothing saved
+        cfg = control.load()
+        cfg["screens"].pop("pihole")                                         # saved before there was one
+        with open(os.path.join(self.dir, "screens.json"), "w") as f:
+            json.dump({"screens": cfg["screens"]}, f)
+        self.assertTrue(off())
+        self.assertIn("photo", board.settings()["screens"])
+        cfg = control.load()
+        cfg["screens"]["pihole"] = True
+        self.assertEqual(control.save(cfg), "")
+        self.assertFalse(off())
+        self.assertIn("pihole", board.settings()["screens"])
+        self.assertIn("pihole", [n for n, _ in board.rotation()])
+        self.assertEqual(ticker.settings(None)["match"]["pihole"], ["pihole", 20])
+        self.assertEqual(self.page().count('data-brings="pihole"'), 1)
+        draw = lambda **kw: board.SCREENS["pihole"]({}, {}, {"pihole": {**board.DEMO_WX["pihole"], **kw}}, {})
+        for kw in ({}, {"enabled": False}, {"history": []}, {"history": [[0, 0]] * 144}, {"history": None}, {"pct": 100, "blocked": 10 ** 7},
+                   {"total": 0}):
+            img = draw(**kw)                                                 # one that twinkles for a holiday is a list
+            self.assertEqual((img[0][0] if isinstance(img, tuple) else img).size, (64, 64), kw)
+
     def test_going_along(self):
         """The switch for alerts and messages is what the Match tab says."""
         on = lambda k: re.search(r'<input type="checkbox"( checked)? data-says="[^"]*%s' % k, self.page()).group(1)

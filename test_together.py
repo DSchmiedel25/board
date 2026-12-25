@@ -254,7 +254,7 @@ class Together(unittest.TestCase):
     def test_on_its_own_without_the_sign(self):
         with patch.object(board, "is_race_night", lambda now=None: False):
             alone = [n for n, _ in board.rotation() if n not in (
-                "jellyfin", "agenda", "pi", "holiday", "power")]                 # mornings differ
+                "jellyfin", "agenda", "pi", "holiday", "power", "pihole")]       # mornings differ
         for says in ([], [(0, {"off": True, "cards": ["now"]})], [(0, {"mode": "off", "cards": ["warning"]})],
                      [(0, {"at": T0 - 900})], [(0, {"at": "junk"})]):
             self.assertEqual(self.names(60 + 38, says)[:len(alone)], alone, says)
@@ -277,9 +277,9 @@ class Together(unittest.TestCase):
         self.assertEqual(set(self.names(400, [(0, {})], always=["pi", "services"])), {"photo", "services"})     # no Pi readings here
         self.assertEqual(self.names(400, [(0, {"solo": ["nascar"]})], screens={"photo"}), ["photo"])
         conf = ticker.settings(None)
-        self.assertEqual(together.solo(conf), ["flag", "nascar", "podium"])   # off on the sign to begin with
+        self.assertEqual(together.solo(conf), ["flag", "nascar", "podium", "pihole"])   # off on the sign to begin with
         conf["cards"] = {**conf["cards"], "nascar": True, "pi": False}
-        self.assertEqual(together.solo(conf), ["flag", "podium", "pi"])
+        self.assertEqual(together.solo(conf), ["flag", "podium", "pi", "pihole"])
 
     def test_an_alert_only_the_pixoo_shows(self):
         now = dt.datetime(2026, 12, 21, 12).astimezone()

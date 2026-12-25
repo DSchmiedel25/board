@@ -551,6 +551,48 @@ def pi(b, sysnet):
     return img
 
 
+def count(n):
+    """8,925, or 41.9K once there isn't room to care."""
+    return "{:,}".format(n) if n < 10000 else "%.1fK" % (n / 1000) if n < 99950 else "%dK" % round(n / 1000) if n < 999500 else "%.1fM" % (n / 1e6)
+
+
+def pihole(b, dirt, bath, wx, phase=0):
+    """How much it has blocked, over a day of what the house looked up."""
+    ph = wx.get("pihole") or {}
+    if not ph.get("total"):
+        return empty("No answer", "Pi-hole", "night", lambda s: tick(s, 32, 20, 9, False))
+    on = ph.get("enabled", True)
+    img = back("green" if on else "red")
+    past, wide_ = [(a, z) for a, z in ph.get("history") or [] if a >= 0], 58
+    if len(past) >= 12 and max(a for a, _ in past) > 0:
+        cols = []
+        for i in range(wide_):                    # the day in as many columns as there's room for
+            part = past[i * len(past) // wide_:max(i * len(past) // wide_ + 1, (i + 1) * len(past) // wide_)]
+            cols.append([sum(v[k] for v in part) / len(part) for k in (0, 1)])
+        most = max(a for a, _ in cols) or 1
+        d = ImageDraw.Draw(img)
+        for i, (every, cut) in enumerate(cols):
+            tall = [0 if v <= 0 else max(1, round(v / most * 20)) for v in (every, min(cut, every))]
+            for h, color in zip(tall, ((52, 84, 92), GREEN if on else RED)):
+                if h:
+                    d.line([3 + i, 62 - h, 3 + i, 61], fill=color)
+    if not on:
+        with Shapes(img) as s:
+            tick(s, 8, 8, 5, False)
+        heading(img, 16, 12, "Paused", 46)
+        write(img, 3, 24, "Pi-hole isn't", 9, SOFT)
+        write(img, 3, 34, "blocking", 9, SOFT)
+        return img
+    share = "%d%%" % round(ph.get("pct") or 0)
+    write(img, 3, 20, share, next((z for z in (18, 14) if wide(share, z, True) <= 47), 12), WHITE, True)
+    with Shapes(img) as s:
+        tick(s, 56.4, 10, 4.4)
+    write(img, 3, 30, "Pi-hole", 9, GREEN)
+    blocked = "Blocked %s" % count(ph.get("blocked") or 0)
+    write(img, 3, 39, blocked if wide(blocked, 9) <= 58 else blocked[8:], 9, WHITE)
+    return img
+
+
 def bolt(s, x, y, k, fill):
     s.shape([(x + a * k, y + b * k) for a, b in ((1.6, -8), (-5, 1.4), (-.6, 1.4), (-1.8, 8), (5, -2), (.6, -2))], fill)
 
@@ -965,7 +1007,7 @@ SCREENS = {
     "agenda": lambda b, dirt, bath, wx, phase=0: _plans(b),
     "pi": lambda b, dirt, bath, wx, phase=0: pi(b, wx.get("sysnet")),
     "holiday": lambda b, dirt, bath, wx, phase=0: holiday(b, pixoohome.holiday_now(b.DATA_DIR, dt.datetime.now())),
-    "power": lambda b, dirt, bath, wx, phase=0: _power(b),
+    "power": lambda b, dirt, bath, wx, phase=0: _power(b), "pihole": pihole,
 }
 
 

@@ -111,9 +111,9 @@ class Cards(Base):
         import signterm
         base = {"temp": 31, "feels": 24, "wind": 12, "wind_dir": 270, "high": 36, "low": 22}
         for code in (0, 1, 2, 3, 45, 56, 63, 73, 95, 99, 42):
-            for dark in (False, True):
+            for dark, font in ((False, "vga"), (True, "vga"), (False, "sign")):
                 for temp in (-24, 7, 104):
-                    line = signterm.line({**base, "temp": temp, "feels": temp - 9, "code": code}, dark)
+                    line = signterm.line({**base, "temp": temp, "feels": temp - 9, "code": code}, dark, font)
                     self.assertLess(max(len(rows[0]) for _, rows in line.shapes), 17)
                     self.assertLess(len(line.shapes), signlink.MAX_SHAPES)
                     self.assertLess(sum(map(len, signlink.encode(signlink._items(line.shapes)))), signlink.BUFFER)
@@ -122,10 +122,10 @@ class Cards(Base):
                     self.assertNotEqual(*line.prompt.frames)                 # the cursor blinks
         self.assertIsNone(signterm.line({"temp": 5}))
         # No letter is split between two shapes, which would leave a gap in it.
-        got = signterm.shapes(signterm.words("LIGHT SNOW", (9, 9, 9)))
+        got = signterm.shapes(signterm.lettering("LIGHT SNOW", (9, 9, 9)))
         self.assertLessEqual(signlink.width(got[:-len(signlink._spacer(signlink.SECTION))]), 80 + 2)
         inked = lambda shapes: sum(row.count("1") for c, rows in shapes if any(c) for row in rows)
-        self.assertEqual(inked(got), sum(dot != signlink.DARK for col in signterm.words("LIGHT SNOW", (9, 9, 9)) for dot in col))
+        self.assertEqual(inked(got), sum(dot != signlink.DARK for col in signterm.lettering("LIGHT SNOW", (9, 9, 9)) for dot in col))
 
         noon = NOW.replace(hour=12)
         deck = [("now", ticker.now_parts({**base, "code": 71}, noon), None)]
@@ -155,6 +155,21 @@ class Cards(Base):
                 else:
                     self.assertNotIn("typed", [k for k, _ in sides])
                     self.assertEqual({(x, a) for b, x, a in told if b == began}, {("", 0)})
+        # The page has a choice of each for the sign alone. Before one is made it goes by the Pixoo's.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(signpage, "SIGN", os.path.join(tmp, "sign.json")), \
+                patch.object(signpage, "DATA_DIR", tmp), patch.object(ticker, "DATA_DIR", tmp):
+            conf = lambda: ticker.settings(signpage.load())
+            self.assertEqual((ticker.weather_look(conf()), conf()["typeface"]), ("both", "vga"))
+            with open(os.path.join(tmp, "screens.json"), "w") as f:
+                json.dump({"weather_look": "typed"}, f)
+            self.assertEqual(ticker.weather_look(conf()), "typed")
+            self.assertEqual(signpage.handle({"do": "settings", "look": "modern", "typeface": "sign"}), "")
+            self.assertEqual((ticker.weather_look(conf()), conf()["typeface"]), ("modern", "sign"))
+            signpage.handle({"do": "settings", "look": "?", "typeface": "?"})
+            self.assertEqual((ticker.weather_look(conf()), conf()["typeface"]), ("modern", "sign"))
+            page = signpage.page()
+            self.assertIn('name="look"', page)
+            self.assertIn('name="typeface"', page)
         # Too dim for all that: small red letters, as ever.
         conf = {**ticker.settings(None), "look": "typed", "day": 3}
         self.assertEqual(ticker.Director().typing("now", ticker.dim(deck[0][1]), 5, conf), 0)

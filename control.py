@@ -87,7 +87,7 @@ DWELL_HINT = {"flag": 14, "weather": 14, "nascar": 12, "podium": 10,
 DEFAULTS = {"screens": {k: True for k in KEYS}, "pin": None,
             "brightness": "auto", "dwell": {}, "race_scroll_speed": 5, "command": None,
             "command_id": 0, "weather_look": "both"}
-LOOKS = (("both", "Take turns"), ("modern", "Picture and forecast"), ("typed", "Typed out"))
+LOOKS = (("both", "Take turns"), ("modern", "Regular"), ("typed", "Typed out"))
 
 
 def load():
@@ -615,7 +615,7 @@ def pixoo_parts():
                            DWELL_MIN, DWELL_MAX)
         + ('<fieldset><legend>Scroll speed</legend><div class="chips">%s</div></fieldset>' % speed
            if k == "podium" else _signpage.select("weather_look", "Style", LOOKS, cfg["weather_look"])
-           + '<p class="hint">For the sign too. When it\'s typed out, the sign goes first and the Pixoo answers.</p>'
+           + '<p class="hint">The sign has its own, on the Sign tab. When both are typed out, the sign goes first and the Pixoo answers.</p>'
            if k == "weather" else "")) for k in cfg["order"])
     return {"PIXOOROWS": rows, "PIXOOORDER": ",".join(cfg["order"]),
             "PIN": _signpage.select("pin", "Hold one screen", [("", "Off")] + [

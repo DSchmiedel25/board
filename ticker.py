@@ -290,7 +290,7 @@ def warmth(temp):
     return "cyan" if temp <= 32 else "orange" if temp >= 80 else "green"
 
 
-def now_parts(wx, now, ink=INK):
+def now_parts(wx, now, ink=INK, typeface="vga"):
     """Conditions right now, from the board's own weather. Today's high and low
     take over halfway through its time (see second_half)."""
     if not wx or None in (wx.get("temp"), wx.get("code")):
@@ -308,7 +308,7 @@ def now_parts(wx, now, ink=INK):
         out.then = signsky.today_picture(
             [(color, "NOW %d %s TODAY HIGH %d LOW %d%s" % (temp, label, high, low, GAP))], word, night, temp, heat,
             high, low, [signlink.rgb_of(ink("weather." + k)) for k in ("high", "low")])
-    out.typed = signterm.line(wx, night)
+    out.typed = signterm.line(wx, night, typeface)
     return out
 
 
@@ -587,6 +587,17 @@ def base(name):
     return next((k for k in ("countdown", "watch", "chore", "inside") if name.startswith(k)), name)
 
 
+LOOKS = (("both", "Take turns"), ("modern", "Regular"), ("typed", "Typed out"))
+TYPEFACES = (("vga", "Old DOS computer"), ("sign", "Same as the rest"))
+
+
+def weather_look(conf):
+    """How the weather now comes up. Until it's chosen for the sign, it goes by
+    the Pixoo's, which used to be for both."""
+    look = conf.get("look") or (_file("screens.json") or {}).get("weather_look")
+    return look if look in dict(LOOKS) else "both"
+
+
 def settings(sign):
     """What the settings page saved, with anything missing or odd made sane."""
     s = (sign or {}).get("settings") or {}
@@ -621,6 +632,8 @@ def settings(sign):
             "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
             "animate": bool(s.get("animate", False)),
             "pixoo": s["pixoo"] if s.get("pixoo") in dict(together.MODES) else "photos",
+            "look": s["look"] if s.get("look") in dict(LOOKS) else None,
+            "typeface": s["typeface"] if s.get("typeface") in dict(TYPEFACES) else "vga",
             "pages": {k: bool(pages.get(k, False)) for k in signpages.CAN},
             "split": {k: bool(share.get(k, on)) for k, on in signsplit.CAN.items()},
             "cards": {k: bool(chosen.get(k, on)) for k, _, on in CARDS},
@@ -661,7 +674,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None, h
         ("power", signpower.parts(danger, now, ink), danger and (danger["level"], danger["start"].date().isoformat())),
         ("soon", soon_parts(forecast, now, ink), "soon"),
         ("freeze", freeze_parts(forecast, now, ink), None),
-        ("now", now_parts(state.get("weather"), now, ink), None),
+        ("now", now_parts(state.get("weather"), now, ink, conf["typeface"]), None),
         ("playing", playing_parts(state.get("jellyfin"), ink),
          (state.get("jellyfin") or {}).get("title")),
         ("weather", week[0], None),
@@ -1054,8 +1067,7 @@ class Sources:
         if self.forecast and now.timestamp() - self.forecast_at > FORECAST_OLD:
             self.forecast = None
         sign = _file("sign.json") or {}
-        # The Pixoo tab's choice of weather is for both, since they do it together.
-        conf = {**settings(sign), "look": (_file("screens.json") or {}).get("weather_look") or "both"}
+        conf = {**settings(sign), "look": weather_look(settings(sign))}
         if conf["cards"]["stocks"]:
             # Dozens of small requests, so not while the clock waits.
             if self.stocks.due(now) and not (self.stocks_job and self.stocks_job.is_alive()):

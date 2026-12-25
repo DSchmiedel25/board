@@ -40,6 +40,7 @@ import layout as _layout
 import modules
 import needed
 import photoedit as _photoedit
+import shownow
 import signpage as _signpage
 import together
 import wallmedia as _wall
@@ -421,11 +422,12 @@ def gallery():
     if not shots:
         return '<div class="empty">No photos yet.</div>'
     return "".join(
-        '<div class="shot"><img src="/photo/%s" alt="" loading="lazy">'
+        '<div class="shot"><img src="/photo/%s" alt="" loading="lazy" role="button" tabindex="0" data-px="photo" data-file="%s" '
+        'aria-label="Show this photo on the Pixoo now">'
         '<form method="post" action="/delete" data-sure="Delete this photo from the Pixoo?">'
         '<input type="hidden" name="f" value="%s">'
         '<button type="submit" aria-label="Delete photo"><span>&times;</span></button></form></div>'
-        % (f, f) for f in shots)
+        % (f, f, f) for f in shots)
 
 
 def _guest_shot(state, name):
@@ -435,7 +437,10 @@ def _guest_shot(state, name):
     until = ("Kept" if state == guestphotos.SAVED else "%s in %s" % (
         "Not up yet. Deleted" if state == guestphotos.WAITING else "Deleted",
         "%d hr" % round(left) if left >= 1.5 else "about an hour" if left > .75 else "under an hour"))
-    acts = "".join(
+    acts = "" if state == guestphotos.WAITING else (
+        '<button type="button" class="quiet" data-px="photo" data-file="%s" data-state="%s" aria-label="Show the photo from %s now">'
+        'Show now</button>' % (name, state, who))
+    acts += "".join(
         '<form method="post" action="/sign"%s><input type="hidden" name="do" value="guestphoto">'
         '<input type="hidden" name="act" value="%s"><input type="hidden" name="state" value="%s">'
         '<input type="hidden" name="f" value="%s"><button class="quiet" aria-label="%s the photo from %s">%s</button></form>'
@@ -639,6 +644,33 @@ def pixoo_parts():
             "NEWSHOTS": new_shots(),
             "GUESTSHOTS": guest_shots(guestphotos.SHOWN, guestphotos.SAVED) or '<div class="empty">None right now.</div>',
             "HEALTH": health_rows(), "PI": pi_rows(), "ROOMS": room_rows(), "PIXOOCSS": PIXOO_CSS, "PIXOOJS": PIXOO_JS}
+
+
+def show_now(form):
+    """Put something up on the Pixoo right away. Returns what went wrong, or ""."""
+    import datetime as dt
+    import pixoohome
+    screen, name, state, pic, file = form.get("screen", ""), os.path.basename(form.get("file", "")), form.get("state"), "", ""
+    if screen not in KEYS and screen not in together.SAYS:
+        return "No such screen."
+    if not pixoohome.brightness(DATA_DIR, dt.datetime.now(), load()["brightness"]):
+        return "The Pixoo's brightness is at 0% right now. Raise it first."
+    if screen == "photo":
+        file = guestphotos.path(state, name) if state else name or next(iter(reversed(
+            photo_files() + guestphotos.paths())), "")                   # the one in the picture
+        if not file or not os.path.exists(os.path.join(PHOTO_DIR, file)):
+            return "That photo is gone." if name else "Add a photo first."
+    else:                                 # with nothing to show, the example goes up, as it does on the sign
+        look = json.loads(pixoo_looks()).get(screen) or {}
+        if look.get("sample") or screen in together.SAYS:
+            pic = look.get("src", "")
+            if not pic:
+                return "That couldn't be drawn. Try again."
+    try:
+        shownow.ask(DATA_DIR, screen, pic, file)
+    except OSError as e:
+        return "Could not save: %s" % e
+    return ""
 
 
 def pixoo_looks():
@@ -952,6 +984,9 @@ class Handler(BaseHTTPRequestHandler):
 
         cfg = load()
         action = form.get("do", "save")
+        if action == "show":
+            err = show_now(form)
+            return self._page("" if err else "On the Pixoo now", err, 400 if err else 200)
 
         # Logged so `journalctl -u control` shows exactly which fields the
         # browser submitted. A checkbox that never arrives and one that

@@ -53,15 +53,17 @@ def switch(label, name, on, about, extra=""):
 
 def sign_side(key, label, about, on, note, back=""):
     """A card's switch and picture. note is what to say when the picture is an example."""
-    return ('<div class="side">%s<canvas width="768" height="128" data-card="%s" role="img" aria-label="%s on the sign"></canvas>'
+    return ('<div class="side">%s<canvas width="768" height="128" data-card="%s" role="img" aria-label="%s on the sign"></canvas>%s'
             '<small id="n_%s" hidden>%s</small>%s</div>') % (
         switch(label, "c_" + key, on, "Show %s on the sign" % about) if on is not None else '<p class="cap">%s</p>' % label,
-        key, html.escape(about), key, html.escape(note), back)
+        key, html.escape(about), "" if key == "message" else '<button type="button" class="quiet go" data-show="%s" '
+        'aria-label="Show %s on the sign now">Show now</button>' % (key, html.escape(about)), key, html.escape(note), back)
 
 
 def pixoo_side(screen, toggle, about, back=""):
-    return ('<div class="side px">%s<img data-look="%s" alt="%s on the Pixoo" width="64" height="64"><small hidden>Example</small>%s</div>'
-            % (toggle, screen, html.escape(about), back))
+    return ('<div class="side px">%s<img data-look="%s" alt="%s on the Pixoo" width="64" height="64">%s<small hidden>Example</small>%s</div>'
+            % (toggle, screen, html.escape(about), "" if screen == "message" else '<button type="button" class="quiet go" data-px="%s" '
+               'aria-label="Show %s on the Pixoo now">Show now</button>' % (screen, html.escape(about)), back))
 
 
 def nothing(words):

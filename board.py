@@ -12,7 +12,9 @@ tracks on Friday and Saturday evenings.
 """
 
 import argparse
+import base64
 import datetime as dt
+import io
 import math
 import json
 import os
@@ -27,6 +29,7 @@ import guestphotos
 import needed
 import pixoohome
 import pixoomodern
+import shownow
 import together
 
 from config import (
@@ -172,8 +175,12 @@ def screen_photo(dirt, bath, wx, cal, phase=0):
     shots = photo_list()
     if not shots:
         return pixoomodern.empty("No photos", "Add some", "purple")
+    return open_photo(_next_photo(shots))
+
+
+def open_photo(pick):
+    """A photo by its name, or its whole path. (frames, speed) if it moves."""
     img = Image.new("RGB", (64, 64))
-    pick = _next_photo(shots)
     try:
         if pick.endswith(".gif"):
             src = Image.open(os.path.join(DATA_DIR, PHOTO_DIR, pick))
@@ -861,6 +868,7 @@ def run(dev):
     race_visits, flag_due, alone = 0, False, None
     partner = together.Partner(os.path.join(DATA_DIR, together.FILE))
     queue, plan, matched, snaps, last_own = [], [], False, 0, ""
+    asked = shown_at = None               # what's been picked by hand, and which was last shown
 
     def refresh():
         nonlocal dirt, wx, cal, last_fetch, last_state, flag_due
@@ -889,8 +897,15 @@ def run(dev):
         doesn't have to pass: the sign only brings up what matters."""
         return can(name) and (name in cfg.get("always", []) or needed.screen(name, dirt, wx, dt.datetime.now()))
 
+    def picked():
+        """Something picked by hand that hasn't been up yet."""
+        doc = shownow.latest(DATA_DIR, time.time())
+        return doc if doc and doc["at"] != shown_at else None
+
     def cut(rank):
         shine(dev, cfg["brightness"], check=True)              # a slider moved, or night fell
+        if picked():
+            return True
         return partner.cuts(time.time(), rank, can)
 
     def nap(seconds, rank):
@@ -906,8 +921,11 @@ def run(dev):
 
     def choose():
         """(screen, seconds, rank), or None."""
-        nonlocal queue, plan, matched, flag_due, snaps, last_own
+        nonlocal queue, plan, matched, flag_due, snaps, last_own, asked, shown_at
         now = time.time()
+        if doc := picked():
+            asked, shown_at = doc, doc["at"]
+            return "asked", max(shownow.LEAST, cfg["dwell"].get(doc["screen"], 0)), together.OUTAGE
         if queue:
             return queue.pop(0)
         if cfg["pin"]:                    # only a warning beats a pin
@@ -949,6 +967,8 @@ def run(dev):
         nonlocal race_visits, alone
         if name == "timer":
             return count_down()
+        if name == "asked":
+            return by_hand(asked, dwell, rank)
         if name in together.SAYS:
             push(dev, alert_picture(partner.saying[:1]) if name == "alert" else message_picture(partner.saying[0]),
                  cfg["brightness"])
@@ -976,6 +996,27 @@ def run(dev):
         img = SCREENS[name](dirt, bath, wx, cal)
         push(dev, img, cfg["brightness"])
         nap(dwell, rank)
+
+    def by_hand(doc, dwell, rank):
+        """What was picked on the settings page, even if it's switched off."""
+        nonlocal alone
+        name, alone, img = doc["screen"], None, None
+        try:
+            if doc.get("pic"):
+                img = Image.open(io.BytesIO(base64.b64decode(doc["pic"].partition(",")[2]))).convert("RGB")
+            elif doc.get("file"):
+                img = open_photo(doc["file"])
+        except (OSError, ValueError):
+            pass
+        if img:
+            push(dev, img, cfg["brightness"])
+            nap(dwell, rank)
+        elif name in SCREENS:
+            show(name, dwell, rank)
+        # The sign may have been sent the same thing. Once is enough.
+        got = partner._match(time.time(), can)
+        if got and got[0] >= together.OUTAGE and got[1][0][0] == name:
+            partner.take(time.time(), can)
 
     def count_down():
         nonlocal alone

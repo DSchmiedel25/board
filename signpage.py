@@ -523,9 +523,9 @@ OWNER_SCRIPT = r"""
 { const form = document.getElementById("settings"), say = document.getElementById("saved"), shown = {};
   let hide = 0;
   function tell(text){ say.textContent = text; clearTimeout(hide); hide = setTimeout(() => say.textContent = "", text === "Saved" ? 1500 : 4000); }
-  async function send(data, done){
-    if (data.do === "show" && !document.getElementById("power").checked){ tell("The sign is off. Turn it on first."); return false; }
-    try { const r = await fetch("/sign", {method: "POST", body: new URLSearchParams(data)});
+  async function send(data, done, to = "/sign"){
+    if (to === "/sign" && data.do === "show" && !document.getElementById("power").checked){ tell("The sign is off. Turn it on first."); return false; }
+    try { const r = await fetch(to, {method: "POST", body: new URLSearchParams(data)});
           if (r.ok){ tell(done); return true; }
           const why = new DOMParser().parseFromString(await r.text(), "text/html").querySelector(".err");
           tell(why ? why.textContent : "That didn't save. Try again."); return false; }
@@ -658,6 +658,19 @@ OWNER_SCRIPT = r"""
   tab(was);
   document.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => { tab(b.dataset.go, true);
     const box = document.getElementById(b.dataset.open); if (box){ box.open = true; box.scrollIntoView({block: "start"}); scrollBy(0, -76); } }));
+  // Right now, on either one or both.
+  const onPixoo = (d, done) => send({do: "show", screen: d.px, file: d.file || "", state: d.state || ""}, done || "On the Pixoo now", "/");
+  document.querySelectorAll("[data-px]").forEach(b => { if (b.tagName === "OPTION") return;
+    b.addEventListener("click", () => onPixoo(b.dataset));
+    b.addEventListener("keydown", e => { if (b.tagName === "IMG" && (e.key === "Enter" || e.key === " ")){ e.preventDefault(); onPixoo(b.dataset); } }); });
+  const menu = document.getElementById("menu"), where = [...document.querySelectorAll(".where button")];
+  const can = () => { const d = menu.selectedOptions[0].dataset;
+    where.forEach(b => { b.disabled = b.dataset.on !== "pixoo" && !d.card || b.dataset.on !== "sign" && !d.px; }); };
+  menu.addEventListener("change", can); can();
+  where.forEach(b => b.addEventListener("click", async () => { const d = menu.selectedOptions[0].dataset, on = b.dataset.on;
+    if (on === "pixoo") return onPixoo(d);
+    const sign = await send({do: "show", card: d.card}, "On the sign in about 15 seconds"), why = say.textContent;
+    if (on === "both") onPixoo(d, sign ? "On the Pixoo now, and the sign in about 15 seconds" : "On the Pixoo only. " + why); }));
   document.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () =>
     send({do: "show", card: b.dataset.show}, "On the sign in about 15 seconds")));
   const live = new Sign(document.getElementById("live")), what = document.getElementById("what"),
@@ -850,7 +863,8 @@ fieldset+.hint{margin-top:12px}
 .side small{display:block;margin-top:5px;font-size:14px;line-height:1.35;color:var(--slate)}.side .bk{color:var(--sodium)}.side .bk:empty{display:none}
 .side:has(.tog input:not(:checked)) canvas,.side:has(.tog input:not(:checked)) img{opacity:.3}
 .cap{display:flex;align-items:center;min-height:44px;font-size:15px;font-weight:600;color:var(--slate)}
-.set{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.set h4{min-width:0}.more h3{font-size:18px;margin:18px 0 0;padding-top:14px;border-top:1px solid var(--rail)}.more h3:first-child{border:0;padding:0;margin-top:10px}
+.set{margin-top:16px}.go{width:100%!important;min-height:40px!important;margin-top:6px!important;font-size:15px}.where{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}.where button{margin:0}.where button:disabled{opacity:.35}
+#menu{width:100%;min-height:48px;padding:0 12px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);color:inherit;font:inherit}.shot img{cursor:pointer}.more h3{font-size:18px;margin:18px 0 0;padding-top:14px;border-top:1px solid var(--rail)}.more h3:first-child{border:0;padding:0;margin-top:10px}
 .more h4{font-size:16px}.more .gap{margin:20px 0 6px;padding-top:14px;border-top:1px solid var(--rail)}.more .acts{flex-wrap:wrap}.more .acts button{flex:1 1 auto}
 .sorting [data-fixed],.sorting .two,.sorting .more{display:none}.sorting .grip{display:block}.sorting .nm{pointer-events:none}.sorting .nm::after{display:none}
 .order.sorting .mod{padding:2px 12px;margin-bottom:6px}
@@ -869,6 +883,8 @@ fieldset+.hint{margin-top:12px}
 <div class="tp" id="p_now" role="tabpanel" aria-labelledby="tab_now">
 <section class="bright"><h2>Brightness</h2><form id="bright" method="post" action="/sign"><input type="hidden" name="do" value="brightness">
 {{BRIGHT}}<button class="save">Save</button></form></section>
+<section><h2>Show something now</h2><select id="menu" aria-label="What to show">{{SHOWNOW}}</select>
+<div class="where"><button type="button" data-on="both">Both</button><button type="button" class="quiet" data-on="sign">Sign</button><button type="button" class="quiet" data-on="pixoo">Pixoo</button></div></section>
 {{NEWSHOTS}}<section><label class="tog"><span>Sign<small id="onoff" role="status">{{ONOFF}}</small></span><input type="checkbox" id="power"{{POWER}}></label>
 <canvas id="live" width="768" height="128" role="img" aria-label="What the sign shows now"></canvas>
 <p class="hint">Showing: <span id="what" role="status"></span></p>
@@ -964,7 +980,7 @@ fieldset+.hint{margin-top:12px}
 <input type="hidden" name="order" value="{{PIXOOORDER}}"></form>
 <div class="tp" id="p_photos" role="tabpanel" aria-labelledby="tab_photos" hidden>
 <section><h2>Photos and clips</h2>
-<p class="hint">These go to the Pixoo and the wall board.</p>{{PHOTOS}}</section>
+<p class="hint">These go to the Pixoo and the wall board. Tap one to show it on the Pixoo now.</p>{{PHOTOS}}</section>
 <section><h2>Guest photos</h2>
 <p class="hint">Each one is deleted after 24 hours unless you keep it. These only go to the Pixoo.</p>{{GUESTSHOTS}}</section></div>
 <div class="tp" data-with="more" hidden>
@@ -1121,8 +1137,7 @@ def _settings(d, sides, pixoo_order):
 
     def settings_of(key, titled):
         """Everything about one of the sign's cards."""
-        return ('<div class="set">%s<button type="button" class="quiet" data-show="%s" aria-label="Show %s on the sign now">Show it now</button></div>' % (
-            "<h4>%s</h4>" % words[key] if titled else "<h4>On the sign</h4>", key, html.escape(words[key]))
+        return ("<h4 class=\"set\">%s</h4>" % (words[key] if titled else "On the sign")
             + backon.line(key, words[key] + " on the sign", "c_" + key, conf["cards"][key], conf["back"].get(key))
             + needed.choice(key, needed.CARDS, conf["always"])
             + slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10)
@@ -1175,7 +1190,10 @@ def _settings(d, sides, pixoo_order):
                      conf["match"][key][0]), key, named[key],
             _options([(n, _time(n)) for n in together.SECONDS], conf["match"][key][1]))
         for key in ["message", *conf["order"]])
-    return (("CARDS", rows), ("ORDER", ",".join(conf["order"])), ("PAIRS", pairs),
+    screen_of = {c: m[3] for m in modules.MODULES for c in m[2]}
+    now_list = [("Clock", "clock", "")] + [(words[k], k, screen_of[k]) for k in conf["order"]] + [("Photos", "", "photo")]
+    return (("SHOWNOW", "".join('<option data-card="%s" data-px="%s">%s</option>' % (card, screen, html.escape(label))
+                                for label, card, screen in now_list)), ("CARDS", rows), ("ORDER", ",".join(conf["order"])), ("PAIRS", pairs),
             ("PIXOO", select("pixoo", "", together.MODES, conf["pixoo"])),
             ("FESTIVE", "".join(
                 '<label class="tog"><span>%s<small>%s</small></span><input type="checkbox" name="f_%s"%s></label>' % (

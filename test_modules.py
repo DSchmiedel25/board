@@ -45,10 +45,10 @@ class Modules(unittest.TestCase):
         page = self.page()
         self.assertNotIn("{{", page)
         for c in cards:
-            for want in ('name="c_%s"', 'name="t_%s"', 'data-card="%s"', '<select name="b_%s"'):
+            for want in ('name="c_%s"', 'name="t_%s"', '<canvas width="768" height="128" data-card="%s"', '<select name="b_%s"'):
                 self.assertEqual(page.count(want % c), 1, want % c)
         for s in screens:
-            for want in ('form="pixoo" type="checkbox" name="%s"', 'name="d_%s"', 'data-look="%s"', '<select form="pixoo" name="b_%s"'):
+            for want in ('form="pixoo" type="checkbox" name="%s"', 'name="d_%s"', '<img data-look="%s"', '<select form="pixoo" name="b_%s"'):
                 self.assertEqual(page.count(want % s), 1, want % s)
         for key in modules.LINKS:                                 # and every button leads somewhere
             for _, tab, box in modules.LINKS[key]:

@@ -143,6 +143,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `needed.py` | What has to be going on before some screens and cards bother showing |
 | `modules.py` | One row on the settings page for each thing the displays show, with a switch and a picture for each |
 | `pixoolook.py` | Those pictures of the Pixoo's screens |
+| `shownow.py` | Something picked by hand for the Pixoo to show right away |
 | `backon.py` | Switching a card or screen off for a while, and when it comes back |
 | `pixelart.py` | The little weather pictures they both use |
 | `signterm.py` | The same for the sign, in the IBM VGA font: it types, then the Pixoo answers |

@@ -61,8 +61,7 @@ class Needed(unittest.TestCase):
             self.assertEqual(control.save(cfg), "")
             self.assertEqual(board.settings()["always"], ["pi"])
             self.assertEqual(needed.update(["pi"], {}, needed.SCREENS), ["pi"])  # an older page says nothing about it
-            rows = control.pixoo_parts()["PIXOOROWS"]
-            self.assertEqual(rows.count('name="w_'), len(needed.SCREENS))
+            self.assertEqual(signpage.page(pixoo=control.pixoo_parts()).count('form="pixoo" name="w_'), len(needed.SCREENS))
             signpage.handle({"do": "settings", "w_dirt": "always"})
             self.assertEqual(ticker.settings(signpage.load())["always"], ["dirt"])
             self.assertEqual(signpage.page().count('name="w_'), len(needed.CARDS))

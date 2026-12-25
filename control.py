@@ -37,6 +37,7 @@ except ImportError:
 import backon
 import guestphotos
 import layout as _layout
+import modules
 import needed
 import photoedit as _photoedit
 import signpage as _signpage
@@ -604,31 +605,50 @@ def room_rows():
         "First set HOMEKIT_TOKEN in local_config.py. The README has the steps.")
 
 
-def pixoo_parts():
-    """The Pixoo's share of the page: {placeholder: HTML}."""
-    cfg = load()
+def for_pixoo(inside):
+    """Its settings sit among the sign's, but save to their own form."""
+    return re.sub(r"<(input|select) ", r'<\1 form="pixoo" ', inside)
+
+
+def pixoo_sides(cfg):
+    """{screen: (its switch, when it comes back, its settings)} for the Modules tab."""
     speed = "".join(
         '<label><input type="radio" name="race_scroll_speed" value="%d"%s><span>%s</span></label>' % (
             v, " checked" if v == cfg["race_scroll_speed"] else "", words)
         for v, words in ((2, "Slow"), (5, "Normal"), (8, "Fast"), (12, "Fastest")))
-    about = {k: (label, more) for k, label, more in SCREENS}
-    rows = "".join(_signpage.row(
-        k, about[k][0], k, cfg["screens"][k], cfg["dwell"].get(k, DWELL_HINT.get(k, 12)), "d_" + k,
-        '<p class="hint">%s</p>' % about[k][1] + needed.choice(k, needed.SCREENS, cfg["always"])
-        + _signpage.slider("d_" + k, "Stays up for", cfg["dwell"].get(k, DWELL_HINT.get(k, 12)),
-                           DWELL_MIN, DWELL_MAX)
-        + ('<fieldset><legend>Scroll speed</legend><div class="chips">%s</div></fieldset>' % speed
-           if k == "podium" else _signpage.select("weather_look", "Style", LOOKS, cfg["weather_look"])
-           + '<p class="hint">The sign has its own, on the Sign tab. When both are typed out, the sign goes first and the Pixoo answers.</p>'
-           if k == "weather" else ""), cfg["back"].get(k)) for k in cfg["order"])
-    return {"PIXOOROWS": rows, "PIXOOORDER": ",".join(cfg["order"]),
-            "PIN": _signpage.select("pin", "Hold one screen", [("", "Off")] + [
-                (k, label) for k, label, _ in SCREENS], cfg["pin"] or ""),
+    out = {}
+    for k, label, about in SCREENS:
+        on, secs = cfg["screens"][k], cfg["dwell"].get(k, DWELL_HINT.get(k, 12))
+        extra = {"podium": '<fieldset><legend>Scroll speed</legend><div class="chips">%s</div></fieldset>' % speed,
+                 "weather": _signpage.select("weather_look", "Style", LOOKS, cfg["weather_look"])}.get(k, "")
+        out[k] = (for_pixoo(modules.switch("Pixoo", k, on, "Show %s on the Pixoo" % label)), backon.note(k, cfg["back"].get(k)),
+                  for_pixoo('<p class="hint">%s.</p>' % about + backon.line(k, label + " on the Pixoo", k, on, cfg["back"].get(k))
+                            + needed.choice(k, needed.SCREENS, cfg["always"])
+                            + _signpage.slider("d_" + k, "Stays up for", secs, DWELL_MIN, DWELL_MAX) + extra))
+    return out
+
+
+def pixoo_parts():
+    """The Pixoo's share of the page: {placeholder: HTML}, and its side of each module."""
+    cfg = load()
+    return {"SIDES": pixoo_sides(cfg), "PIXOOORDER": ",".join(cfg["order"]),
+            "PIN": for_pixoo(_signpage.select("pin", "Hold one screen", [("", "Off")] + [
+                (k, label) for k, label, _ in SCREENS], cfg["pin"] or "")),
             "BRIGHT": _signpage.bright(cfg["brightness"]),
             "PHOTOS": PHOTOS + _photoedit.HTML + '<div class="gal">%s</div>' % gallery(),
             "NEWSHOTS": new_shots(),
             "GUESTSHOTS": guest_shots(guestphotos.SHOWN, guestphotos.SAVED) or '<div class="empty">None right now.</div>',
             "HEALTH": health_rows(), "PI": pi_rows(), "ROOMS": room_rows(), "PIXOOCSS": PIXOO_CSS, "PIXOOJS": PIXOO_JS}
+
+
+def pixoo_looks():
+    """Every screen's picture, as JSON for the page. None is better than no page."""
+    try:
+        import pixoolook
+        return json.dumps(pixoolook.looks("typed" if load()["weather_look"] == "typed" else "modern"))
+    except Exception as e:
+        print("looks: %r" % e, flush=True)
+        return "{}"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -685,6 +705,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/sign/cards":
             self._send(_signpage.cards_now().encode(), "application/json")
             return
+        if path == "/pixoo/looks":
+            self._send(pixoo_looks().encode(), "application/json")
+            return
         if path == "/sign/now":
             self._send(_signpage.now_up().encode(), "application/json")
             return
@@ -729,7 +752,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/sign":
-            form = dict(parse_qsl(self.rfile.read(n).decode("utf-8", "replace")))
+            # Blanks count: one is how a card is set to "Photos" or to stay off.
+            form = dict(parse_qsl(self.rfile.read(n).decode("utf-8", "replace"), keep_blank_values=True))
             err = _signpage.handle(form)
             if err:
                 self._page(err=err, code=400)

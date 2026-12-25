@@ -860,7 +860,7 @@ def run(dev):
     last_fetch, last_state, last_cmd = time.time(), dirt.get("state"), 0
     race_visits, flag_due, alone = 0, False, None
     partner = together.Partner(os.path.join(DATA_DIR, together.FILE))
-    queue, plan, matched, snaps = [], [], False, 0
+    queue, plan, matched, snaps, last_own = [], [], False, 0, ""
 
     def refresh():
         nonlocal dirt, wx, cal, last_fetch, last_state, flag_due
@@ -906,7 +906,7 @@ def run(dev):
 
     def choose():
         """(screen, seconds, rank), or None."""
-        nonlocal queue, plan, matched, flag_due, snaps
+        nonlocal queue, plan, matched, flag_due, snaps, last_own
         now = time.time()
         if queue:
             return queue.pop(0)
@@ -927,6 +927,15 @@ def run(dev):
             matched, snaps = False, snaps + 1
             if snaps % 4 == 0 and can("holiday"):         # its picture joins the photos
                 return "holiday", photo[1], together.FILL
+            if snaps % 4 == 2:            # so does one the sign won't bring up, or that's set to always show
+                turns = rotation(dwell=cfg["dwell"], order=cfg.get("order"))
+                own = [t for t in turns if t[0] not in ("photo", "holiday") and worth(t[0])
+                       and (t[0] in cfg.get("always", []) or t[0] in (doc.get("solo") or []))]
+                if own:
+                    after = [n for n, _ in turns][[n for n, _ in turns].index(last_own) + 1:] if last_own else []
+                    name, secs = next((t for t in own if t[0] in after), own[0])
+                    last_own = name
+                    return name, secs, together.FILL
             return photo
         for _ in range(2):                # what's left of this round, then a new one
             while plan:

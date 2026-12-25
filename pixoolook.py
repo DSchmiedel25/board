@@ -1,0 +1,139 @@
+"""
+pixoolook.py — what each Pixoo screen looks like right now, for the settings page.
+
+board.py's own drawings, fed what it last saved, so the page shows the real
+thing without asking the board or the Pixoo. A screen with nothing to show gets
+an example.
+"""
+
+import base64
+import datetime as dt
+import io
+import json
+import os
+import threading
+import time
+
+EVERY = 20                            # seconds a set of pictures is good for
+_lock = threading.Lock()              # the drawings keep a few things to themselves
+_had = [(0, ""), None]           # (when, the weather's style), pictures
+
+
+def _picture(img):
+    """A PNG for the page. One that moves gives its middle, where everything's up."""
+    if isinstance(img, tuple):
+        img = img[0][len(img[0]) // 2]
+    out = io.BytesIO()
+    img.convert("RGB").save(out, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+
+
+def _state(data_dir):
+    try:
+        with open(os.path.join(data_dir, "state.json")) as f:
+            doc = json.load(f)
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _alert(now):
+    """The words of a warning, watch or rain that's on, or None."""
+    import ticker
+    for name, parts, _ in ticker.all_cards({}, None, ticker._file("alerts.json"), now):
+        card = ticker.base(name)
+        if card in ticker.together.ALERTS:
+            n = ticker.Now([], [], None, {}, ticker.settings(None), {"card": card, "parts": parts}, [])
+            words = ticker.companion(("show", card, 1), n, now.timestamp())["words"].get(card)
+            if words:
+                return words[:1]
+    return None
+
+
+def said(sign, now):
+    """The newest message that's up, as the Pixoo gets it, or None."""
+    import signpage
+    up = [m for m in signpage.messages(sign) if m["until"] > now]
+    m = max(up, key=lambda m: m["sent"]) if up else None
+    return m and {"text": m["text"], "color": m["color"], "who": m.get("from", "")}
+
+
+HELLO = {"text": "HELLO!", "color": "cyan", "who": "Guest"}
+
+
+def _screens(look):
+    """{name: function giving (picture, whether it's an example)}."""
+    import board
+    import pixoohome
+    import pixoomodern
+    import signpage
+    home, now = board.DATA_DIR, dt.datetime.now().astimezone()
+    doc = _state(home)
+    dirt = {**(doc.get("dirt") or {})}
+    wx = {**(doc.get("weather") or {}), **{k: doc.get(k) or {} for k in ("nascar", "services", "sysnet")}}
+    draw = lambda name, d=dirt, b={}, w=wx, phase=None: board.SCREENS[name](d, b, w, {}, phase=phase)
+
+    def pick(real, name, sample):
+        return (draw(name), False) if real else (sample(), True)
+
+    def weather():
+        """Set to be typed out, it's shown once it has finished."""
+        real = "temp" in wx and wx.get("status") not in ("OFFLINE", "UNKNOWN")
+        held = dict(pixoomodern.LOOK)
+        pixoomodern.LOOK.update(typed=look == "typed", asked=False)
+        try:
+            return draw("weather", w=wx if real else {**board.DEMO_WX, "status": "OK"}, phase=140 if look == "typed" else 0), not real
+        finally:
+            pixoomodern.LOOK.update(held)
+
+    def jellyfin():
+        bath = board.fetch_jellyfin()
+        on = bool(bath.get("playing"))
+        return draw("jellyfin", b=bath if on else {**board.DEMO_JF, "title": "Movie title", "sub": "2024", "user": ""}), not on
+
+    def photo():
+        shots = board.photo_list()
+        if shots:                                 # the newest
+            with board.Image.open(os.path.join(home, board.PHOTO_DIR, shots[-1])) as img:
+                return img.convert("RGB"), False
+        return pixoomodern.empty("No photos", "Add some", "purple"), False
+    nc, sysnet = wx["nascar"], wx["sysnet"]
+    race = lambda: {**wx, "nascar": board.DEMO_WX["nascar"]}
+    risk = {"level": 1, "start": now + dt.timedelta(hours=9), "end": now + dt.timedelta(hours=20), "why": ["wind"], "gust": 50}
+    words, mine = _alert(now), said(signpage.load(), now.timestamp())
+    return {
+        "weather": weather, "jellyfin": jellyfin, "photo": photo,
+        "flag": lambda: pick(dirt.get("rows"), "flag", lambda: draw("flag", {**board.DEMO_DIRT, "status": "OK", "rows": [
+            {**r, "date": now.date().isoformat()} for r in board.DEMO_DIRT["rows"]]})),
+        "nascar": lambda: pick(nc.get("rows"), "nascar", lambda: draw("nascar", w=race())),
+        "podium": lambda: pick(board.race_candidates(nc), "podium", lambda: draw("podium", w=race())),
+        "services": lambda: pick(wx["services"].get("rows") or wx["services"].get("offline"), "services",
+                                 lambda: draw("services", w=board.DEMO_WX)),
+        "agenda": lambda: pick(pixoohome.plans(home, now), "agenda", lambda: pixoomodern.today(
+            board, now, [("chore", "", "Trash tonight"), ("today", "6:00", "Dentist")])),
+        "pi": lambda: pick(sysnet.get("temp_c") or sysnet.get("disks"), "pi", lambda: draw("pi", w={"sysnet": {
+            "temp_c": 52, "disks": [{"mount": "/", "pct": 38}], "mem": {"pct": 41}}})),
+        "holiday": lambda: pick(pixoohome.holiday_now(home, dt.datetime.now()), "holiday", lambda: pixoomodern.holiday(
+            board, ("christmas", ("red", "green"), "tree", "MERRY CHRISTMAS"))),
+        "power": lambda: pick(pixoohome.power_now(home, now), "power", lambda: pixoomodern.power(board, risk, now)),
+        "alert": lambda: (board.alert_picture(words or ["WINTER STORM WATCH TO %s 8PM" % (
+            now + dt.timedelta(days=1)).strftime("%a").upper()]), not words),
+        "message": lambda: (board.message_picture(mine or HELLO), not mine),
+    }
+
+
+def looks(look="modern"):
+    """{screen: {"src": a picture, "sample": whether it's an example}}. One that
+    can't be drawn is left out rather than taking the rest with it."""
+    with _lock:
+        if _had[1] is not None and _had[0][1] == look and 0 <= time.monotonic() - _had[0][0] < EVERY:
+            return _had[1]
+        out = {}
+        for name, make in _screens(look).items():
+            try:
+                img, sample = make()
+                out[name] = {"src": _picture(img), "sample": sample}
+            except Exception as e:
+                print("look %s: %r" % (name, e), flush=True)
+        _had[:] = (time.monotonic(), look), out
+        return out

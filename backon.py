@@ -69,15 +69,21 @@ def words(until, now):
     return clock if days == 0 else t.strftime("%a ") + clock if 0 < days < 7 else t.strftime("%b %-d, ") + clock
 
 
-def line(key, label, record, now=None):
-    """What shows under a switch that's off."""
+def note(name, record, now=None):
+    """Under a switch, when it's coming back by itself."""
+    now = now or dt.datetime.now().astimezone()
+    live = record and record["until"] > now.timestamp()
+    return '<small class="bk" data-bk="%s">%s</small>' % (html.escape(name), "Back on " + words(record["until"], now) if live else "")
+
+
+def line(key, label, name, on, record, now=None):
+    """Its setting. name is the switch it goes with."""
     now, e = now or dt.datetime.now().astimezone(), html.escape
     live = record if record and record["until"] > now.timestamp() else None
     pick = live["pick"] if live else ""
-    return ('<div class="backon"><label class="pick"><span>Turn back on</span><select name="b_%s" aria-label="When to turn %s back on">'
+    return ('<div class="backon" data-on="%s"%s><label class="pick"><span>Turn back on</span><select name="b_%s" aria-label="When to turn %s back on">'
             '%s</select></label><input type="datetime-local" name="bt_%s" value="%s" aria-label="Day and time to turn %s back on"%s>'
-            '<p class="hint">%s</p></div>') % (
-        e(key), e(label), "".join('<option value="%s"%s>%s</option>' % (v, " selected" if v == pick else "", words_)
-                                  for v, words_ in PICKS),
-        e(key), e(live["at"]) if live else "", e(label), "" if pick == "at" else " hidden",
-        "Back on " + words(live["until"], now) if live else "")
+            '<p class="hint"></p></div>') % (
+        e(name), " hidden" if on else "", e(key), e(label), "".join('<option value="%s"%s>%s</option>' % (
+            v, " selected" if v == pick else "", words_) for v, words_ in PICKS),
+        e(key), e(live["at"]) if live else "", e(label), "" if pick == "at" else " hidden")

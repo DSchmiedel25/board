@@ -435,7 +435,7 @@ class Settings(Base):
     def test_every_card_previews(self):
         got = json.loads(signpage.cards_now())
         self.assertEqual(got.pop("pps"), 20)
-        self.assertEqual(set(got), {"clock", "split"} | {k for k, _, _ in ticker.CARDS})
+        self.assertEqual(set(got), {"clock", "split", "message"} | {k for k, _, _ in ticker.CARDS})
         for key, p in got.items():
             self.assertTrue(p["shapes"], key)
 

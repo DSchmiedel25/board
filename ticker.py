@@ -1219,6 +1219,13 @@ def choose(n, now, director):
                        if key[0] in ("card", "show") else 0)
 
 
+def alert_words(parts):
+    """What an alert card says in full, for the Pixoo to show large."""
+    if getattr(parts, "words", None):
+        return [parts.words]
+    return list(dict.fromkeys(t for t in (" ".join(text.split()) for _, text in parts or []) if t))
+
+
 def companion(pick, n, ts, done=0):
     """What the Pixoo needs to go with what's on the sign. done:
     when the weather finishes typing itself. The Pixoo waits, then answers."""
@@ -1233,13 +1240,14 @@ def companion(pick, n, ts, done=0):
     if kind == "show" and n.show:         # one picked by hand may be an example
         said.setdefault(names[0], n.show["parts"])
     for name in names:
-        if base(name) in together.ALERTS and getattr(said.get(name), "words", None):
-            words.setdefault(base(name), []).append(said[name].words)
-            continue
-        for _, text in (said.get(name) or []) if base(name) in together.ALERTS else []:
-            text, held = " ".join(text.split()), words.setdefault(base(name), [])
-            if text and text not in held:
-                held.append(text)
+        if base(name) in together.ALERTS and name in said:
+            held = words.setdefault(base(name), [])
+            held += [w for w in alert_words(said[name]) if w not in held]
+    also = {}                             # ones switched off here that the Pixoo shows by itself
+    for name, parts in said.items():
+        card = base(name)
+        if card in together.ALERTS and not n.conf["cards"][card] and card not in cards and n.conf["match"][card][0] == "alert":
+            also.setdefault(card, []).extend(alert_words(parts))
     if kind == "message":
         cards = ["message"]
         words["message"] = [{"text": m["text"], "color": m["color"], "who": m.get("from", "")}
@@ -1252,7 +1260,7 @@ def companion(pick, n, ts, done=0):
         key = "party"
     return {"mode": n.conf["pixoo"], "off": kind == "off", "cards": cards, "id": key,
             "match": {c: n.conf["match"][c] for c in cards if c in n.conf["match"]},
-            "words": words, "look": pick[-1] in ("typed", "prompt") and "typed" or "",
+            "solo": together.solo(n.conf), "also": [[c, n.conf["match"][c][1], w] for c, w in also.items()], "words": words, "look": pick[-1] in ("typed", "prompt") and "typed" or "",
             "after": done if pick[-1] in ("typed", "prompt") else 0,
             "timer": timer and {k: timer.get(k) for k in ("name", "secs", "ends")}, "party": bool(at)}
 

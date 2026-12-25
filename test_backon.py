@@ -61,7 +61,7 @@ class BackOn(unittest.TestCase):
             cfg["back"] = backon.update(cfg["back"], {"b_flag": "1h"}, control.KEYS, lambda k: cfg["screens"][k])
             self.assertEqual(control.save(cfg), "")
             self.assertNotIn("flag", board.settings()["screens"])
-            self.assertIn('name="b_flag"', control.pixoo_parts()["PIXOOROWS"])
+            self.assertIn('name="b_flag"', signpage.page(pixoo=control.pixoo_parts()))
             soon = dt.datetime.now().timestamp() + 3700
             with patch.object(ticker.time, "time", lambda: soon):                   # one clock for them all
                 self.assertEqual([cards()[k] for k in ("news", "stocks")], [True, True])

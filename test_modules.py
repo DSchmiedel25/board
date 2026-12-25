@@ -1,0 +1,117 @@
+import io
+import json
+import os
+import re
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from PIL import Image
+
+import board
+import control
+import modules
+import pixoolook
+import signpage
+import ticker
+import together
+
+
+class Modules(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        for m in (signpage, ticker, board, control):
+            p = patch.object(m, "DATA_DIR", self.dir)
+            p.start()
+            self.addCleanup(p.stop)
+        for m, name, file in ((signpage, "SIGN", "sign.json"), (control, "STATE", "screens.json")):
+            p = patch.object(m, name, os.path.join(self.dir, file))
+            p.start()
+            self.addCleanup(p.stop)
+        pixoolook._had[:] = [(0, ""), None]
+        self.addCleanup(lambda: pixoolook._had.__setitem__(1, None))
+
+    def page(self):
+        return signpage.page(pixoo=control.pixoo_parts())
+
+    def test_nothing_is_left_out(self):
+        """Every card and every screen has one module, one switch and one picture."""
+        cards = [c for _, _, cs, _ in modules.MODULES for c in cs]
+        screens = [s for _, _, _, s in modules.MODULES if s and s not in together.SAYS]
+        self.assertEqual(sorted(cards), sorted(k for k, _, _ in ticker.CARDS))
+        self.assertEqual(sorted(screens), sorted(control.KEYS))
+        page = self.page()
+        self.assertNotIn("{{", page)
+        for c in cards:
+            for want in ('name="c_%s"', 'name="t_%s"', 'data-card="%s"', '<select name="b_%s"'):
+                self.assertEqual(page.count(want % c), 1, want % c)
+        for s in screens:
+            for want in ('form="pixoo" type="checkbox" name="%s"', 'name="d_%s"', 'data-look="%s"', '<select form="pixoo" name="b_%s"'):
+                self.assertEqual(page.count(want % s), 1, want % s)
+        for key in modules.LINKS:                                 # and every button leads somewhere
+            for _, tab, box in modules.LINKS[key]:
+                self.assertIn('id="p_%s"' % tab, page)
+                self.assertIn('id="%s"' % box, page) if box else None
+        ids = re.findall(r'\bid="([^"]+)"', page.partition("<script>")[0])
+        self.assertEqual(sorted({i for i in ids if ids.count(i) > 1}), [])
+
+    def test_order(self):
+        cards, screens = [k for k, _, _ in ticker.CARDS], list(control.KEYS)
+        names = [m[0] for m in modules.in_order(cards, screens)]
+        self.assertEqual(sorted(names), sorted(m[0] for m in modules.MODULES))
+        self.assertEqual(names[0], "weather")
+        self.assertEqual(names[names.index("photo") - 1], "race")            # as on the Pixoo
+        cards.remove("pihole")
+        self.assertEqual(modules.in_order(["pihole"] + cards, screens)[0][0], "pihole")
+        self.assertEqual(modules.in_order(cards + ["pihole"], ["photo"] + [s for s in screens if s != "photo"])[0][0], "photo")
+        self.assertEqual(len(modules.in_order(cards + ["pihole"], [])), len(modules.MODULES))
+
+    def test_pictures(self):
+        every = set(control.KEYS) | {"alert", "message"}
+        got = json.loads(control.pixoo_looks())
+        self.assertEqual(set(got), every)
+        self.assertTrue(got["weather"]["sample"] and got["services"]["sample"] and got["message"]["sample"])
+        for name, p in got.items():
+            import base64
+            img = Image.open(io.BytesIO(base64.b64decode(p["src"].partition(",")[2])))
+            self.assertEqual(img.size, (64, 64), name)
+        with open(os.path.join(self.dir, "state.json"), "w") as f:
+            json.dump({"weather": {k: v for k, v in board.DEMO_WX.items() if k not in ("services", "nascar")},
+                       "services": board.DEMO_WX["services"], "nascar": board.DEMO_WX["nascar"], "dirt": board.DEMO_DIRT,
+                       "sysnet": {"temp_c": 50}}, f)
+        signpage.handle({"do": "message", "text": "hi", "stay": "5"})
+        pixoolook._had[1] = None
+        got = json.loads(control.pixoo_looks())
+        self.assertEqual({k for k in every if not got[k]["sample"]} - {"holiday"},
+                         {"weather", "services", "nascar", "podium", "flag", "pi", "photo", "message"})
+        # Bad data loses that picture, not the page.
+        with open(os.path.join(self.dir, "state.json"), "w") as f:
+            json.dump({"weather": {"temp": "?", "days": 5}, "nascar": {"rows": 5}, "services": {"rows": [1]}}, f)
+        pixoolook._had[1] = None
+        self.assertIn("photo", json.loads(control.pixoo_looks()))
+        with patch.object(pixoolook, "_screens", side_effect=ValueError):
+            pixoolook._had[1] = None
+            self.assertEqual(control.pixoo_looks(), "{}")
+
+    def test_going_along(self):
+        """The switch for alerts and messages is what the Match tab says."""
+        on = lambda k: re.search(r'<input type="checkbox"( checked)? data-says="[^"]*%s' % k, self.page()).group(1)
+        self.assertTrue(on("warning") and on("message"))
+
+        def post(body):
+            h = object.__new__(control.Handler)
+            h.path, h.headers, h.rfile = "/sign", {"Content-Length": str(len(body))}, io.BytesIO(body.encode())
+            with patch.multiple(h, send_response=lambda *a: None, send_header=lambda *a: None, end_headers=lambda: None):
+                h.do_POST()
+        post("do=settings&m_message=&ms_message=30&t_news=60&b_news=4h")
+        self.assertTrue(on("warning") and not on("message"))
+        back = lambda: ticker.settings(signpage.load())["back"]
+        self.assertIn("news", back())
+        post("do=settings&t_news=60&b_news=")                     # "When I turn it on"
+        self.assertNotIn("news", back())
+
+
+if __name__ == "__main__":
+    unittest.main()

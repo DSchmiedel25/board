@@ -149,9 +149,10 @@ class GuestPhotos(unittest.TestCase):
             self.addCleanup(srv.shutdown)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-            def ask(method, path, body=None):
+            def ask(method, path, body=None, size=None):
+                """size only says how much is coming: it hangs up on too much before it's all sent."""
                 c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
-                c.request(method, path, body)
+                c.request(method, path, body, {"Content-Length": str(size)} if size else {})
                 r = c.getresponse()
                 out = r.status, r.read()
                 c.close()
@@ -162,10 +163,10 @@ class GuestPhotos(unittest.TestCase):
                 self.assertEqual((code, json.loads(body)["ok"]), (200, True))
                 code, body = ask("POST", at, b"junk")
                 self.assertEqual((code, json.loads(body)["ok"]), (400, False))
-                self.assertEqual(ask("POST", at, b"x" * (gp.MAX_BYTES + 1))[0], 413)
+                self.assertEqual(ask("POST", at, size=gp.MAX_BYTES + 1)[0], 413)
                 self.assertEqual(ask("GET", at)[0], 404)
                 film = "/%s/clip" % self.token
-                self.assertEqual(ask("POST", film, b"x" * (gp.MAX_CLIP + 1))[0], 413)
+                self.assertEqual(ask("POST", film, size=gp.MAX_CLIP + 1)[0], 413)
                 self.assertEqual(ask("POST", film, b"junk")[0], 400)
                 self.assertEqual(ask("GET", film)[0], 404)
                 self.assertEqual(ask("POST", "/" + "A" * 32 + "/photo", png())[0], 404)

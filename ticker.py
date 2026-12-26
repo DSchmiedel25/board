@@ -113,8 +113,8 @@ SLOTS = {
     "weather.low": ("Lows", "#008cff"),
     "soon.text": ("Minutes", None), "freeze.text": ("Low", "cyan"),
     "warning.text": ("Alert", None), "watch.text": ("Words", "yellow"),
-    "playing.label": ("Label", "purple"), "playing.title": ("Title", "white"),
-    "playing.sub": ("Episode or year", "cyan"),
+    "playing.label": ("Label", None), "playing.title": ("Title", None),
+    "playing.sub": ("Episode or year", None),
     "stocks.label": ("Label", "white"), "stocks.up": ("Up", "green"),
     "stocks.down": ("Down", "red"),
     "countdown.days": ("Number", "orange"), "countdown.name": ("Name", "white"),
@@ -359,9 +359,11 @@ def playing_parts(jf, ink=INK):
     jf = jf or {}
     if not jf.get("playing") or jf.get("paused"):
         return []
-    parts = [(ink("playing.label"), "NOW PLAYING    "), (ink("playing.title"), str(jf["title"]).upper()[:60] + GAP)]
+    art = {"label": "purple", "title": "white", "sub": "cyan", **(jf.get("inks") or {})}      # the poster's, if it has one
+    parts = [(ink("playing.label", art["label"]), "NOW PLAYING    "),
+             (ink("playing.title", art["title"]), str(jf["title"]).upper()[:60] + GAP)]
     if jf.get("sub"):
-        parts.append((ink("playing.sub"), str(jf["sub"]).upper()[:30] + GAP))
+        parts.append((ink("playing.sub", art["sub"]), str(jf["sub"]).upper()[:30] + GAP))
     if jf.get("streams", 1) > 1:
         parts.append(("orange", "+%d MORE    " % (jf["streams"] - 1)))
     return parts
@@ -686,6 +688,7 @@ def cards(*args, conf=None, **kw):
 
 def samples(now, ink=INK):
     """Stand-ins for cards with nothing to say, so they can still be previewed."""
+    import jellyfin
     days = [(now + dt.timedelta(days=i + 1)).strftime("%Y-%m-%d") for i in range(7)]
     week = forecast_parts({"daily": {
         "time": days, "weather_code": [2, 61, 73, 0, 95, 3, 2],
@@ -699,7 +702,7 @@ def samples(now, ink=INK):
         "freeze": signrain.freeze_parts(28, ink("freeze.text")),
         "watch": watch_parts("WINTER STORM WATCH", now + dt.timedelta(hours=30), now, ink),
         "warning": [(ink("warning.text", "red"), "WINTER STORM WARNING    ")],
-        "playing": playing_parts({"playing": True, "title": "Movie title", "sub": "2024"}, ink),
+        "playing": playing_parts({"playing": True, "title": "Movie title", "sub": "2024", "inks": jellyfin.colors_of(jellyfin.example())}, ink),
         "stocks": signstocks.parts({"at": now.timestamp(), "up": [["ABC", 9.4], ["XYZ", 7.1]],
                                     "down": [["DEF", -8.2], ["QRS", -6.5]]}, now, GAP,
                                    tuple(ink("stocks." + k) for k in ("label", "up", "down"))),
@@ -1055,6 +1058,8 @@ def with_jellyfin(state):
     except (TypeError, ValueError, KeyError, AttributeError) as e:
         print("jellyfin: %r" % e, file=sys.stderr)
         return state
+    if got.get("playing"):
+        got["inks"] = jellyfin.inks(JELLYFIN_URL, JELLYFIN_KEY, got.get("art_id"))
     return {**state, "jellyfin": got}
 
 

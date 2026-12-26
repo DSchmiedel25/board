@@ -191,7 +191,7 @@ Edit at `:8081/layout`. Gallery uploads and per-photo framing at `:8081/gallery`
 | Weather | Now, three-day forecast, and NWS alerts |
 | Radar | Rain moving in, with the three tracks pinned |
 | Wire | Headlines from the feeds picked at `:8081/sign`, or `NEWS_FEEDS` until then |
-| Now playing | Jellyfin, only while something streams |
+| Now playing | Jellyfin, only while something streams. The whole poster on the Pixoo, and its colors on the sign unless others are picked |
 | Services | Uptime Kuma health |
 | Pi-hole | Share of DNS blocked today, and traffic |
 | Gallery | Photos, GIFs and clips you've uploaded |

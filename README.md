@@ -147,7 +147,6 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `sundown.py` | Whether it's dark out, from the date and place |
 | `backon.py` | Switching a card or screen off for a while, and when it comes back |
 | `pixelart.py` | The little weather pictures they both use |
-| `signterm.py` | The same for the sign, in the IBM VGA font: it types, then the Pixoo answers |
 | `pixooterm.py` | The Pixoo's weather typed out like a terminal, after wttr.in |
 | `photoedit.py` | The crop editor both pages use |
 | `signemoji.py` | Pixel emoji for messages |

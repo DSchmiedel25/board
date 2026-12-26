@@ -422,12 +422,8 @@ class Home(unittest.TestCase):
         self.assertEqual({s for s in seen if s[1] > 64 or not 9 <= s[2] <= 63}, set())
         self.assertIn("HO HO HO!", {s[0] for s in seen})
 
-    def test_small_weather_pictures(self):
+    def test_typed_weather_pictures(self):
         import pixelart
-        for name, rows in pixelart.SMALL.items():                    # one shape each, so the sign can scroll them
-            self.assertEqual(len({len(r) for r in rows}), 1, name)
-            self.assertTrue(len(rows) <= 16 and len(rows[0]) <= 16, name)
-            self.assertLessEqual(set("".join(rows)), set(".#"), name)
         for what in ("sun", "night", "part", "cloud", "fog", "rain", "snow", "ice", "storm"):
             for t in (0, 1, 2.65, 7, 40):
                 img = Image.new("RGB", (64, 64))

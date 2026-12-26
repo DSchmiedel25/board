@@ -194,7 +194,6 @@ def handle(form):
 def _as_form(conf):
     """The sign's settings as the page would send them if nothing had been touched."""
     import needed
-    import ticker
     on = lambda first, switches: {first + k: "on" for k, v in switches.items() if v}
     out = {**on("c_", conf["cards"]), **on("h_", conf["split"]), **on("y_", conf["holidays"]), **on("f_", conf["festive"]),
            **on("", {"animate": conf["animate"], "guests": conf["guests"]}), "has_split": "1", "has_days": "1", "has_festive": "1"}
@@ -202,9 +201,9 @@ def _as_form(conf):
                           ("w_", {k: "always" if k in conf["always"] else "needed" for k in needed.CARDS}),
                           ("b_", {k: r["pick"] for k, r in conf["back"].items()}), ("bt_", {k: r.get("at", "") for k, r in conf["back"].items()}),
                           ("m_", {k: m[0] for k, m in conf["match"].items()}), ("ms_", {k: m[1] for k, m in conf["match"].items()}),
-                          ("", {k: conf[k] for k in ("clock", "scrolls", "msg_for", "msg_gap", "pixoo", "typeface", "lead")})):
+                          ("", {k: conf[k] for k in ("clock", "scrolls", "msg_for", "msg_gap", "pixoo", "lead")})):
         out.update({first + k: str(v) for k, v in values.items()})
-    return {**out, **({"look": conf["look"]} if conf["look"] in dict(ticker.LOOKS) else {}), "order": ",".join(conf["order"])}
+    return {**out, "order": ",".join(conf["order"])}
 
 
 def _handle(form, do):
@@ -293,9 +292,6 @@ def _handle(form, do):
             new["split"] = {k: "h_" + k in form for k in signsplit.CAN}
         if form.get("pixoo"):
             new["pixoo"] = form["pixoo"]
-        for key, choices in (("look", ticker.LOOKS), ("typeface", ticker.TYPEFACES)):
-            if form.get(key) in dict(choices):
-                new[key] = form[key]
         if form.get("lead", "").isdigit():
             new["lead"] = int(form["lead"])
         if "has_days" in form:
@@ -447,8 +443,7 @@ def cards_now():
     out["message"] = {**signlink.preview(ticker.message_parts(up or pixoolook.HELLO), True), "sample": not up}
     for key, _, _ in ticker.CARDS:
         parts = real.get(key) or ticker.styled(key, spare[key], conf)
-        typed = getattr(parts, "typed", None) if ticker.weather_look(conf) != "modern" else None
-        out[key] = {**signlink.preview(typed or parts, False, animate), "sample": key not in real,
+        out[key] = {**signlink.preview(parts, False, animate), "sample": key not in real,
                     "least": ticker.least(parts, conf)}
     return json.dumps(out)
 
@@ -1195,10 +1190,7 @@ def _settings(d, sides, pixoo_order):
         return '<div class="inks">%s</div>' % out if out else ""
     words = {k: label for k, label, _ in ticker.CARDS}
     shown = {k: label for k, label, _ in together.SCREENS}
-    extra = {"now": select("look", "Style", ticker.LOOKS, ticker.weather_look(conf))
-             + '<p class="hint">Typed out, it scrolls by like an old computer, then waits while the Pixoo answers.</p>'
-             + select("typeface", "Lettering when it's typed out", ticker.TYPEFACES, conf["typeface"])
-             + '<label class="tog"><span>Animate the weather icons<small>The sign stays dark for about 3 seconds while they load.</small></span>'
+    extra = {"now": '<label class="tog"><span>Animate the weather icons<small>The sign stays dark for about 3 seconds while they load.</small></span>'
              '<input type="checkbox" name="animate"%s></label>' % (" checked" if conf["animate"] else ""),
              "agenda": select("lead", "Heads up before an event", (
                  (0, "None"), (15, "15 min"), (30, "30 min"), (60, "1 hour"), (120, "2 hours")), conf["lead"])}

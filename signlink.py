@@ -155,8 +155,6 @@ class Dim(list):
 def compose(parts):
     """[(color name, text)] -> [(rgb, rows)], ready for the sign to butt
     together. One space is a word gap, two or more a section gap."""
-    if getattr(parts, "shapes", None):        # already worked out: see signterm.py
-        return parts.shapes
     out, shape, spaces = [], None, 0
     draw = _small_rows if isinstance(parts, Dim) else _rows
     for name, text in parts:

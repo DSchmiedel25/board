@@ -192,33 +192,6 @@ class Together(unittest.TestCase):
             have = pixoomodern.pixootype._face(pixoomodern.face(size, True))
             self.assertEqual([c for c in GLYPHS if c not in have], [])
 
-    def test_pixoo_answers_once_the_sign_has_typed(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, together.FILE)
-
-            def say(**kw):
-                with open(path, "w") as f:
-                    json.dump({"at": T0, "mode": "photos", "cards": ["now"], "id": "1", "words": {},
-                               "match": {"now": ["weather", 30]}, **kw}, f)
-                return together.Partner(path)
-            yes = lambda name: True
-            p = say(look="typed", after=T0 + 20)
-            self.assertEqual(p.take(T0, yes), [])                    # it's still typing
-            self.assertFalse(p.cuts(T0 + 10, together.FILL, yes))
-            self.assertTrue(p.cuts(T0 + 21, together.FILL, yes))     # done, so a photo gives way
-            self.assertFalse(p.cuts(T0 + 23, together.OUTAGE, yes))  # but not a pin
-            self.assertEqual((p.take(T0 + 24, yes), p.style), ([("weather", 30, together.MATCH)], "typed"))
-            self.assertFalse(p.cuts(T0 + 26, together.FILL, yes))    # and only the once
-            p = say(look="", after=0)
-            self.assertFalse(p.cuts(T0, together.FILL, yes))         # the usual one waits for the photo
-            self.assertEqual((p.take(T0 + 2, yes), p.style), ([("weather", 30, together.MATCH)], ""))
-        import pixoomodern
-        with patch.dict(pixoomodern.LOOK, typed=False):
-            pixoomodern.next_look("both", True)
-            self.assertEqual((pixoomodern.LOOK["typed"], pixoomodern.LOOK["asked"]), (True, True))
-            pixoomodern.next_look("both")
-            self.assertEqual((pixoomodern.LOOK["typed"], pixoomodern.LOOK["asked"]), (False, False))
-
     def test_a_screen_for_each_alert(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, together.FILE)

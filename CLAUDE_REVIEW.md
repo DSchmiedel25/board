@@ -468,4 +468,5 @@ Done: scoped saving with automatic screen times (`together.merged`, `together.ti
 each module, the typed weather preview (`/pixoo/typing`), and polling only for the tab that's showing.
 
 Left alone on purpose, because Dave asked for them this way: brightness stays at the top of Now, every module keeps its pictures
-in view, and Change order moves a module on both displays.
+in view, and Change order moves a module on both displays. The typed-out weather is only on
+the Pixoo: Dave had the sign's version taken out, since it could only scroll.

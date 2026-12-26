@@ -108,72 +108,20 @@ class Cards(Base):
             page = ticker.forecast_parts(FORECAST, NOW.replace(hour=hour))[0]
             self.assertTrue(text(page).startswith("TUE 29/15 SNOW"))
 
-    def test_weather_types_itself_out_every_other_time(self):
-        import signterm
-        base = {"temp": 31, "feels": 24, "wind": 12, "wind_dir": 270, "high": 36, "low": 22}
-        for code in (0, 1, 2, 3, 45, 56, 63, 73, 95, 99, 42):
-            for dark, font in ((False, "vga"), (True, "vga"), (False, "sign")):
-                for temp in (-24, 7, 104):
-                    line = signterm.line({**base, "temp": temp, "feels": temp - 9, "code": code}, dark, font)
-                    self.assertLess(max(len(rows[0]) for _, rows in line.shapes), 17)
-                    self.assertLess(len(line.shapes), signlink.MAX_SHAPES)
-                    self.assertLess(sum(map(len, signlink.encode(signlink._items(line.shapes)))), signlink.BUFFER)
-                    self.assertFalse(signlink.preview(line)["still"])
-                    self.assertEqual({len(f) for f in line.prompt.frames}, {96})
-                    self.assertNotEqual(*line.prompt.frames)                 # the cursor blinks
-        self.assertIsNone(signterm.line({"temp": 5}))
-        # No letter is split between two shapes, which would leave a gap in it.
-        got = signterm.shapes(signterm.lettering("LIGHT SNOW", (9, 9, 9)))
-        self.assertLessEqual(signlink.width(got[:-len(signlink._spacer(signlink.SECTION))]), 80 + 2)
-        inked = lambda shapes: sum(row.count("1") for c, rows in shapes if any(c) for row in rows)
-        self.assertEqual(inked(got), sum(dot != signlink.DARK for col in signterm.lettering("LIGHT SNOW", (9, 9, 9)) for dot in col))
-
+    def test_weather_is_the_regular_card_every_time(self):
+        """The typed-out one is the Pixoo's. What was picked for the sign before that is ignored."""
         noon = NOW.replace(hour=12)
-        deck = [("now", ticker.now_parts({**base, "code": 71}, noon), None)]
-        for look, typed in (("both", [True, False, True]), ("typed", [True] * 3), ("modern", [False] * 3)):
-            conf, d, seen, told = {**ticker.settings(None), "look": look}, ticker.Director(), [], []
-            for t in range(0, 1200, 5):
-                at = noon + dt.timedelta(seconds=t)
-                n = ticker.Now([("white", "12:00")], deck, None, {}, conf, None)
-                pick, parts, _ = ticker.choose(n, at, d)
-                if pick[0] != "card":
-                    continue
-                if not seen or seen[-1][0] != pick[2]:
-                    seen.append((pick[2], []))
-                if not seen[-1][1] or seen[-1][1][-1][0] != pick[-1]:
-                    seen[-1][1].append((pick[-1], at.timestamp()))
-                said = ticker.companion(pick, n, at.timestamp(), d.done)
-                told.append((pick[2], said["look"], said["after"]))
-            for (began, sides), want in zip(seen, typed):
-                if want:                                                     # scrolls by, then waits with a cursor
-                    self.assertEqual([k for k, _ in sides], ["typed", "prompt"])
-                    after = {(x, a) for b, x, a in told if b == began}
-                    self.assertEqual(len(after), 1)
-                    (style, done), = after
-                    self.assertEqual(style, "typed")
-                    self.assertTrue(15 < done - began < 40)
-                    self.assertTrue(0 <= sides[1][1] - done < 6)
-                else:
-                    self.assertNotIn("typed", [k for k, _ in sides])
-                    self.assertEqual({(x, a) for b, x, a in told if b == began}, {("", 0)})
-        # The page has a choice of each for the sign alone. Before one is made it goes by the Pixoo's.
-        with tempfile.TemporaryDirectory() as tmp, patch.object(signpage, "SIGN", os.path.join(tmp, "sign.json")), \
-                patch.object(signpage, "DATA_DIR", tmp), patch.object(ticker, "DATA_DIR", tmp):
-            conf = lambda: ticker.settings(signpage.load())
-            self.assertEqual((ticker.weather_look(conf()), conf()["typeface"]), ("both", "vga"))
-            with open(os.path.join(tmp, "screens.json"), "w") as f:
-                json.dump({"weather_look": "typed"}, f)
-            self.assertEqual(ticker.weather_look(conf()), "typed")
-            self.assertEqual(signpage.handle({"do": "settings", "look": "modern", "typeface": "sign"}), "")
-            self.assertEqual((ticker.weather_look(conf()), conf()["typeface"]), ("modern", "sign"))
-            signpage.handle({"do": "settings", "look": "?", "typeface": "?"})
-            self.assertEqual((ticker.weather_look(conf()), conf()["typeface"]), ("modern", "sign"))
-            page = signpage.page()
-            self.assertIn('name="look"', page)
-            self.assertIn('name="typeface"', page)
-        # Too dim for all that: small red letters, as ever.
-        conf = {**ticker.settings(None), "look": "typed", "day": 3}
-        self.assertEqual(ticker.Director().typing("now", ticker.dim(deck[0][1]), 5, conf), 0)
+        parts = ticker.now_parts({"temp": 31, "feels": 24, "code": 71, "wind": 12, "wind_dir": 270, "high": 36, "low": 22}, noon)
+        self.assertTrue(signlink.preview(parts)["still"])
+        conf = ticker.settings({"settings": {"look": "typed", "typeface": "vga"}})
+        self.assertFalse({"look", "typeface"} & set(conf))
+        d, sides = ticker.Director(), set()
+        for t in range(0, 1200, 5):
+            pick, _, _ = ticker.choose(ticker.Now([("white", "12:00")], [("now", parts, None)], None, {}, conf, None),
+                                       noon + dt.timedelta(seconds=t), d)
+            if pick[0] == "card":
+                sides.add(pick[3:])
+        self.assertEqual(sides, {(), ("then",)})
 
     def test_todays_high_and_low_are_with_the_weather_now(self):
         noon = NOW.replace(hour=12)

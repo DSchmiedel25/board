@@ -80,7 +80,7 @@ def _screens(look):
         """Set to be typed out, it's shown once it has finished."""
         real = "temp" in wx and wx.get("status") not in ("OFFLINE", "UNKNOWN")
         held = dict(pixoomodern.LOOK)
-        pixoomodern.LOOK.update(typed=look == "typed", asked=False)
+        pixoomodern.LOOK.update(typed=look == "typed")
         try:
             return draw("weather", w=wx if real else {**board.DEMO_WX, "status": "OK"}, phase=140 if look == "typed" else 0), not real
         finally:
@@ -139,7 +139,7 @@ def typing():
     with _lock:
         if _typed[0] != key:
             held = dict(pixoomodern.LOOK)
-            pixoomodern.LOOK.update(typed=True, asked=False)
+            pixoomodern.LOOK.update(typed=True)
             try:
                 frames = [board.SCREENS["weather"]({}, {}, wx, {}, phase=i * STEP / board.WEATHER_STEP).convert("RGB")
                           for i in range(int(TYPING / STEP) + 1)]

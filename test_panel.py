@@ -18,7 +18,7 @@ import feeds
 import fetch
 import signpage
 import ticker
-from test_ticker import NOW, live
+from test_ticker import NOW
 
 
 class Panel(unittest.TestCase):
@@ -188,7 +188,7 @@ class Panel(unittest.TestCase):
             self.assertIn("STATEMENT", ticker.watch_cards(d, NOW)[0][1][0][1])
 
         # The Pixoo is told the same, and it fits.
-        n = ticker.Now([], [], None, {}, ticker.settings(None), None, cards)
+        n = ticker.Now([], [], {}, ticker.settings(None), None, cards)
         told = ticker.companion(("card", "watch 1+watch 2", 1.0), n, NOW.timestamp())["words"]["watch"]
         self.assertEqual(told, [{"about": s.upper(), "when": end} for s in (long, short)])
         for t in told + [{"about": "ICY ROADS " * 12, "when": ""}, {"about": "FOG"}]:
@@ -204,7 +204,7 @@ class Panel(unittest.TestCase):
         class Now:
             def __init__(self, target, daemon):
                 self.start = lambda: runs.append(target)
-        sign = {"settings": {"cards": {"race": False, "stocks": False, "playing": False}}}
+        sign = {"settings": {"cards": {"stocks": False, "playing": False}}}
         with patch.object(ticker, "_file", lambda n: {"sign.json": sign, "alerts.json": alerts}.get(n)), \
                 patch.object(ticker, "_web", lambda *a: None), \
                 patch.object(ticker.threading, "Thread", Now), \
@@ -282,22 +282,6 @@ class Panel(unittest.TestCase):
         c.request("GET", "/x")
         self.assertEqual(c.getresponse().status, 404)                     # and back to normal
         c.close()
-
-    def test_a_missed_poll_doesnt_end_the_race(self):
-        now, clock = NOW.replace(hour=14), [1000.]
-        sign = {"settings": {"cards": {"race": True, "stocks": False, "playing": False}}}
-        good = live(time_of_day_os=now.isoformat())
-        feed = {}
-        with patch.object(ticker, "_file", lambda n: sign if n == "sign.json" else None), \
-                patch.object(ticker, "_web", lambda url, what: feed["now"] if "live" in what else None), \
-                patch.object(ticker.time, "monotonic", lambda: clock[0]):
-            s, seen = ticker.Sources(), []
-            for t in range(0, 300, 10):
-                feed["now"] = good if t < 20 or 40 <= t < 60 else None
-                seen.append(bool(s.look(now + dt.timedelta(seconds=t)).race))
-                clock[0] += 10
-        self.assertTrue(all(seen[:17]))                                   # rides out a gap
-        self.assertFalse(any(seen[20:]))                                  # but not forever
 
 
 if __name__ == "__main__":

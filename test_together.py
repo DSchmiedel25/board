@@ -120,14 +120,14 @@ class Together(unittest.TestCase):
 
     def test_each_card_has_the_right_screen(self):
         for card, want in (("weather", "weather"), ("freeze", "weather"), ("soon", "alert"), ("watch", "alert"),
-                           ("message", "message"), ("outage", "services"), ("race", "podium"), ("nascar", "nascar"), ("dirt", "flag")):
+                           ("message", "message"), ("outage", "services")):
             self.assertEqual(self.names(60, [(0, {"cards": [card]})]), [want, "photo"], card)
         self.assertEqual(self.names(60, [(0, {"cards": ["freeze", "pihole"]})]), ["weather", "photo"])
         self.assertEqual(self.names(60, [(0, {"cards": ["playing"]})]), ["photo"])
         self.assertEqual(self.names(60, [(0, {"cards": ["playing"]})], bath={"playing": True, "title": "X"}),
                          ["jellyfin", "photo"])
         # Switched off on the control page stays off.
-        self.assertEqual(self.names(60, [(0, {"cards": ["nascar"]})], screens={"photo", "weather"}), ["photo"])
+        self.assertEqual(self.names(60, [(0, {"cards": ["pihole"]})], screens={"photo", "weather"}), ["photo"])
 
     def test_a_warning_cuts_in_at_once(self):
         warn = {"cards": ["warning"], "id": "w", "words": {"warning": ["HIGH WIND WARNING"]}}
@@ -148,11 +148,11 @@ class Together(unittest.TestCase):
                 ("weather", ticker.samples(now)["weather"], None)]
         for pick, words in (("watch 1", ["WIND ADVISORY"]), ("watch 1+watch 2", ["WIND ADVISORY", "FLOOD WATCH"]),
                             ("weather+watch 2", ["FLOOD WATCH"])):          # sharing the sign, or not
-            n = ticker.Now([], [(pick, [("white", "SHARED")], None)], None, {}, conf, None, full)
+            n = ticker.Now([], [(pick, [("white", "SHARED")], None)], {}, conf, None, full)
             self.assertEqual(ticker.companion(("card", pick, 1.0), n, now.timestamp())["words"],
                              {"watch": [want[w] for w in words]}, pick)
         # Picked by hand on the page when there isn't one: the example's words.
-        n = ticker.Now([], [], None, {}, conf, {"card": "soon", "parts": ticker.samples(now)["soon"]}, [])
+        n = ticker.Now([], [], {}, conf, {"card": "soon", "parts": ticker.samples(now)["soon"]}, [])
         self.assertEqual(ticker.companion(("show", "soon", 1), n, now.timestamp())["words"], {"soon": ["RAIN IN 20 MIN"]})
 
     def test_messages_come_with_their_name(self):
@@ -160,7 +160,7 @@ class Together(unittest.TestCase):
         ts, conf = now.timestamp(), ticker.settings(None)
         msgs = [{"text": t, "color": "red", "sent": ts + i, "until": ts + 900, "from": w, "who": ""}
                 for i, (t, w) in enumerate((("HI", "Sam"), ("YO", "Sam"), ("MINE", "")))]
-        n = ticker.Now([], [], None, {"messages": msgs}, conf, None)
+        n = ticker.Now([], [], {"messages": msgs}, conf, None)
         for m in msgs:
             got = ticker.companion(("message", (m["from"], m["sent"]), ts, True), n, ts)
             self.assertEqual((got["cards"], got["match"]), (["message"], {"message": ["message", 30]}))
@@ -212,11 +212,6 @@ class Together(unittest.TestCase):
                                (90, {"cards": ["warning"], "id": "2"})], pin="nascar")
         self.assertEqual(got, ["nascar", "alert", "nascar"])
 
-    def test_a_long_race_leaves_room_for_photos(self):
-        race = {"cards": ["race"], "id": "green"}
-        got = self.play(700, [(0, race), (400, {**race, "id": "caution"})])
-        self.assertEqual([at for at, n in got if n == "podium"], [0, 300, 400])
-
     def test_timer(self):
         t = {"name": "EGGS", "secs": 60, "ends": T0 + 80}
         got = self.names(200, [(0, {}), (20, {"timer": t}), (150, {})])
@@ -250,14 +245,14 @@ class Together(unittest.TestCase):
         self.assertEqual(set(self.names(400, [(0, {})], always=["pi", "services"])), {"photo", "services"})     # no Pi readings here
         self.assertEqual(self.names(400, [(0, {"solo": ["nascar"]})], screens={"photo"}), ["photo"])
         conf = ticker.settings(None)
-        self.assertEqual(together.solo(conf), ["flag", "nascar", "podium", "pihole"])   # off on the sign to begin with
-        conf["cards"] = {**conf["cards"], "nascar": True, "pi": False}
-        self.assertEqual(together.solo(conf), ["flag", "podium", "pi", "pihole"])
+        self.assertEqual(together.solo(conf), ["nascar", "podium", "flag", "pihole"])   # never on the sign, or off to begin with
+        conf["cards"] = {**conf["cards"], "pihole": True, "pi": False}
+        self.assertEqual(together.solo(conf), ["nascar", "podium", "flag", "pi"])
 
     def test_an_alert_only_the_pixoo_shows(self):
         now = dt.datetime(2026, 12, 21, 12).astimezone()
         conf = ticker.settings(None)
-        n = lambda **kw: ticker.Now([], [], None, {}, {**conf, **kw}, None, [("warning", [("red", "HIGH WIND WARNING    ")], None)])
+        n = lambda **kw: ticker.Now([], [], {}, {**conf, **kw}, None, [("warning", [("red", "HIGH WIND WARNING    ")], None)])
         tell = lambda n: ticker.companion(("clock", [("white", "12:00 PM")]), n, now.timestamp())["also"]
         off = {**conf["cards"], "warning": False}
         self.assertEqual(tell(n()), [])                                       # the sign has it
@@ -276,7 +271,7 @@ class Together(unittest.TestCase):
     def test_what_the_sign_says(self):
         now = dt.datetime(2026, 12, 21, 12).astimezone()
         conf = ticker.settings(None)
-        n = ticker.Now([], [("warning", [("red", "HIGH WIND WARNING    ")], None)], None, {}, conf, None)
+        n = ticker.Now([], [("warning", [("red", "HIGH WIND WARNING    ")], None)], {}, conf, None)
         ts = now.timestamp()
         say = lambda *pick: ticker.companion(pick, n, ts)
         self.assertEqual(say("card", "freeze+pihole", 1.0)["cards"], ["freeze", "pihole"])
@@ -284,8 +279,6 @@ class Together(unittest.TestCase):
         self.assertEqual(say("card", "weather 2", 1.0)["cards"], ["weather 2"])
         self.assertEqual(say("clock", ())["cards"], [])
         self.assertTrue(say("off")["off"])
-        self.assertEqual(say("race", ("race", 1, 2), 5)["id"], say("race", ("race", 1, 2), 6)["id"])
-        self.assertNotEqual(say("race", ("race", 1, 2), 5)["id"], say("race", ("race", 1, 1), 5)["id"])
         self.assertEqual(say("news", "warning", now)["words"], {"warning": ["HIGH WIND WARNING"]})
         json.dumps(say("news", "warning", now))
         for card in together.USUAL:
@@ -306,7 +299,7 @@ class Together(unittest.TestCase):
             d, noon, seen = ticker.Director(), dt.datetime(2026, 12, 21, 12).astimezone(), []
             deck = [(n, ticker.signlink.Picture([("white", n)], ticker.signlink.blank(96)), None) for n in cards]
             for i in range(60):
-                key, _, _ = d.pick(noon + dt.timedelta(seconds=10 * i), [("white", "x")], deck, None, conf=conf)
+                key, _, _ = d.pick(noon + dt.timedelta(seconds=10 * i), [("white", "x")], deck, conf=conf)
                 if key[0] == "card" and (not seen or seen[-1] != key[1:]):
                     seen.append(key[1:])
             names = [n for n, _ in seen]

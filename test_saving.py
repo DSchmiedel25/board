@@ -36,10 +36,10 @@ class Saving(_Base):
     def test_nothing_changed_changes_nothing(self):
         for conf in (ticker.settings(None),
                      ticker.settings({"settings": {"cards": {"pihole": True, "now": False}, "colors": {"now.text": "#ff0000"},
-                                                   "always": ["dirt"], "split": {"stocks": True}, "guests": False, "animate": True,
+                                                   "always": ["pihole"], "split": {"stocks": True}, "guests": False, "animate": True,
                                                    "holidays": {"halloween": False}, "festive": {"sign": False, "pixoo": True},
                                                    "back": {"now": {"pick": "7d", "at": "", "until": 9e9}},
-                                                   "match": {"countdown": ["weather", 60], "now": ["", 20]}, "pages": {"dirt": True},
+                                                   "match": {"countdown": ["weather", 60], "now": ["", 20]}, "pages": {"stocks": True},
                                                    "secs": {"countdown": 90}, "order": ["countdown", "pihole"]}})):
             with signpage.changing() as d:
                 d["settings"] = conf

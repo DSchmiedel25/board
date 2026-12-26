@@ -11,21 +11,12 @@ one card takes its place. Which cards, for how long and how bright are set on th
 stream shows right away. At night it's the clock, plus whatever is playing,
 unless something breaks.
 
-If live NASCAR is switched on, a race in progress replaces the cards.
-
 Most of it comes from the state.json board.py already writes, so the sign
-can't disagree with the Pixoo or the wall. The seven-day forecast, NASCAR's live
-feed (undocumented) and the stocks are fetched here.
+can't disagree with the Pixoo or the wall. The seven-day forecast and the
+stocks are fetched here.
 
 Messages and countdowns come from the control panel's /sign page, by way of
 sign.json. A message goes up within ten seconds and stays as long as asked.
-
-While a NASCAR race is on, flag, lap and top five replace the cards.
-
-Most of it comes from the state.json board.py already writes, so the sign
-can't disagree with the Pixoo or the wall. Two things aren't in there: the
-seven-day forecast, and NASCAR's live flags and laps. The NASCAR feed is
-undocumented; if it breaks, the sign simply never shows a race.
 """
 
 import argparse
@@ -59,7 +50,6 @@ from config import (DATA_DIR, JELLYFIN_KEY, JELLYFIN_URL, JELLYFIN_USER, LAT, LO
                     SIGN_BRIGHTNESS, SIGN_CARD_EVERY, SIGN_DOTS_A_SECOND, SIGN_NIGHT_BRIGHTNESS,
                     SIGN_SPEED, STOCKS_KEY)
 
-LIVE_URL = "https://cf.nascar.com/live/feeds/live-feed.json"
 FORECAST_URL = (
     "https://api.open-meteo.com/v1/forecast"
     f"?latitude={LAT}&longitude={LON}"
@@ -78,10 +68,6 @@ OUTLOOK_URL = (
     "&past_hours=24&forecast_hours=60"
     "&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto"
 )
-RACE = 3                              # run_type: 1 practice, 2 qualifying
-FLAGS = {1: ("green", "GREEN"), 2: ("yellow", "CAUTION"), 3: ("red", "RED FLAG"),
-         4: ("white", "CHECKERED"), 6: ("red", "STOPPED"), 8: ("orange", "PACE LAPS")}
-SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
 URGENT = ("warning", "outage", "power", "pi", "chore", "soon", "watch", "holiday", "playing")     # worst first
@@ -94,9 +80,6 @@ SCROLL_TEST = [("white", "SCROLL TEST 1 2 3 4 5")]
 RETRY = 30                            # after the sign couldn't be reached
 FORECAST_EVERY, FORECAST_OLD = 900, 6 * 3600
 EVENING = 19                          # today's high is old news after this
-LIVE_KEEP = 120                       # hold the last good answer if a poll fails
-LIVE_IDLE = 60                        # live feed poll when no race is on
-FEED_OLD = 600                        # live feed not updated: race is over
 STATE_OLD = 2700                      # state.json not updated: board is stuck
 ALERTS_OLD = 3600
 FETCH_LATE, FETCH_AGAIN = 1200, 600   # seconds: cron's is every 900
@@ -104,26 +87,35 @@ FETCH_LATE, FETCH_AGAIN = 1200, 600   # seconds: cron's is every 900
 GAP = " " * 4                         # between sections of a scrolling card
 
 
+# What the usual colors mean. Everything on the sign goes by these.
+#   white   the words themselves
+#   red     something's wrong; also a stock that fell
+#   orange  needs a look; also hot
+#   yellow  for you to do or watch out for: reminders, timers, watches
+#   green   good; also mild
+#   COLD    cold, and rain. ICY is freezing and below
+#   PINK    counting down to something
+#   TEAL    the house's own business: Pi-hole
+#   VIOLET  who or what it's from: a message's sender, a film with no poster
+ICY, COLD, HOT = "#50e6ff", "#008cff", "#ff6e00"
+PINK, TEAL, VIOLET = "#ff50c8", "#00e6b4", "#b478ff"
+
 # Every color that can be picked: name on the settings page, and the usual one.
 # None means it follows the news: temperature, or how serious an alert is.
 SLOTS = {
     "clock.time": ("Time", "white"), "clock.temp": ("Temperature", None),
     "now.temp": ("Temperature", None), "now.text": ("Feels like, wind", "white"),
-    "weather.day": ("Days", "white"), "weather.high": ("Highs", "#ff6e00"),
-    "weather.low": ("Lows", "#008cff"),
-    "soon.text": ("Minutes", None), "freeze.text": ("Low", "cyan"),
+    "weather.day": ("Days", "white"), "weather.high": ("Highs", HOT),
+    "weather.low": ("Lows", COLD),
+    "soon.text": ("Minutes", None), "freeze.text": ("Low", ICY),
     "warning.text": ("Alert", None), "watch.text": ("Words", "yellow"),
     "playing.label": ("Label", None), "playing.title": ("Title", None),
     "playing.sub": ("Episode or year", None),
     "stocks.label": ("Label", "white"), "stocks.up": ("Up", "green"),
     "stocks.down": ("Down", "red"),
-    "countdown.days": ("Number", "orange"), "countdown.name": ("Name", "white"),
+    "countdown.days": ("Number", PINK), "countdown.name": ("Name", "white"),
     "outage.text": ("Outage", "red"),
-    "race.names": ("Drivers", "white"), "race.places": ("Places", "orange"),
-    "nascar.race": ("Race", "yellow"), "nascar.days": ("Countdown", "green"),
-    "nascar.date": ("Date", "white"),
-    "dirt.track": ("Track", "orange"),
-    "pihole.label": ("Label", "white"), "pihole.text": ("Number", "green"),
+    "pihole.label": ("Label", TEAL), "pihole.text": ("Number", "white"),
     "chore.text": ("Words", "yellow"), "power.text": ("Words", None), "pi.text": ("Words", "orange"),
 }
 
@@ -148,67 +140,6 @@ def _when(s):
         return t if t.tzinfo else t.astimezone()
     except ValueError:
         return None
-
-
-def _last_name(vehicle):
-    drv = vehicle.get("driver") or {}
-    name = drv.get("last_name") or str(drv.get("full_name") or "").split(" (")[0]
-    # The feed decorates names: "* Kyle Larson", "Larson #", "Larson(i)"
-    name = name.split("(")[0].replace("*", "").replace("#", "").strip().upper()
-    if not drv.get("last_name") and name:
-        bits = name.split()
-        name = " ".join(bits[-2:]) if bits[-1] in ("JR", "JR.", "SR.", "II", "III") else bits[-1]
-    return name
-
-
-def race_parts(live, now, ink=INK):
-    """(key, parts) while a race is on, else None. A new key sends at once."""
-    live = live or {}
-    flag = FLAGS.get(live.get("flag_state"))
-    if live.get("run_type") != RACE or not flag:
-        return None
-    stamp = _when(live.get("time_of_day_os"))
-    if stamp and (now - stamp).total_seconds() > FEED_OLD:
-        return None
-
-    cars = sorted((v for v in live.get("vehicles") or []
-                   if v.get("running_position")),
-                  key=lambda v: v["running_position"])[:5]
-    if not cars:
-        return None
-
-    color, word = flag
-    series = SERIES.get(live.get("series_id"), "NASCAR")
-    parts = [(color, "%s    " % word)]
-    if live["flag_state"] == 4:
-        parts.append(("white", "%s WINNER " % series))
-        parts.append(("yellow", _last_name(cars[0]) + GAP))
-        cars = cars[1:]
-    elif live.get("laps_in_race"):
-        parts.append(("white", "%s LAP %s/%s    " % (
-            series, live.get("lap_number") or 0, live["laps_in_race"])))
-    for v in cars:
-        parts.append((ink("race.places"), "%d " % v["running_position"]))
-        parts.append((ink("race.names"), _last_name(v) + GAP))
-    return ("race", live.get("race_id"), live["flag_state"]), parts
-
-
-def _race_time(row, now):
-    """state.json has 'Sun Feb 14' and '2:30 PM' but no year."""
-    for year in (now.year, now.year + 1):
-        try:
-            t = dt.datetime.strptime("%s %d %s" % (row["date"], year, row["time"]),
-                                     "%a %b %d %Y %I:%M %p").astimezone()
-        except (KeyError, ValueError):
-            continue
-        if t > now:
-            return t
-    return None
-
-
-def _countdown(target, now):
-    days = (target.date() - now.astimezone().date()).days
-    return {0: "TODAY", 1: "TOMORROW"}.get(days, "%d DAYS" % days)
 
 
 def is_night(now, conf=None):
@@ -255,9 +186,9 @@ def sky(code):
     if code in (71, 73, 75, 77, 85, 86):
         return "white", "SNOW", True
     if code in (56, 57, 66, 67):
-        return "purple", "ICE", True
+        return ICY, "ICE", True
     if 51 <= code <= 82:
-        return "cyan", "RAIN", True
+        return COLD, "RAIN", True
     if code in (45, 48):
         return "white", "FOG", False
     if code == 3:
@@ -266,7 +197,7 @@ def sky(code):
 
 
 def warmth(temp):
-    return "cyan" if temp <= 32 else "orange" if temp >= 80 else "green"
+    return ICY if temp <= 32 else COLD if temp < 50 else "green" if temp < 80 else HOT
 
 
 def now_parts(wx, now, ink=INK):
@@ -359,13 +290,13 @@ def playing_parts(jf, ink=INK):
     jf = jf or {}
     if not jf.get("playing") or jf.get("paused"):
         return []
-    art = {"label": "purple", "title": "white", "sub": "cyan", **(jf.get("inks") or {})}      # the poster's, if it has one
+    art = {"label": VIOLET, "title": "white", "sub": "white", **(jf.get("inks") or {})}      # the poster's, if it has one
     parts = [(ink("playing.label", art["label"]), "NOW PLAYING    "),
              (ink("playing.title", art["title"]), str(jf["title"]).upper()[:60] + GAP)]
     if jf.get("sub"):
         parts.append((ink("playing.sub", art["sub"]), str(jf["sub"]).upper()[:30] + GAP))
     if jf.get("streams", 1) > 1:
-        parts.append(("orange", "+%d MORE    " % (jf["streams"] - 1)))
+        parts.append(("white", "+%d MORE    " % (jf["streams"] - 1)))
     return parts
 
 
@@ -464,40 +395,13 @@ def soon_parts(forecast, now, ink=INK):
     got = signrain.coming(forecast, now, sky)
     if not got:
         return []
-    usual = "white" if got[0] == "SNOW" else "cyan"
+    usual = {"SNOW": "white", "ICE": ICY, "STORMS": "yellow"}.get(got[0], COLD)
     return signrain.soon_parts(*got, ink("soon.text", usual))
 
 
 def freeze_parts(forecast, now, ink=INK):
     low = signrain.freezing(forecast, now)
     return [] if low is None else signrain.freeze_parts(low, ink("freeze.text"))
-
-
-def nascar_parts(nascar, now, ink=INK):
-    rows = [(t, r) for r in (nascar or {}).get("rows") or []
-            if (t := _race_time(r, now))]
-    if not rows:
-        return []
-    t, r = min(rows, key=lambda x: x[0])
-    where = " AT " + r["venue"] if r.get("venue") else ""
-    parts = [(ink("nascar.race"), "%s%s    " % (r["label"], where)),
-             (ink("nascar.days"), _countdown(t, now) + GAP),
-             (ink("nascar.date"), ("%s %s" % (r["date"], r["time"])).upper() + GAP)]
-    if r.get("net"):
-        parts.append(("cyan", r["net"] + GAP))
-    return parts
-
-
-def dirt_parts(dirt, ink=INK):
-    dirt = dirt or {}
-    state, track = dirt.get("state"), str(dirt.get("track") or "").upper()
-    if state in (None, "unknown") or track in ("", "SEASON OVER"):
-        return []
-    if state == "rained":
-        return [("red", "%s RAINED OUT    " % track)]
-    color = {"racing": "green", "watch": "yellow"}.get(state, "white")
-    tail = " ".join(str(dirt.get(k) or "") for k in ("countdown", "label")).strip()
-    return [(ink("dirt.track"), track + GAP), (color, tail + GAP)]
 
 
 def pihole_parts(ph, ink=INK):
@@ -522,9 +426,6 @@ CARDS = [
     ("stocks", "Biggest stock movers", True),
     ("countdown", "Countdowns", True),
     ("outage", "Outages at home", True),
-    ("race", "Live NASCAR race", False),
-    ("nascar", "Next NASCAR race", False),
-    ("dirt", "Dirt tracks", False),
     ("pihole", "Pi-hole", False),
     ("chore", "Reminders", True),
     ("pi", "Pi needs attention", True),
@@ -628,8 +529,6 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, home=None):
         ("stocks", signstocks.parts(
             stocks, now, GAP, tuple(ink("stocks." + k) for k in ("label", "up", "down"))), None),
         *countdown_cards(sign, now, ink),
-        ("dirt", dirt_parts(state.get("dirt"), ink), None),
-        ("nascar", nascar_parts(state.get("nascar"), now, ink), None),
         ("pihole", pihole_parts(state.get("pihole"), ink), None),
         *signhome.chore_cards(sign, now, ink),
         ("pi", signhome.pi_parts(state.get("sysnet"), ink), tuple(kind for kind, _ in ill)),
@@ -662,10 +561,6 @@ def halves(state, forecast, alerts, now, sign=None, stocks=None, home=None):
         days = (dt.date.fromisoformat(c["date"]) - now.date()).days
         out["countdown %d" % (i + 1)] = small(c["name"], "%d DAY%s" % (days, "S" * (days != 1))
                                               if days else "TODAY", ink("countdown.name"))
-    races = [(t, r) for r in (state.get("nascar") or {}).get("rows") or [] if (t := _race_time(r, now))]
-    if races:
-        t, r = min(races, key=lambda x: x[0])
-        out["nascar"] = small(r["label"], _countdown(t, now), ink("nascar.days"))
     if (state.get("pihole") or {}).get("total"):
         out["pihole"] = small("PI-HOLE", "%d%%" % round(state["pihole"].get("pct") or 0),
                               ink("pihole.text"))
@@ -698,7 +593,7 @@ def samples(now, ink=INK):
     return {
         "now": now_parts({"temp": 34, "feels": 27, "wind": 12, "wind_dir": 225, "code": 73, "high": 38, "low": 21}, now, ink),
         "weather": week[0], "weather 2": week[1] or week[0],
-        "soon": signrain.soon_parts("RAIN", 20, ink("soon.text", "cyan")),
+        "soon": signrain.soon_parts("RAIN", 20, ink("soon.text", COLD)),
         "freeze": signrain.freeze_parts(28, ink("freeze.text")),
         "watch": watch_parts("WINTER STORM WATCH", now + dt.timedelta(hours=30), now, ink),
         "warning": [(ink("warning.text", "red"), "WINTER STORM WARNING    ")],
@@ -709,11 +604,6 @@ def samples(now, ink=INK):
         "countdown": countdown_parts("Christmas", "%d-12-25" % (
             now.year + (now.month == 12 and now.day > 25)), now, ink),
         "outage": [(ink("outage.text"), "DOWN: SERVICE NAME    ")],
-        "race": [("green", "GREEN    "), ("white", "CUP LAP 42/267    "),
-                 (ink("race.places"), "1 "), (ink("race.names"), "LEADER    ")],
-        "nascar": [(ink("nascar.race"), "CUP AT TRACK    "), (ink("nascar.days"), "9 DAYS    "),
-                   (ink("nascar.date"), "SUN 2:30 PM    ")],
-        "dirt": [(ink("dirt.track"), "TRACK    "), ("white", "2D 4H TO GATES    ")],
         "pihole": pihole_parts({"total": 1, "pct": 21}, ink),
         "power": signpower.parts({"level": 1, "start": now + dt.timedelta(hours=9), "end": now + dt.timedelta(hours=20),
                                   "why": ["wind"], "gust": 50}, now, ink),
@@ -738,7 +628,6 @@ class Director:
         self.waiting = {}             # card name -> news held up by something worse
         self.said = {}                # message -> when it last went up
         self.saying, self.quiet = None, 0     # the one up now, or when one last was
-        self.slot = None              # the race turn that's up
         self.back = None              # when "Clock" was last tapped
 
     def _card_busy(self, ts, conf, deck):
@@ -768,7 +657,7 @@ class Director:
         self.until = now + dt.timedelta(seconds=max(
             NEWS_LEAST, conf["secs"].get(base(name), 60), least(parts, conf)))
 
-    def _message_turn(self, messages, ts, conf, slot, deck):
+    def _message_turn(self, messages, ts, conf, deck):
         """The message that's up now, or None. A new one shows at once, at any
         hour, since someone is waiting to see it, though what's already up gets
         its full scrolls first. After that they take turns, one every so often,
@@ -786,8 +675,7 @@ class Director:
             self.saying, self.quiet = None, ts
         self.saying = None
         if not new:
-            if ts - self.quiet < conf["msg_gap"] - 1 or (
-                    slot == self.slot if slot else self._card_busy(ts, conf, deck)):
+            if ts - self.quiet < conf["msg_gap"] - 1 or self._card_busy(ts, conf, deck):
                 return None
             new = [k for k in live if ts < live[k]["until"]]
             if not new:
@@ -798,7 +686,7 @@ class Director:
         self.said[self.saying] = ts
         return live[self.saying]
 
-    def pick(self, now, clock, deck, race, messages=(), conf=None, show=None):
+    def pick(self, now, clock, deck, messages=(), conf=None, show=None):
         """(key, parts, still). The sign is only touched when key changes."""
         conf = conf or settings(None)
         clock = (("clock", tuple(clock)), clock, True)
@@ -841,18 +729,11 @@ class Director:
                 m["sent"] > back["at"] and not m.get("wait") for m in messages):
             self.clock_at = ts
             return clock
-        slot = race and (race[0], int(ts // max(60, least(race[1], conf))))
-        message = self._message_turn(messages, ts, conf, slot, deck)
+        message = self._message_turn(messages, ts, conf, deck)
         if message:
             self.card, self.clock_at = None, None
             return (("message", self.saying, self.said[self.saying]),
                     message_parts(message), True)
-
-        self.slot = slot
-        if race:                          # refreshed each turn; a new flag at once
-            if slot[1] % 3 == 0:
-                return clock
-            return ("race",) + slot, race[1], False
 
         if night:                         # only what somebody is watching
             deck = [c for c in deck if c[0] == "playing"]
@@ -919,9 +800,9 @@ def _save(name, doc):
 class Now:
     """Everything the loop needs for one decision."""
 
-    def __init__(self, clock, deck, race, sign, conf, show, alerts=None):
+    def __init__(self, clock, deck, sign, conf, show, alerts=None):
         self.alerts = deck if alerts is None else alerts         # as they are before any share a screen
-        self.clock, self.deck, self.race = clock, deck, race
+        self.clock, self.deck = clock, deck
         self.sign, self.conf, self.show = sign, conf, show
 
 
@@ -944,8 +825,6 @@ class Sources:
         self.forecast, self.forecast_at = saved.get("forecast"), saved.get("forecast_at", 0)
         self.forecast_try = None
         self.stocks = signstocks.Movers(STOCKS_KEY, saved.get("stocks"))
-        self.live, self.live_at, self.racing = None, None, False
-        self.live_got = 0
         self.fetch_at = self.stocks_job = None
         self.down, self.back, self.back_at = [], [], 0
         self.outlook, self.outlook_at, self.outlook_try, self.danger = None, 0, None, None
@@ -1002,20 +881,6 @@ class Sources:
             _save("signdata.json", {"forecast": self.forecast, "forecast_at": self.forecast_at,
                                     "stocks": self.stocks.data})
 
-        race = None
-        if conf["cards"]["race"]:
-            if self.racing or self.live_at is None or clock - self.live_at >= LIVE_IDLE:
-                got, self.live_at = _web(LIVE_URL, "nascar live"), clock
-                if got:
-                    self.live, self.live_got = got, clock
-                elif clock - self.live_got > LIVE_KEEP:
-                    self.live = None
-            try:
-                race = race_parts(self.live, now, Ink(conf["colors"]))
-            except (TypeError, ValueError, KeyError, AttributeError, IndexError) as e:
-                print("nascar live changed shape? %r" % e, file=sys.stderr)
-        self.racing = bool(race)
-
         state = _file("state.json") or {}
         if conf["cards"]["playing"]:
             state = with_jellyfin(state)
@@ -1042,7 +907,7 @@ class Sources:
             show = {**show, "parts": parts} if parts else None
         else:
             show = None
-        return Now(face(state, now, Ink(conf["colors"]), signholiday.today(now, conf["sign_days"])), cards(*args, conf=conf, **kw), race, sign, conf, show,
+        return Now(face(state, now, Ink(conf["colors"]), signholiday.today(now, conf["sign_days"])), cards(*args, conf=conf, **kw), sign, conf, show,
                    [c for c in all_cards(*args, **kw) if base(c[0]) in together.ALERTS])
 
 
@@ -1081,7 +946,7 @@ def face(state, now, ink=INK, holiday=None):
 
 def message_parts(message):
     """The words, after the sender's name when more than one guest has a link."""
-    who = [("cyan" if message["color"] == "white" else "white", message["who"] + ": ")
+    who = [(VIOLET if message["color"] == "white" else "white", message["who"] + ": ")
            ] if message.get("who") else []
     parts = who + [(message["color"], message["text"] + GAP)]
     return dim(parts) if message.get("dim") else parts
@@ -1122,15 +987,14 @@ def choose(n, now, director):
             return got + (True,)
     clock = (dim_clock(now, timer) if low else
              signtimer.beside(timer, now, Ink(n.conf["colors"])("clock.time")) if timer else n.clock)
-    deck, race, show = n.deck, n.race, n.show
+    deck, show = n.deck, n.show
     messages = [m for m in signpage.messages(n.sign) if n.conf["guests"] or not m.get("from")]
     if low:
         deck = [(name, dim(parts), news) for name, parts, news in deck]
-        race = race and (race[0], dim(race[1]))
         messages = [{**m, "dim": True} for m in messages]
         if show and show["card"] != "test":           # that one measures the full size
             show = {**show, "parts": dim(show["parts"])}
-    pick = director.pick(now, clock, deck, race, messages, n.conf, show)
+    pick = director.pick(now, clock, deck, messages, n.conf, show)
     return second_half(pick, n.conf, ts)
 
 
@@ -1147,8 +1011,6 @@ def companion(pick, n, ts):
     if kind in ("card", "news", "show"):
         names = pick[1].split("+")
         cards = [base(name) for name in names]
-    elif kind == "race":
-        cards, key = ["race"], repr(pick[1])          # the same until the flag changes
     words = {}                            # what each alert card up there says in full
     said = {name: parts for name, parts, _ in n.alerts}
     if kind == "show" and n.show:         # one picked by hand may be an example
@@ -1196,7 +1058,7 @@ def label(key):
     if kind == "message":
         who = key[1][0]
         return "Message from %s" % who if who else "Your message"
-    return {"clock": "Clock", "race": "Live NASCAR race", "timer": "Timer", "off": "Dark", "party": "New Year's"}[kind]
+    return {"clock": "Clock", "timer": "Timer", "off": "Dark", "party": "New Year's"}[kind]
 
 
 def wait_for_time(at="/run/systemd/timesync", longest=180):
@@ -1278,8 +1140,6 @@ def main():
     if a.once_:
         return signlink.show(SIGN_ADDR, n.clock, still=True)
     shown = [("clock", n.clock, None)] + n.deck
-    if n.race:
-        shown.append(("race", n.race[1], None))
     for name, parts, _ in shown:
         print("%-10s %s" % (name, (" " if name == "clock" else "").join(
             t for _, t in parts)), flush=True)

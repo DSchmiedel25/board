@@ -62,20 +62,9 @@ FORECAST = {"daily": {
     "temperature_2m_max": [31.4, 28.6, 25, 30, 41, 33, 36],
     "temperature_2m_min": [20, 15, -4.2, 18, 33, 27, 29],
     "precipitation_probability_max": [10, 80, 0, 5, 65, 40, 20]}}
-ALL = {**ticker.settings(None), "always": ["pihole", "nascar", "dirt"], "cards": {k: True for k, _, _ in ticker.CARDS}}
+ALL = {**ticker.settings(None), "always": ["pihole"], "cards": {k: True for k, _, _ in ticker.CARDS}}
 SHOW = {"playing": True, "paused": False, "title": "Severance", "sub": "S2E4",
         "streams": 2}
-
-
-def live(**kw):
-    names = ["* Kyle Larson #", "William Byron", "Ricky Stenhouse Jr.",
-             "Joey Logano", "Chase Elliott", "Denny Hamlin"]
-    f = {"run_type": 3, "race_id": 7, "series_id": 1, "flag_state": 1,
-         "lap_number": 42, "laps_in_race": 267,
-         "time_of_day_os": NOW.isoformat().replace("-05:00", ".0732524-05:00"),
-         "vehicles": [{"running_position": i, "driver": {"full_name": n}}
-                      for i, n in reversed(list(enumerate(names, 1)))]}
-    return {**f, **kw}
 
 
 class Base(unittest.TestCase):
@@ -96,7 +85,7 @@ class Cards(Base):
                     parts = ticker.clock_parts(temp, NOW.replace(hour=h, minute=m))
                     self.assertPicture(signlink.layout(parts))
         self.assertEqual(ticker.clock_parts(31, NOW),
-                         [("white", "10:00 PM"), ("cyan", "31\u00b0")])
+                         [("white", "10:00 PM"), (ticker.ICY, "31\u00b0")])
 
     def test_three_days_at_a_time(self):
         d = self.deck()                              # 10 PM, so from tomorrow
@@ -117,7 +106,7 @@ class Cards(Base):
         self.assertFalse({"look", "typeface"} & set(conf))
         d, sides = ticker.Director(), set()
         for t in range(0, 1200, 5):
-            pick, _, _ = ticker.choose(ticker.Now([("white", "12:00")], [("now", parts, None)], None, {}, conf, None),
+            pick, _, _ = ticker.choose(ticker.Now([("white", "12:00")], [("now", parts, None)], {}, conf, None),
                                        noon + dt.timedelta(seconds=t), d)
             if pick[0] == "card":
                 sides.add(pick[3:])
@@ -136,7 +125,7 @@ class Cards(Base):
         self.assertFalse(hasattr(ticker.now_parts({**wx, "high": None}, noon), "then"))
         # Halfway through its time, whichever way it came up. The Pixoo stays put.
         parts, conf = ticker.now_parts(wx, noon), ticker.settings(None)
-        n = ticker.Now([], [], None, {}, conf, None)
+        n = ticker.Now([], [], {}, conf, None)
         for kind in ("card", "show"):
             pick = (kind, "now", 1000.0), parts, False
             self.assertEqual(ticker.second_half(pick, conf, 1020), pick)
@@ -163,10 +152,8 @@ class Cards(Base):
         d = self.deck(jellyfin=SHOW)
         self.assertEqual(d["playing"], "NOW PLAYING    SEVERANCE    S2E4    +1 MORE    ")
         self.assertEqual(d["pihole"], "PI-HOLE 23% BLOCKED TODAY    ")
-        self.assertEqual(d["nascar"], "CUP AT DAYTONA    55 DAYS    SUN FEB 14 2:30 PM    FOX    ")
-        self.assertNotIn("dirt", d)
+        self.assertFalse({"race", "nascar", "dirt"} & set(d))                    # racing is the Pixoo's
         self.assertNotIn("playing", self.deck(jellyfin={**SHOW, "paused": True}))
-        self.assertIn("RAINED OUT", self.deck(dirt={"state": "rained", "track": "Fonda"})["dirt"])
 
     def test_warnings(self):
         end = (NOW + dt.timedelta(hours=5)).isoformat()
@@ -201,31 +188,35 @@ class Cards(Base):
         parts = ticker.watch_parts("SOME VERY LONG KIND OF THING WATCH", None, NOW)
         self.assertGreater(signlink.travel(parts), 96)            # scrolls instead
 
+    def test_colors_mean_something(self):
+        """Every card keeps to the scheme, and each color to its meaning."""
+        for temp, want in ((-5, ticker.ICY), (32, ticker.ICY), (33, ticker.COLD), (49, ticker.COLD), (50, "green"),
+                           (79, "green"), (80, ticker.HOT)):
+            self.assertEqual(ticker.warmth(temp), want, temp)
+        scheme = {"white", "red", "orange", "yellow", "green", ticker.ICY, ticker.COLD, ticker.HOT, ticker.PINK, ticker.TEAL, ticker.VIOLET}
+        for name, parts in ticker.samples(NOW).items():
+            if name not in ("playing", "holiday"):                               # the poster's, and the day's
+                self.assertLessEqual({c for c, _ in parts}, scheme, name)
+        self.assertLessEqual({usual for _, usual in ticker.SLOTS.values() if usual}, scheme)
+        usual = {k: v for k, (_, v) in ticker.SLOTS.items()}
+        for bad in ("red", "orange", "yellow"):                                  # kept for what needs him
+            self.assertLessEqual({k.split(".")[0] for k, v in usual.items() if v == bad},
+                                 {"outage", "stocks", "pi", "watch", "chore"})
+
     def test_missing_everything(self):
         self.assertEqual([c[0] for c in ticker.cards(None, None, None, NOW, conf=ALL)], ["stale"])
-
-    def test_race(self):
-        key, parts = ticker.race_parts(live(), NOW)
-        self.assertEqual(text(parts), "GREEN    CUP LAP 42/267    1 LARSON    2 BYRON    "
-                                      "3 STENHOUSE JR.    4 LOGANO    5 ELLIOTT    ")
-        won = text(ticker.race_parts(live(flag_state=4), NOW)[1])
-        self.assertTrue(won.startswith("CHECKERED    CUP WINNER LARSON    2 BYRON"))
-        old = (NOW - dt.timedelta(hours=1)).isoformat()
-        for feed in (None, {}, live(flag_state=9), live(run_type=1),
-                     live(vehicles=[]), live(time_of_day_os=old)):
-            self.assertIsNone(ticker.race_parts(feed, NOW))
 
 
 class Directing(unittest.TestCase):
     NOON = NOW.replace(hour=12, minute=0)
 
-    def run_for(self, d, start, minutes, race=None, **kw):
+    def run_for(self, d, start, minutes, **kw):
         """What the sign was sent, in order."""
         sent, last = [], None
         for s in range(0, minutes * 60, 10):
             now = start + dt.timedelta(seconds=s)
             deck = ticker.cards(state(generated=now.isoformat(), **kw), FORECAST, None, now, conf=ALL)
-            key, parts, still = d.pick(now, ticker.clock_parts(31, now), deck, race, conf=ALL)
+            key, parts, still = d.pick(now, ticker.clock_parts(31, now), deck, conf=ALL)
             if key != last:
                 sent.append(text(parts))
                 last = key
@@ -235,7 +226,7 @@ class Directing(unittest.TestCase):
         got = self.run_for(ticker.Director(), self.NOON, 12)
         self.assertEqual(len(got), 12)
         starts = [g[:7] for g in got if not g.endswith("31\u00b0")]
-        self.assertEqual(starts, ["TUE 29/", "FRI 41/", "CUP AT ", "PI-HOLE"])
+        self.assertEqual(starts, ["TUE 29/", "FRI 41/", "PI-HOLE", "TUE 29/"])
         self.assertEqual(got[1], "12:01 PM31\u00b0")
 
     def test_night_is_just_the_clock(self):
@@ -250,17 +241,6 @@ class Directing(unittest.TestCase):
         self.assertEqual([g[:11] for g in got], ["NOW PLAYING", "12:02 PM31\u00b0"])
         got = self.run_for(d, NOW, 2, services={"down": ["JELLYFIN"]})
         self.assertEqual(got[0], "DOWN: JELLYFIN    ")
-
-    def test_race_keeps_the_clock_and_flags_are_instant(self):
-        d = ticker.Director()
-        race = ticker.race_parts(live(), NOW)
-        got = self.run_for(d, self.NOON, 3, race=race)
-        self.assertEqual([g[:5] for g in got], ["12:00", "GREEN", "GREEN"])
-        t = self.NOON + dt.timedelta(minutes=1)
-        k1 = d.pick(t, ticker.clock_parts(31, t), [], race)[0]
-        k2 = d.pick(t, ticker.clock_parts(31, t), [], ticker.race_parts(live(flag_state=2), NOW))[0]
-        self.assertNotEqual(k1, k2)
-
 
 class Extras(Base):
     NOON = NOW.replace(hour=12, minute=0)
@@ -291,7 +271,7 @@ class Extras(Base):
             msg = {"text": "DINNER", "color": "red", "sent": start.timestamp(),
                    "until": start.timestamp() + 300}
             for s in range(0, 420, 10):
-                key, parts, still = d.pick(start + dt.timedelta(seconds=s), ticker.clock_parts(31, start + dt.timedelta(seconds=s)), [], None, [msg])
+                key, parts, still = d.pick(start + dt.timedelta(seconds=s), ticker.clock_parts(31, start + dt.timedelta(seconds=s)), [], [msg])
                 if key != last:
                     got.append(text(parts).strip()[:6])
                     last = key
@@ -411,7 +391,7 @@ class Settings(Base):
         for s in range(0, seconds, 10):
             t = start + dt.timedelta(seconds=s)
             deck = ticker.cards(state(generated=t.isoformat(), **kw), FORECAST, None, t, conf=conf)
-            key, parts, _ = d.pick(t, ticker.clock_parts(31, t), deck, None, conf=conf)
+            key, parts, _ = d.pick(t, ticker.clock_parts(31, t), deck, conf=conf)
             name = key[1] if key[0] != "clock" else "clock"
             if out and out[-1][0] == name:
                 out[-1][1] += 10
@@ -440,13 +420,13 @@ class Settings(Base):
         words = {"text": "PICK UP MILK AND BREAD ON THE WAY HOME AND CALL ME", "color": "red",
                  "sent": self.NOON.timestamp(), "until": self.NOON.timestamp() + 9000}
         d, up = ticker.Director(), 0
-        while d.pick(self.NOON + dt.timedelta(seconds=up), [("white", "x")], [], None,
+        while d.pick(self.NOON + dt.timedelta(seconds=up), [("white", "x")], [],
                      [words], conf)[0][0] == "message":
             up += 10
         self.assertGreaterEqual(up, 2 * signlink.travel([("red", words["text"])]) / 10)
         self.assertEqual(ticker.settings(None)["scrolls"], 2)
         d = ticker.Director()
-        d.pick(self.NOON, [("white", "x")], [("outage", long, ("a",))], None, conf=conf)
+        d.pick(self.NOON, [("white", "x")], [("outage", long, ("a",))], conf=conf)
         self.assertGreaterEqual((d.until - self.NOON).total_seconds(),
                                 2 * signlink.travel(long) / 10)
 
@@ -455,7 +435,7 @@ class Settings(Base):
 
         def now_up():
             sign = signpage.load()
-            return ticker.choose(ticker.Now(clock, [], None, sign, ticker.settings(sign), None),
+            return ticker.choose(ticker.Now(clock, [], sign, ticker.settings(sign), None),
                                  self.NOON, d)
         self.assertEqual(now_up()[0][0], "clock")
         self.assertEqual(signpage.handle({"do": "power", "on": "0"}), "")
@@ -477,7 +457,7 @@ class Settings(Base):
     def test_dim_clock(self):
         def up(level, **kw):
             conf = ticker.settings({"settings": {"day": level}})
-            n = ticker.Now(usual, [], None, kw, conf, None)
+            n = ticker.Now(usual, [], kw, conf, None)
             return ticker.choose(n, self.NOON, ticker.Director())
         usual = ticker.clock_parts(32, self.NOON, "SNOW")
         self.assertEqual(up(0)[0], ("off",))
@@ -558,7 +538,7 @@ class Settings(Base):
             t = NOW + dt.timedelta(seconds=s)
             deck = ticker.cards(state(generated=t.isoformat(), jellyfin=SHOW), FORECAST, None, t,
                                 conf=ALL)
-            got = text(d.pick(t, ticker.clock_parts(31, t), deck, None, conf=ALL)[1])[:3]
+            got = text(d.pick(t, ticker.clock_parts(31, t), deck, conf=ALL)[1])[:3]
             if not seen or seen[-1] != got:
                 seen.append(got)
         self.assertEqual(seen, ["NOW", "10:"] * 3)
@@ -569,7 +549,7 @@ class Settings(Base):
         with patch.object(ticker, "_web", return_value=None):
             now = dt.datetime.now().astimezone()
             n = ticker.Sources().look(now)
-            key, parts, _ = ticker.Director().pick(now, n.clock, n.deck, None, None, n.conf, n.show)
+            key, parts, _ = ticker.Director().pick(now, n.clock, n.deck, None, n.conf, n.show)
         self.assertEqual((key[0], text(parts)[:6]), ("show", "MOVERS"))
 
     def test_weather_now(self):
@@ -720,12 +700,12 @@ class Guests(unittest.TestCase):
 class Messages(Guests):
     NOON = dt.datetime(2026, 12, 21, 12).astimezone()
 
-    def turns(self, message, conf, seconds, deck=(), race=None):
+    def turns(self, message, conf, seconds, deck=()):
         """[(what, seconds up), ...]"""
         d, out = ticker.Director(), []
         for t in range(0, seconds, 10):
             key, parts, _ = d.pick(self.NOON + dt.timedelta(seconds=t), [("white", "x")],
-                                   list(deck), race,
+                                   list(deck),
                                    message if isinstance(message, list) else [message], conf)
             if not out or out[-1][0] != key:
                 out.append([key, 0])
@@ -755,7 +735,7 @@ class Messages(Guests):
         conf, d, got = self.conf(msg_for=60, msg_gap=30), ticker.Director(), []
         for t in range(0, 600, 10):
             key, parts, _ = d.pick(self.NOON + dt.timedelta(seconds=t), [("white", "x")],
-                                   [], None, three if t >= 20 else three[:1], conf)
+                                   [], three if t >= 20 else three[:1], conf)
             who = parts[0][1].strip() if key[0] == "message" else "-"
             if not got or got[-1][0] != who:
                 got.append([who, 0])
@@ -785,7 +765,7 @@ class Messages(Guests):
         # Each gets its turn on the sign, and stops once its time is up.
         seen, d, conf = {}, ticker.Director(), self.conf(msg_for=30, msg_gap=30)
         for t in range(10, 5400, 10):
-            key, parts, _ = d.pick(self.NOON + dt.timedelta(seconds=t), [("white", "x")], [], None,
+            key, parts, _ = d.pick(self.NOON + dt.timedelta(seconds=t), [("white", "x")], [],
                                    signpage.messages(signpage.load()), conf)
             if key[0] == "message":
                 seen.setdefault(parts[-1][1].strip(), []).append(t)
@@ -814,12 +794,6 @@ class Messages(Guests):
         long = self.message("A LONG MESSAGE THAT HAS TO SCROLL ALL THE WAY PAST", 1)
         need = ticker.least([("red", long["text"] + ticker.GAP)], conf, True)
         self.assertEqual(self.turns(long, conf, 600)[0], ("message", need))
-
-    def test_with_a_race_on(self):
-        got = self.turns(self.message(), self.conf(msg_for=30, msg_gap=90), 900,
-                         race=(("flag",), [("green", "LAP 1")]))
-        self.assertGreater([k for k, _ in got].count("message"), 3)
-        self.assertGreater([k for k, _ in got].count("race"), 3)
 
     def test_guest_picks_when_its_erased(self):
         guest.add("Sam")
@@ -853,7 +827,7 @@ class Messages(Guests):
 
         def up():
             sign = signpage.load()
-            n = ticker.Now([("white", "x")], [], None, sign, ticker.settings(sign), None)
+            n = ticker.Now([("white", "x")], [], sign, ticker.settings(sign), None)
             return ticker.choose(n, self.NOON, ticker.Director())[0][0]
         self.assertEqual(up(), "message")
         signpage.handle({"do": "settings", "day": "50"})        # an old page: no change
@@ -882,7 +856,7 @@ class Timers(Base):
     def up(self, seconds, timers, level=50, **sign):
         conf = ticker.settings({"settings": {"day": level}})
         now = self.NOON + dt.timedelta(seconds=seconds)
-        n = ticker.Now([("white", "x")], [], None, {"timers": timers, **sign}, conf, None)
+        n = ticker.Now([("white", "x")], [], {"timers": timers, **sign}, conf, None)
         return ticker.choose(n, now, ticker.Director())
 
     def timer(self, secs=600, name="PIZZA"):
@@ -960,7 +934,7 @@ class Timers(Base):
 
         def up(s, deck=deck, messages=(), back=None):
             show = {"card": "clock", "at": at.timestamp() + back, "parts": []} if back else None
-            return d.pick(at + dt.timedelta(seconds=s), [("white", "x")], deck, None,
+            return d.pick(at + dt.timedelta(seconds=s), [("white", "x")], deck,
                           messages, conf, show)[0][0]
         self.assertEqual(up(0), "news")
         self.assertEqual(up(10, back=5), "clock")
@@ -1016,8 +990,8 @@ class Rain(Base):
         conf = ticker.settings(None)
         for hour, want in ((12, "news"), (2, "clock")):
             d, now = ticker.Director(), self.NOON.replace(hour=hour)
-            d.pick(now, [("white", "x")], [], None, conf=conf)
-            got = d.pick(now, [("white", "x")], [("soon", *parts["soon"])], None, conf=conf)
+            d.pick(now, [("white", "x")], [], conf=conf)
+            got = d.pick(now, [("white", "x")], [("soon", *parts["soon"])], conf=conf)
             self.assertEqual(got[0][0], want)
 
 
@@ -1137,7 +1111,7 @@ class GuestRules(Guests):
         deck = [("now", signlink.Picture([("white", "a")], signlink.blank(96)), None)]
         m = {"text": "HI", "color": "red", "from": "Sam", "wait": True,
              "sent": noon.timestamp() + 35, "until": 9e9}
-        got = [d.pick(noon + dt.timedelta(seconds=t), [("white", "x")], deck, None, [m],
+        got = [d.pick(noon + dt.timedelta(seconds=t), [("white", "x")], deck, [m],
                       conf)[0][0] for t in range(0, 130, 10)]
         self.assertEqual(got, ["clock"] + ["card"] * 6 + ["message"] * 6)
 
@@ -1147,7 +1121,7 @@ class Pages(Base):
         return ["".join(ch for _, ch in line) for line in signpages._lines(parts)]
 
     def test_lines(self):
-        self.assertEqual(self.words([("cyan", "NR: "), ("white", "MAYOR ANNOUNCES NEW PLAN FOR DOWNTOWN    ")]),
+        self.assertEqual(self.words([(ticker.VIOLET, "NR: "), ("white", "MAYOR ANNOUNCES NEW PLAN FOR DOWNTOWN    ")]),
                          ["NR: MAYOR", "ANNOUNCES NEW", "PLAN FOR", "DOWNTOWN"])
         self.assertEqual(self.words([("white", "MOVERS    "), ("green", "ABC +9.4%    "), ("red", "DEF -8.2%    ")]),
                          ["MOVERS", "ABC +9.4%", "DEF -8.2%"])
@@ -1242,7 +1216,7 @@ class Split(Base):
 
     def test_old_data_never_sneaks_in(self):
         deck = self.deck(split=self.ON, generated="2020-01-01T00:00:00-05:00")
-        self.assertFalse([n for n, _, _ in deck if "pihole" in n or "nascar" in n])
+        self.assertFalse([n for n, _, _ in deck if "pihole" in n])
 
 
 class Moving(Base):
@@ -1288,7 +1262,7 @@ class Moving(Base):
             conf = ticker.settings({"settings": {"secs": {k: 60 for k, _, _ in ticker.CARDS}}})
 
             def at(s, *deck):
-                key, _, _ = d.pick(t0 + dt.timedelta(seconds=s), [("white", "x")], list(deck), None, conf=conf)
+                key, _, _ = d.pick(t0 + dt.timedelta(seconds=s), [("white", "x")], list(deck), conf=conf)
                 return key[1] if key[0] == "news" else key[0]
             warn, film = card("warning", ("HIGH WIND WARNING",)), card("playing", "HEAT")
             watch, down = card("watch 1", "FLOOD WATCH"), card("outage", ("PLEX",))
@@ -1309,13 +1283,13 @@ class Moving(Base):
             k: 10 for k, _, _ in ticker.CARDS}}}), []
         card = lambda n: (n, signlink.Picture([("white", n)], signlink.blank(96)), None)
         for i in range(120):                                      # one that comes and goes
-            deck = [card(n) for n in ("now", "stocks", "nascar", "pihole") + (("dirt",) if i % 4 < 2 else ())]
-            key, _, _ = d.pick(noon + dt.timedelta(seconds=10 * i), [("white", "x")], deck, None, conf=conf)
+            deck = [card(n) for n in ("now", "stocks", "countdown", "pihole") + (("power",) if i % 4 < 2 else ())]
+            key, _, _ = d.pick(noon + dt.timedelta(seconds=10 * i), [("white", "x")], deck, conf=conf)
             if key[0] == "card" and (not seen or seen[-1] != key[1:]):
                 seen.append(key[1:])
         names = [n for n, _ in seen]
         for i in range(len(names) - 6):
-            self.assertLessEqual({"now", "stocks", "nascar", "pihole"}, set(names[i:i + 6]), names)
+            self.assertLessEqual({"now", "stocks", "countdown", "pihole"}, set(names[i:i + 6]), names)
 
     def test_moon_comes_out_at_sunset(self):
         utc = dt.timezone.utc
@@ -1477,7 +1451,7 @@ class Protocol(Base):
                            "temperature_2m_min": [-10] * 7,
                            "precipitation_probability_max": [100] * 7}}
         decks = [p for _, p, _ in ticker.cards(state(jellyfin=SHOW), worst, None, NOW, conf=ALL)]
-        for parts in decks + [ticker.race_parts(live(), NOW)[1]]:
+        for parts in decks:
             items = signlink._items(signlink.compose(parts))
             self.assertLess(len(items), 150, text(parts))
             for body in signlink.encode(items):

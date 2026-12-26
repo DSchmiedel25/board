@@ -56,7 +56,7 @@ class Playing(unittest.TestCase):
     def test_sign(self):
         jf = {"playing": True, "title": "Heat", "sub": "1995"}
         colors = lambda jf, picked=None: [c for c, _ in ticker.playing_parts(jf, ticker.Ink(picked))]
-        self.assertEqual(colors(jf), ["purple", "white", "cyan"])                # no poster, or none yet
+        self.assertEqual(colors(jf), [ticker.VIOLET, "white", "white"])                # no poster, or none yet
         jf["inks"] = {"label": "#00ffff", "title": "#ff2020", "sub": "#ffeedd"}
         self.assertEqual(colors(jf), ["#00ffff", "#ff2020", "#ffeedd"])
         self.assertEqual(colors(jf, {"playing.title": "#123456"})[1], "#123456")          # one picked by hand wins

@@ -169,7 +169,7 @@ class Home(unittest.TestCase):
             t += dt.timedelta(seconds=min(10, signholiday.wake(t, 10) or 10))
             looks.append((t - year).total_seconds())
         self.assertTrue(any(0 <= x < .2 for x in looks))                  # on the stroke
-        n = ticker.Now([("white", "11:59 PM")], [], None, {"settings": {}}, ticker.settings(None), None)
+        n = ticker.Now([("white", "11:59 PM")], [], {"settings": {}}, ticker.settings(None), None)
         for off, want in ((None, "party"), ({"settings": {"holidays": {"newyear": False}}}, "clock")):
             n.conf = ticker.settings(off)
             pick, _, _ = ticker.choose(n, at(5), ticker.Director())
@@ -335,7 +335,7 @@ class Home(unittest.TestCase):
         for sign, pixoo in ((True, True), (True, False), (False, True), (False, False)):
             conf = ticker.settings({"settings": {"festive": {"sign": sign, "pixoo": pixoo}}})
             self.assertEqual((conf["sign_days"]["newyear"], conf["pixoo_days"]["newyear"]), (sign, pixoo))
-            n = ticker.Now([], [], None, {}, conf, None)
+            n = ticker.Now([], [], {}, conf, None)
             told = ticker.companion(("clock", "11:59"), n, eve.timestamp())
             self.assertEqual((told["party"], bool(told["timer"])), (pixoo, pixoo))
 
@@ -471,7 +471,7 @@ class Home(unittest.TestCase):
         self.assertNotIn("news", {n for n, _, _ in ticker.cards(state, None, None, NOW, sign=old)})
         # A reminder at night waits for morning; the card has its own turn by day.
         d, night = ticker.Director(), NOW.replace(hour=2)
-        key = lambda t: d.pick(t, [("white", "x")], [("chore 1", [("white", "T")], "1")], None)[0][0]
+        key = lambda t: d.pick(t, [("white", "x")], [("chore 1", [("white", "T")], "1")])[0][0]
         self.assertEqual([key(night), key(night + dt.timedelta(seconds=10))], ["clock", "clock"])
 
 

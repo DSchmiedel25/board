@@ -17,7 +17,7 @@ WEEK = "When there's a race within a week."
 SCREENS = {"services": "When something's down, or Uptime Kuma doesn't answer.",
            "pi": "When it's hot, low on power or space, or has lost the internet.",
            "flag": "When one of the tracks has a race within a week.", "nascar": WEEK, "podium": WEEK, "pihole": "When its blocking is paused."}
-CARDS = {"pihole": SCREENS["pihole"], "nascar": WEEK, "dirt": "When one of the tracks has a race within a week."}
+CARDS = {"pihole": SCREENS["pihole"]}
 PICKS = (("needed", "When needed"), ("always", "Always"))
 
 
@@ -82,6 +82,4 @@ def screen(name, dirt, wx, now):
 def card(name, state, now):
     """The same for a card on the sign, from state.json."""
     state = state or {}
-    return bool({"pihole": lambda: not (state.get("pihole") or {}).get("enabled", True),
-                 "nascar": lambda: nascar_soon(state.get("nascar"), now),
-                 "dirt": lambda: dirt_soon(state.get("dirt"), now)}.get(name, lambda: True)())
+    return bool({"pihole": lambda: not (state.get("pihole") or {}).get("enabled", True)}.get(name, lambda: True)())

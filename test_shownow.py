@@ -157,9 +157,10 @@ class Asking(_Base):
 
     def test_the_page(self):
         page = self.page()
-        self.assertEqual(page.count("<option data-card="), len(control._signpage.QUIET) + 2)
+        self.assertEqual(page.count("<option data-card="), len(control._signpage.QUIET) + 5)          # the clock, and four only the Pixoo has
         self.assertIn('<option data-card="now" data-px="weather">', page)
         self.assertIn('<option data-card="stocks" data-px="">', page)
+        self.assertIn('<option data-card="" data-px="nascar">Next NASCAR race', page)
 
 
 for _name in [n for n in dir(_Base) if n.startswith("test_")]:

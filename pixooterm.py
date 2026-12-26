@@ -85,7 +85,8 @@ def name(code, dark):
 
 
 def warmth(t):
-    return CYAN if t <= 32 else GREEN if t <= 65 else YELLOW if t <= 80 else ORANGE if t <= 90 else RED
+    """The same steps as the sign's."""
+    return CYAN if t <= 32 else BLUE if t < 50 else GREEN if t < 80 else ORANGE if t <= 90 else RED
 
 
 def _visitor(img, what, t, seed, theme):

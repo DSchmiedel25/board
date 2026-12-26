@@ -138,7 +138,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `ticker.py` | Clock and info ticker on the Bluetooth LED sign |
 | `signlink.py` / `signfont.py` | Talks to the sign; also puts any text on it |
 | `signpage.py` | The panel's `/sign` page: everything the sign can be told |
-| `guest.py` | Messages and photos from people with a private link, reachable from outside |
+| `guest.py` | Messages, photos and short clips from people with a private link, reachable from outside |
 | `guestphotos.py` | Guests' photos for the Pixoo, in `guest_photos/`, deleted after a day unless kept |
 | `needed.py` | What has to be going on before some screens and cards bother showing |
 | `modules.py` | One row on the settings page for each thing the displays show, with a switch and a picture for each |

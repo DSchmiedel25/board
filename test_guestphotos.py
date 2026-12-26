@@ -109,6 +109,25 @@ class GuestPhotos(unittest.TestCase):
             self.assertIn("didn't come through", self.send(bad)[0])
         self.assertEqual(len(gp.paths()), 1)
 
+    def test_a_clip(self):
+        shades = [(i * 4, 10, 200) for i in range(20)] + [(76, 10, 200)] * 3 + [(0, 250, 0)]
+        dots = lambda colors: b"".join(bytes(c) * (64 * 64) for c in colors)
+        clip = lambda blob, at=0: guest.send_photo(self.token, blob, self.now + at, clip=True)
+        self.assertEqual(clip(dots(shades)), ("", "Sent! It will be up soon."))
+        name, = gp.listing(gp.SHOWN, self.now)
+        self.assertEqual(gp.about(gp.SHOWN, name), ("Sam", int(self.now)))
+        frames, step = board.open_photo(gp.path(gp.SHOWN, name))
+        self.assertEqual(([f.getpixel((9, 9)) for f in frames], step), (shades, 125))   # stills in it keep their time
+        self.assertEqual(gp.paths(self.now + gp.KEPT + 1), [])                          # a day, like a photo
+        for bad in (b"", b"hello", dots(shades)[:-1], dots(shades[:1]), dots([(1, 2, 3)] * 61), png()):
+            self.assertIn("clip didn't come through", clip(bad, 5)[0])
+        self.assertTrue(self.send(dots(shades[:2]))[0])                                 # and not as a photo
+        guest.set_rules("Sam", photos="ask")
+        self.assertIn("quick look", clip(dots(shades), 6)[1])
+        self.assertEqual((len(gp.listing(gp.WAITING, self.now + 6)), board.photo_list()), (1, []))
+        guest.set_rules("Sam", photos="off")
+        self.assertIn("can't send", clip(dots(shades), 7)[0])
+
     def test_a_new_one_is_next(self):
         os.mkdir(os.path.join(self.dir, "photos"))
         for n in "abc":
@@ -145,6 +164,10 @@ class GuestPhotos(unittest.TestCase):
                 self.assertEqual((code, json.loads(body)["ok"]), (400, False))
                 self.assertEqual(ask("POST", at, b"x" * (gp.MAX_BYTES + 1))[0], 413)
                 self.assertEqual(ask("GET", at)[0], 404)
+                film = "/%s/clip" % self.token
+                self.assertEqual(ask("POST", film, b"x" * (gp.MAX_CLIP + 1))[0], 413)
+                self.assertEqual(ask("POST", film, b"junk")[0], 400)
+                self.assertEqual(ask("GET", film)[0], 404)
                 self.assertEqual(ask("POST", "/" + "A" * 32 + "/photo", png())[0], 404)
                 name, = gp.listing(gp.SHOWN)
                 self.assertEqual(ask("GET", "/guestphoto/shown/" + name)[0], 404)      # not from outside

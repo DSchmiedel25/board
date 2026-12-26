@@ -959,10 +959,10 @@ fieldset+.hint{margin-top:12px}
 {{PREVIEW}}<button>Send to sign</button></form></section>
 <section id="s_photos"><h2>Photos</h2>
 <p class="hint">For the Pixoo and the wall board. Tap one to show it now.</p>{{PHOTOS}}</section>
-<section><h2>Photos from guests</h2>
+<section><h2>Photos and clips from guests</h2>
 <p class="hint">Deleted after 24 hours unless you keep them.</p>{{GUESTSHOTS}}</section>
 <section><details id="d_guests"><summary><h2>Guest links</h2></summary>
-<p class="hint">Lets someone send messages and photos from anywhere, and nothing else. Anyone who has the link can use it.</p>{{GUESTS}}
+<p class="hint">Lets someone send messages, photos and short videos from anywhere, and nothing else. Anyone who has the link can use it.</p>{{GUESTS}}
 <form method="post" action="/sign">
 <input type="hidden" name="do" value="guest">
 <label class="f" for="guest">Their name</label>
@@ -1277,7 +1277,7 @@ def _guests():
         if ends:
             when = dt.datetime.fromtimestamp(ends).strftime("%b %-d, %-I:%M %p")
             choices = (("keep", ("Ended " if over else "") + when),) + ENDS
-        limits = (select("photos", "Photos for the Pixoo", PHOTOS, can["photos"])
+        limits = (select("photos", "Photos and videos for the Pixoo", PHOTOS, can["photos"])
                   + select("gap", "Wait between sends", GAPS, can["gap"])
                   + select("daily", "Most sends", DAILY, can["daily"])
                   + select("per", "Counted per", (("hour", "Hour"), ("day", "Day")), can["per"])

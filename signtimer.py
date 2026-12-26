@@ -14,7 +14,7 @@ MOST, MAX_NAME, MAX_MINUTES = 3, 9, 600
 DONE_FOR = 120                        # seconds it flashes when it's up
 LAST = 60                             # seconds left when it takes over
 FLASH = 5
-COLOR = "orange"
+COLOR = "yellow"                      # as on the Pixoo, near enough
 
 
 def live(sign, ts):

@@ -44,12 +44,11 @@ class Needed(unittest.TestCase):
             self.assertTrue(show(name))                                          # these have rules of their own
 
     def test_cards(self):
-        state = {"generated": NOW.isoformat(), "pihole": {"total": 9, "pct": 20, "enabled": True},
-                 "nascar": {"rows": [{"label": "CUP", "date": "Sun Feb 14", "time": "2:30 PM"}]}}
+        state = {"generated": NOW.isoformat(), "pihole": {"total": 9, "pct": 20, "enabled": True}}
         every = {k: True for k, _, _ in ticker.CARDS}
         names = lambda st, **kw: [c[0] for c in ticker.cards(st, None, None, NOW, conf={**ticker.settings(None), "cards": every, **kw})]
-        self.assertFalse({"pihole", "nascar"} & set(names(state)))
-        self.assertLessEqual({"pihole", "nascar"}, set(names(state, always=["pihole", "nascar"])))
+        self.assertFalse({"pihole"} & set(names(state)))
+        self.assertLessEqual({"pihole"}, set(names(state, always=["pihole"])))
         self.assertIn("pihole", names({**state, "pihole": {"total": 9, "enabled": False}}))
 
     def test_the_settings(self):
@@ -64,8 +63,8 @@ class Needed(unittest.TestCase):
             self.assertEqual(board.settings()["always"], ["pi"])
             self.assertEqual(needed.update(["pi"], {}, needed.SCREENS), ["pi"])  # an older page says nothing about it
             self.assertEqual(signpage.page(pixoo=control.pixoo_parts()).count('form="pixoo" name="w_'), len(needed.SCREENS))
-            signpage.handle({"do": "settings", "w_dirt": "always"})
-            self.assertEqual(ticker.settings(signpage.load())["always"], ["dirt"])
+            signpage.handle({"do": "settings", "w_pihole": "always"})
+            self.assertEqual(ticker.settings(signpage.load())["always"], ["pihole"])
             self.assertEqual(signpage.page().count('name="w_'), len(needed.CARDS))
 
 

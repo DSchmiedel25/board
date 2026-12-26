@@ -13,7 +13,7 @@ WIDEST = 47                           # eight small letters
 LINE = (45, 45, 45)
 # Cards that can share, and whether they do unless told otherwise.
 CAN = {"weather": True, "watch": True, "freeze": False, "stocks": False,
-       "countdown": False, "nascar": False, "pihole": False}
+       "countdown": False, "pihole": False}
 # What an alert is about, short enough to sit over the word WATCH.
 SHORT = (("THUNDERSTORM", "STORM"), ("WINTER WEATHER", "WINTER"), ("WINTER", "SNOW"),
          ("SNOW", "SNOW"), ("BLIZZARD", "SNOW"), ("ICE", "ICE"), ("FREEZING", "ICE"),

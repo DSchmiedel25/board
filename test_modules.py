@@ -60,16 +60,16 @@ class Modules(unittest.TestCase):
     def test_colors_are_in_view(self):
         """Under each of the sign's pictures, not in what opens under the name."""
         with open(signpage.SIGN, "w") as f:
-            json.dump({"settings": {"colors": {"nascar.days": "#ff00ff"}}}, f)
+            json.dump({"settings": {"colors": {"pihole.label": "#ff00ff"}}}, f)
         page = self.page()
         for row in page.split('<li ')[1:]:
             self.assertNotIn("data-slot", row.partition('<div class="more"')[2].partition("</li>")[0])
         for slot in ticker.SLOTS:
             for want in ('data-slot="%s"', 'data-dot="%s"', 'name="k_%s"'):
                 self.assertEqual(page.count(want % slot), 1, want % slot)
-        self.assertIn('data-dot="nascar.days" style="background:#ff00ff"', page)
+        self.assertIn('data-dot="pihole.label" style="background:#ff00ff"', page)
         self.assertIn('data-dot="now.temp" style="background:none"', page)                # automatic
-        self.assertIn('data-dot="pihole.text" style="background:#00ff00"', page)
+        self.assertIn('data-dot="pihole.text" style="background:#ffffff"', page)
         tags = page.partition("<script>")[0]
         self.assertEqual(tags.count("data-auto="), tags.count("data-auto"))               # the Pixoo's sliders' own
 
@@ -78,7 +78,7 @@ class Modules(unittest.TestCase):
         names = [m[0] for m in modules.in_order(cards, screens)]
         self.assertEqual(sorted(names), sorted(m[0] for m in modules.MODULES))
         self.assertEqual(names[0], "weather")
-        self.assertEqual(names[names.index("photo") - 1], "race")            # as on the Pixoo
+        self.assertEqual(names[names.index("photo") - 1], "dirt")            # as on the Pixoo
         cards.remove("pihole")
         self.assertEqual(modules.in_order(["pihole"] + cards, screens)[0][0], "pihole")
         self.assertEqual(modules.in_order(cards + ["pihole"], ["photo"] + [s for s in screens if s != "photo"])[0][0], "photo")

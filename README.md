@@ -257,6 +257,25 @@ module, not the drawing code.
 - If the kiosk page comes up blank, check `http://localhost/data/next.json`
   loads on the Pi first. A 404 there means the cron job hasn't run yet.
 
+### Colors on the sign
+
+The usual ones, from the top of `ticker.py`. Any can be changed under Colors on the Modules tab.
+
+| Color | Means |
+|---|---|
+| White | The words themselves |
+| Red | Something's wrong, or a stock fell |
+| Orange | Needs a look, or it's hot (80 and up) |
+| Yellow | For you to do or watch out for: reminders, timers, weather watches |
+| Green | Good, or mild out (50 to 79) |
+| Blue | Cold (33 to 49), and rain |
+| Icy blue | Freezing and below |
+| Pink | Counting down to something |
+| Teal | Pi-hole |
+| Violet | Who a message is from |
+
+Now playing uses the poster's colors, and a holiday its own. Racing is only on the Pixoo.
+
 ### Pixoo scrolling race order
 
 The `podium` screen now uses the full field for Cup, Xfinity and Trucks for running order, finishing

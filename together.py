@@ -17,13 +17,13 @@ MODES = (("photos", "Match the sign, photos in between"),
          ("off", "On its own"))
 
 # What can cut in on what: lower wins.
-WARNING, OUTAGE, RACE, TIMER, MATCH, FILL = range(6)
+WARNING, OUTAGE, TIMER, MATCH, FILL = range(5)
 
 SCREENS = [
-    ("flag",     "DirtCheck",   "Albany-Saratoga, Lebanon Valley, Fonda"),
     ("weather",  "Weather",     "Now and the three-day forecast"),
     ("nascar",   "NASCAR",      "Next race for Cup, Xfinity and Trucks"),
     ("podium",   "Race field",  "Live order, grids and finishes"),
+    ("flag",     "DirtCheck",   "Albany-Saratoga, Lebanon Valley, Fonda"),
     ("photo",    "Photos",      "Your uploads, one per turn"),
     ("services", "Services",    "What's up and what's down"),
     ("jellyfin", "Now playing", "Only while something is streaming"),
@@ -35,22 +35,19 @@ SCREENS = [
 ]
 WHOSE = [("mine", "My photos and clips"), ("guests", "Guest photos and clips")]      # each can be left out of Photos
 STARTS_OFF = {"pihole"}               # until somebody switches them on
-RANK = {"warning": WARNING, "outage": OUTAGE, "race": RACE}
+RANK = {"warning": WARNING, "outage": OUTAGE}
 # Sign card -> [Pixoo screen, seconds] until the owner picks others. "" means
 # no match, so photos. "alert" is what the sign is saying, large, and "message"
 # is what somebody sent, with their name.
-USUAL = {"warning": ["alert", 60], "outage": ["services", 30], "race": ["podium", 30],
+USUAL = {"warning": ["alert", 60], "outage": ["services", 30],
          "soon": ["alert", 30], "watch": ["alert", 30], "now": ["weather", 20],
          "weather": ["weather", 20], "weather 2": ["weather", 20], "freeze": ["weather", 20],
-         "playing": ["jellyfin", 20], "nascar": ["nascar", 20], "dirt": ["flag", 20],
+         "playing": ["jellyfin", 20],
          "chore": ["agenda", 30], "pi": ["pi", 30], "holiday": ["holiday", 30],
          "power": ["power", 30], "pihole": ["pihole", 20], "message": ["message", 30]}
 ALERTS = ("warning", "watch", "soon")
 SAYS = ("alert", "message")           # screens made of the sign's own words
 SECONDS = (10, 20, 30, 45, 60, 90, 120)
-# The sign's cards come and go, so each showing counts as new. A race is one
-# long showing, so it comes back this often, and at once for a new flag.
-AGAIN = {"race": 300}
 ALSO = 600                            # and an alert that's only for the Pixoo, this often
 
 
@@ -140,7 +137,7 @@ class Partner:
         """(rank, steps, id) for something not matched yet, or None."""
         doc = self.look(ts) or {}
         for card in doc.get("cards") or []:
-            rank, again = RANK.get(card, MATCH), AGAIN.get(card)
+            rank = RANK.get(card, MATCH)
             name, secs = (doc.get("match") or {}).get(card) or ("", 0)
             words = doc.get("words")
             words = (words.get(card) or []) if isinstance(words, dict) else []
@@ -149,7 +146,7 @@ class Partner:
             else:
                 steps = [(name, secs, rank)] if name and can(name) else []
             key = "%s %s" % (card, doc.get("id"))
-            if steps and (key not in self.had or again and ts - self.had[key] >= again):
+            if steps and key not in self.had:
                 return rank, steps, key, words
         for card, secs, words in doc.get("also") or []:
             key, rank = "also %s %s" % (card, words), RANK.get(card, MATCH)

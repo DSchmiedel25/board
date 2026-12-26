@@ -23,9 +23,9 @@ MODULES = [
     ("countdown", "Countdowns", ("countdown",), ""),
     ("services", "Services at home", ("outage",), "services"),
     ("pi", "Pi health", ("pi",), "pi"),
-    ("race", "Live NASCAR race", ("race",), "podium"),
-    ("nascar", "Next NASCAR race", ("nascar",), "nascar"),
-    ("dirt", "Dirt tracks", ("dirt",), "flag"),
+    ("race", "Live NASCAR race", (), "podium"),
+    ("nascar", "Next NASCAR race", (), "nascar"),
+    ("dirt", "Dirt tracks", (), "flag"),
     ("holiday", "Holidays", ("holiday",), "holiday"),
     ("photo", "Photos", (), "photo"),
     ("stocks", "Biggest stock movers", ("stocks",), ""),
@@ -37,11 +37,10 @@ def in_order(cards, screens):
     """The modules, by where their first card is. One with no cards follows
     whatever it follows on the Pixoo."""
     out = sorted((m for m in MODULES if m[2]), key=lambda m: min(cards.index(c) for c in m[2]))
-    for m in MODULES:
-        if not m[2]:
-            before = screens[:screens.index(m[3])] if m[3] in screens else []
-            at = [i for i, o in enumerate(out) if before and o[3] == before[-1]]
-            out.insert(at[0] + 1 if at else 0 if m[3] in screens else len(out), m)
+    where = lambda m: screens.index(m[3]) if m[3] in screens else len(screens)
+    for m in sorted((m for m in MODULES if not m[2]), key=where):
+        before = [o for o in out if o[3] in screens[:where(m)]]
+        out.insert(len(out) if m[3] not in screens else out.index(max(before, key=where)) + 1 if before else 0, m)
     return out
 
 
@@ -81,6 +80,10 @@ def few(sides):
 
 def nothing(words):
     return '<div class="side px"><p class="cap">Pixoo</p><small class="none">%s</small></div>' % html.escape(words)
+
+
+def absent():
+    return '<div class="side"><p class="cap">Sign</p><small class="none">Not on the sign.</small></div>'
 
 
 def row(key, name, cards, screen, sign, pixoo, more):

@@ -388,9 +388,6 @@ QUIET = {
     "stocks": "Example. No stock data yet.",
     "countdown": "Example. No countdowns yet.",
     "outage": "Example. Everything is up.",
-    "race": "Example. Shows during a race.",
-    "nascar": "Example. No race scheduled.",
-    "dirt": "Example. No dirt races coming up.",
     "pihole": "Example. No Pi-hole data.",
     "power": "Example. The risk is low right now.",
     "chore": "Example. Nothing due right now.",
@@ -1179,11 +1176,11 @@ def _settings(d, sides, pixoo_order):
             ' data-says="%s" data-to="%s"' % (",".join(cards), screen)), about)
     rows = ""
     for key, name, cards, screen in modules.in_order(conf["order"], pixoo_order):
-        cards = sorted(cards, key=conf["order"].index)
+        cards = sorted(cards, key=conf["order"].index)      # none for what's only on the Pixoo
         many = len(cards) > 1
         left = ('<p class="cap">Sign</p>' if many else "") + modules.few([modules.sign_side(
             c, words[c] if many else "Sign", words[c], conf["cards"][c], QUIET[c],
-            backon.note("c_" + c, conf["back"].get(c)) + inks(c)) for c in cards])
+            backon.note("c_" + c, conf["back"].get(c)) + inks(c)) for c in cards]) or modules.absent()
         more = ("<h4>On the sign</h4>" if many else "") + "".join(settings_of(c, many) for c in cards)
         if screen in together.SAYS:
             right = follows(cards, screen, name)
@@ -1209,7 +1206,7 @@ def _settings(d, sides, pixoo_order):
         + '<label class="tog"><span>Messages from guests<small>The switch for everyone. Each person has their own under Guest links.</small></span>'
         '<input type="checkbox" name="guests"%s></label>' % (" checked" if conf["guests"] else "")) + rows
     screen_of = {c: m[3] for m in modules.MODULES for c in m[2]}
-    now_list = [("Clock", "clock", "")] + [(words[k], k, screen_of[k]) for k in conf["order"]] + [("Photos", "", "photo")]
+    now_list = [("Clock", "clock", "")] + [(words[k], k, screen_of[k]) for k in conf["order"]] + [(m[1], "", m[3]) for m in modules.MODULES if not m[2]]
     return (("SHOWNOW", "".join('<option data-card="%s" data-px="%s">%s</option>' % (card, screen, html.escape(label))
                                 for label, card, screen in now_list)), ("CARDS", rows), ("ORDER", ",".join(conf["order"])), ("PIXOO", select("pixoo", "", together.MODES, conf["pixoo"])),
             ("FESTIVE", "".join(

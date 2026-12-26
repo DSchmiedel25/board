@@ -86,10 +86,12 @@ def _screens(look):
         finally:
             pixoomodern.LOOK.update(held)
 
-    def jellyfin():
+    def playing():
+        import jellyfin
         bath = board.fetch_jellyfin()
         on = bool(bath.get("playing"))
-        return draw("jellyfin", b=bath if on else {**board.DEMO_JF, "title": "Movie title", "sub": "2024", "user": ""}), not on
+        return draw("jellyfin", b=bath if on else {**board.DEMO_JF, "title": "Movie title", "sub": "2024", "user": "",
+                                                    "art": jellyfin.lay_out(jellyfin.example(), clear=50, left=2)}), not on
 
     def photo():
         shots = board.photo_list() or board.photo_list(("mine", "guests"))      # a picture to go by, even if they're off
@@ -102,7 +104,7 @@ def _screens(look):
     risk = {"level": 1, "start": now + dt.timedelta(hours=9), "end": now + dt.timedelta(hours=20), "why": ["wind"], "gust": 50}
     words, mine = _alert(now), said(signpage.load(), now.timestamp())
     return {
-        "weather": weather, "jellyfin": jellyfin, "photo": photo,
+        "weather": weather, "jellyfin": playing, "photo": photo,
         "flag": lambda: pick(dirt.get("rows"), "flag", lambda: draw("flag", {**board.DEMO_DIRT, "status": "OK", "rows": [
             {**r, "date": now.date().isoformat()} for r in board.DEMO_DIRT["rows"]]})),
         "nascar": lambda: pick(nc.get("rows"), "nascar", lambda: draw("nascar", w=race())),

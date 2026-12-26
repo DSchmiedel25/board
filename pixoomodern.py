@@ -465,21 +465,35 @@ def services(b, dirt, bath, wx, phase=0):
 
 
 def jellyfin(b, dirt, bath, wx, phase=0):
-    art = bath.get("art")
+    """The whole poster with nothing over it. Words go beside and under it."""
+    art, name = bath.get("art"), str(bath.get("title") or "Jellyfin")
     if art is not None:
         img = art.convert("RGB").resize((64, 64)).copy()
-        shade = Image.new("L", (64, 64), 0)
-        for y in range(30, 64):
-            ImageDraw.Draw(shade).line([0, y, 63, y], fill=min(235, (y - 30) * 11))
-        img.paste((6, 8, 18), (0, 0), shade)
-    else:
-        img = back("purple")
-        with Shapes(img) as s:
-            s.dot(32, 21, 13, (*PURPLE, 60))
-            s.dot(32, 21, 10, PURPLE)
-            s.shape([(29, 15.6), (29, 26.4), (37.6, 21)], WHITE)
+        x = art.info.get("art", 33) + 6
+        img.paste(blend(img.resize((1, 1)).getpixel((0, 0)), (6, 8, 18), .75), (0, 50, 64, 64))
+        beside, y = str(bath.get("sub") or ""), 10
+        if m := re.match(r"(S\d+)(E\d+)", beside):          # S2 over E4, as large as they go
+            for part in m.groups():
+                heading(img, x, y, part, 63 - x)
+                y += 12
+        elif beside:
+            heading(img, x, y, beside, 63 - x)
+        if bath.get("paused"):
+            with Shapes(img) as s:
+                for at in (x + 1, x + 7):
+                    s.pill(at, 36, at + 3, 46, WHITE, 0)
+        slide(img, name, 3, 61, 59, 10, WHITE, phase, True)
+        if bath.get("pct") is not None:
+            with Shapes(img) as s:
+                s.bar(3, 61, 62.6, bath["pct"] / 100, DIM if bath.get("paused") else WHITE, 1.4, (255, 255, 255, 60))
+        return img
+    img = back("purple")
+    with Shapes(img) as s:
+        s.dot(32, 21, 13, (*PURPLE, 60))
+        s.dot(32, 21, 10, PURPLE)
+        s.shape([(29, 15.6), (29, 26.4), (37.6, 21)], WHITE)
     sub = "  ".join(x for x in (bath.get("sub"), "paused" if bath.get("paused") else "") if x)
-    slide(img, str(bath.get("title") or "Jellyfin"), 3, 61, 49 if sub else 56, 10, WHITE, phase, True)
+    slide(img, name, 3, 61, 49 if sub else 56, 10, WHITE, phase, True)
     if sub:
         write(img, 3, 58, fit(sub, 58, 9), 9, (200, 208, 226))
     if bath.get("pct") is not None:

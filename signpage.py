@@ -857,7 +857,7 @@ canvas[data-card]{display:block;width:100%;margin-top:10px;border-radius:8px;bor
 .ink label{flex:1;display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
 .ink small{display:block;color:var(--slate);font-size:14px}
 input[type=color]{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:36px;padding:0;border:2px solid var(--rail);border-radius:9px;background:none;cursor:pointer}
-input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}.ink:has(button[hidden]) [data-hollow]{border-style:dashed;border-color:var(--slate)}.ink:has(button[hidden]) [data-hollow]::-webkit-color-swatch{opacity:0}
 .chips .own span input{position:static;opacity:1;width:32px;height:28px}
 .hours{display:flex;gap:12px;margin:8px 0 12px}.hours label{flex:1;min-width:0;color:var(--slate);font-size:15px}.hours input{margin-top:6px;-webkit-appearance:none;appearance:none}
 .sl{margin-bottom:14px}.sl div{display:flex;justify-content:space-between;gap:12px}
@@ -1141,7 +1141,7 @@ def _settings(d, sides, pixoo_order):
                     '<span>%s%s</span></label><button type="button" class="quiet"%s>Reset</button>'
                     '<input type="hidden" id="k_%s" name="k_%s" value="%s"></div>' % (
                         slot, plain, "" if usual else " data-hollow", picked or plain, label,
-                        "" if usual else "<small>Automatic</small>",
+                        "" if usual else "<small>%s</small>" % ("From the poster" if card == "playing" else "Automatic"),
                         "" if picked else " hidden", slot, slot, picked))
         return '<details class="inks"><summary><span>Colors</span>%s</summary>%s</details>' % (dots, out) if out else ""
     words = {k: label for k, label, _ in ticker.CARDS}

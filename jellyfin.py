@@ -14,6 +14,7 @@ Counts barely move; sessions move by the second. They're cached separately
 for that reason — see COUNTS_TTL.
 """
 
+import colorsys
 import io
 import time
 
@@ -60,7 +61,25 @@ def counts(base, key, now=None):
         return cached          # last good numbers beat zeros
 
 
-def poster(base, key, item_id, size=64, clear=None):
+def lay_out(src, size=64, clear=None, left=None):
+    """See poster(). left puts the picture at that edge, no wider than 37, with
+    room for words beside it."""
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+    clear = size if clear is None else clear
+    back = ImageOps.fit(src, (size, size), Image.LANCZOS)
+    back = back.filter(ImageFilter.GaussianBlur(size // 14 or 1))
+    back = ImageEnhance.Brightness(back).enhance(0.45)
+    back = ImageEnhance.Color(back).enhance(1.35)
+
+    front = src.copy()
+    front.thumbnail((size if left is None else 37, clear), Image.LANCZOS)
+    back.paste(front, ((size - front.width) // 2 if left is None else left,
+                       (clear - front.height) // 2))
+    back.info["art"] = front.width        # so words can start after it
+    return back
+
+
+def poster(base, key, item_id, size=64, clear=None, left=None):
     """The whole poster, fitted, on a blurred fill of itself.
 
     Asking Jellyfin for a square crop of a 2:3 poster throws away the top and
@@ -81,32 +100,89 @@ def poster(base, key, item_id, size=64, clear=None):
     if not item_id:
         return None
     cid, cimg = _art_cache
-    if cid == (item_id, size, clear):
+    if cid == (item_id, size, clear, left):
         return cimg
 
     try:
-        from PIL import Image, ImageFilter, ImageEnhance, ImageOps
+        from PIL import Image
         # bigger than needed, then downscaled here — Jellyfin's own tiny
         # resize is soft, and LANCZOS on a larger source is much sharper
         raw = _get(base, key,
                    "/Items/%s/Images/Primary?maxWidth=300&quality=92"
                    % item_id, raw=True)
-        src = Image.open(io.BytesIO(raw)).convert("RGB")
-
-        back = ImageOps.fit(src, (size, size), Image.LANCZOS)
-        back = back.filter(ImageFilter.GaussianBlur(size // 14 or 1))
-        back = ImageEnhance.Brightness(back).enhance(0.45)
-        back = ImageEnhance.Color(back).enhance(1.35)
-
-        front = src.copy()
-        front.thumbnail((size, clear), Image.LANCZOS)
-        back.paste(front, ((size - front.width) // 2,
-                           (clear - front.height) // 2))
-        img = back
+        img = lay_out(Image.open(io.BytesIO(raw)).convert("RGB"), size, clear, left)
     except Exception:
         img = None
 
-    _art_cache = ((item_id, size, clear), img)
+    _art_cache = ((item_id, size, clear, left), img)
+    return img
+
+
+# ---------------------------------------------------------------- the sign's colors
+
+_inks_cache = (None, None, 0.0)            # (item_id, colors, when asked)
+INKS_AGAIN = 60                           # seconds before asking again for one that didn't come
+
+
+def _lit(h, s, v):
+    """A poster's color as lights can show it: full brightness, and dark blues
+    and purples lifted until they can be read."""
+    rgb = [c * 255 for c in colorsys.hsv_to_rgb(h, s, 1)]
+    glow = .299 * rgb[0] + .587 * rgb[1] + .114 * rgb[2]
+    if glow < 95:
+        up = (95 - glow) / (255 - glow)
+        rgb = [c + (255 - c) * up for c in rgb]
+    return "#%02x%02x%02x" % tuple(round(c) for c in rgb)
+
+
+def colors_of(img):
+    """{"title": its main color, "label": a different one, "sub": its lightest}."""
+    small = img.convert("RGB").resize((48, 72)).quantize(colors=16, method=2).convert("RGB")
+    found = []
+    for n, rgb in small.getcolors(48 * 72):
+        h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+        found.append((s ** 1.5 * (.35 + n / (48 * 72)) * (.4 + v), h, s, v))
+    vivid = sorted((c for c in found if c[2] >= .25 and c[3] >= .2), reverse=True)
+    _, h, s, _ = max(found, key=lambda c: c[3] * (1 - c[2] * .6))
+    light = _lit(h, min(s, .3), 1)
+    if not vivid:                         # black and white
+        return {"title": "#ffffff", "label": light, "sub": light}
+    main = vivid[0]
+    apart = lambda c: min(abs(c[1] - main[1]), 1 - abs(c[1] - main[1]))
+    other = next((c for c in vivid if apart(c) >= .1), None)
+    boost = lambda c: _lit(c[1], min(1, max(.55, c[2] * 1.15)), 1)
+    return {"title": boost(main), "label": boost(other) if other else light, "sub": light}
+
+
+def inks(base, key, item_id, now=None):
+    """colors_of() for something's poster, or None if it has none."""
+    global _inks_cache
+    now = now or time.time()
+    if not item_id:
+        return None
+    was, got, at = _inks_cache
+    if was == item_id and (got or 0 <= now - at < INKS_AGAIN):
+        return got
+    try:
+        from PIL import Image
+        got = colors_of(Image.open(io.BytesIO(_get(
+            base, key, "/Items/%s/Images/Primary?maxWidth=120&quality=92" % item_id, raw=True))))
+    except Exception:
+        got = None
+    _inks_cache = (item_id, got, now)
+    return got
+
+
+def example():
+    """A made-up poster, for the settings page when nothing is playing."""
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (300, 450))
+    d = ImageDraw.Draw(img)
+    for y in range(450):
+        t = y / 449
+        d.line([0, y, 299, y], fill=tuple(round(a + (b - a) * t) for a, b in zip((60, 20, 110), (245, 110, 40))))
+    d.ellipse([80, 110, 220, 250], fill=(255, 208, 80))
+    d.polygon([(0, 330), (95, 215), (170, 320), (235, 240), (300, 330), (300, 450), (0, 450)], fill=(40, 16, 60))
     return img
 
 

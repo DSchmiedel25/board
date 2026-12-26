@@ -324,13 +324,19 @@ def save_photo_anim(name, path):
     vf = ("fps=%d,scale=64:64:force_original_aspect_ratio=increase,"
           "crop=64:64,split[s0][s1];[s0]palettegen=max_colors=64[p];"
           "[s1][p]paletteuse" % PIXOO_ANIM_FPS)
-    subprocess.run([
-        "ffmpeg", "-y", "-i", path,
-        "-t", str(PIXOO_ANIM_MAX_SEC),
-        "-vf", vf,
-        "-loop", "0",
-        out,
-    ], capture_output=True, timeout=60, check=True)
+    try:
+        subprocess.run([
+            # Before -i, so it stops reading there. After it, picking the colors
+            # meant decoding a long video to the end, which a Pi can't do in time.
+            "ffmpeg", "-y", "-t", str(PIXOO_ANIM_MAX_SEC), "-i", path,
+            "-vf", vf,
+            "-loop", "0",
+            out,
+        ], capture_output=True, timeout=180, check=True)
+    except Exception:
+        if os.path.exists(out):
+            os.remove(out)                # half a clip is worse than none
+        raise
     return out
 
 
@@ -479,12 +485,13 @@ photoEditor({
       const fd = new FormData();
       clips.forEach(f => fd.append("pic", f));
       try{
-        await fetch("/upload", {method: "POST", body: fd});
-        st.textContent = "Clips added";
+        const r = await fetch("/upload", {method: "POST", body: fd});
+        if (r.ok){ st.textContent = clips.length === 1 ? "Clip added" : "Clips added"; if (!rest.length) location.reload(); }
+        else st.textContent = (new DOMParser().parseFromString(await r.text(), "text/html").querySelector(".err") || {}).textContent
+          || "That didn't upload. Try a shorter clip.";
       }catch(e){
-        st.textContent = "Clip upload failed";
+        st.textContent = "Can't reach the Pi. Try again.";
       }
-      if (!rest.length) location.reload();
     }
     return rest;
   },
@@ -850,12 +857,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._page("Upload too large or malformed")
                 return
             boundary = ctype.split("boundary=", 1)[1].strip().strip('"')
-            done, failed, tmp, parts = 0, 0, None, []
+            done, failed, wall_only, full, tmp, parts = 0, 0, 0, False, None, []
             try:
                 tmp, _got = stream_to_disk(self.rfile, n, UPLOAD_TMP)
                 parts = split_multipart_file(tmp, boundary)
                 for name, ppath in parts:
                     if len(photo_files()) >= MAX_PHOTOS:
+                        full = True
                         break
                     try:
                         # Stills get the fitted/blurred Pixoo tile. Animated
@@ -870,11 +878,15 @@ class Handler(BaseHTTPRequestHandler):
                         elif kind in ("gif", "video"):
                             try:
                                 save_photo_anim(name, ppath)
-                            except Exception:
-                                pass  # wall copy below still succeeds either way
+                            except Exception as e:
+                                print("clip for the Pixoo: %r" % e, flush=True)
+                                _wall.add(name, ppath)      # it may still do for the wall
+                                wall_only += 1
+                                continue
                         _wall.add(name, ppath)
                         done += 1
-                    except Exception:
+                    except Exception as e:
+                        print("upload: %r" % e, flush=True)
                         failed += 1      # a bad file shouldn't lose the rest
             finally:
                 for _n, p in parts:
@@ -887,8 +899,12 @@ class Handler(BaseHTTPRequestHandler):
                         os.remove(tmp)
                     except OSError:
                         pass
-            self._page("Added %d photo%s%s" % (done, "" if done == 1 else "s",
-                       ", %d failed" % failed if failed else ""))
+            wrong = [w for w in (
+                "%d couldn't be opened." % failed if failed else "",
+                "%d only went to the wall board. The Pixoo's copy didn't work." % wall_only if wall_only else "",
+                "You have %d already. Delete some first." % MAX_PHOTOS if full else "") if w]
+            said = "Added %d." % done if done or not wrong else ""
+            self._page("" if wrong else said, " ".join([said, *wrong]).strip() if wrong else "", 400 if wrong else 200)
             return
 
         if path == "/crop":

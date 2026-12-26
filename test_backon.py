@@ -48,10 +48,10 @@ class BackOn(unittest.TestCase):
                 patch.object(signpage, "DATA_DIR", tmp), patch.object(ticker, "DATA_DIR", tmp), \
                 patch.object(board, "DATA_DIR", tmp), patch.object(control, "DATA_DIR", tmp), \
                 patch.object(control, "STATE", os.path.join(tmp, "screens.json")):
-            self.assertEqual(signpage.handle({"do": "settings", "t_news": "60", "b_news": "1h", "t_weather 2": "60",
+            self.assertEqual(signpage.handle({"do": "settings", "t_countdown": "60", "b_countdown": "1h", "t_weather 2": "60",
                                               "b_weather 2": "am", "t_stocks": "60", "c_stocks": "on", "b_stocks": ""}), "")
             cards = lambda: ticker.settings(signpage.load())["cards"]
-            self.assertEqual([cards()[k] for k in ("news", "weather 2", "stocks", "now")], [False, False, True, True])
+            self.assertEqual([cards()[k] for k in ("countdown", "weather 2", "stocks", "now")], [False, False, True, True])
             page = signpage.page()
             self.assertIn("Back on ", page)
             self.assertIn('name="b_weather 2"', page)
@@ -64,7 +64,7 @@ class BackOn(unittest.TestCase):
             self.assertIn('name="b_flag"', signpage.page(pixoo=control.pixoo_parts()))
             soon = dt.datetime.now().timestamp() + 3700
             with patch.object(ticker.time, "time", lambda: soon):                   # one clock for them all
-                self.assertEqual([cards()[k] for k in ("news", "stocks")], [True, True])
+                self.assertEqual([cards()[k] for k in ("countdown", "stocks")], [True, True])
                 self.assertIn("flag", board.settings()["screens"] or board.SCREENS)
                 self.assertTrue(control.load()["screens"]["flag"])
             with open(os.path.join(tmp, "screens.json")) as f:

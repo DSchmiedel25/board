@@ -201,26 +201,6 @@ class Cards(Base):
         parts = ticker.watch_parts("SOME VERY LONG KIND OF THING WATCH", None, NOW)
         self.assertGreater(signlink.travel(parts), 96)            # scrolls instead
 
-    def test_news(self):
-        def one(title, now=NOW, age=0, more=(), source="AP"):
-            doc = {"ts": NOW.timestamp() - age, "items": [{"source": source, "title": title}, *more]}
-            return ticker.news_parts(doc, now)
-        self.assertEqual(text(one("Mayor\u2019s plan \u2014 it\u2019s \u201cdone\u201d")),
-                         "AP: MAYOR'S PLAN - IT'S \"DONE\"    ")
-        long = text(one("Word " * 60))
-        self.assertLessEqual(len(long), 100)
-        self.assertTrue(long.strip().endswith("WORD..."))
-        self.assertLessEqual(len(signlink.arrange(one("W" * 300))[1]), signlink.MAX_SHAPES)
-        self.assertEqual(one("Old", age=4 * 3600), [])
-        for bad in (None, {}, {"items": []}, {"ts": NOW.timestamp(), "items": [{}]}):
-            self.assertEqual(ticker.news_parts(bad, NOW), [])
-        more = [{"source": "B", "title": "Two"}, {"source": "C", "title": "Three"}]
-        seen = {text(one("One", NOW + dt.timedelta(minutes=m), more=more)) for m in range(3)}
-        self.assertEqual(len(seen), 3)
-        got = ticker.cards(state(), FORECAST, None, NOW, conf=ALL,
-                           news={"ts": NOW.timestamp(), "items": more})
-        self.assertIn(("news", None), [(n, news) for n, _, news in got])      # never interrupts
-
     def test_missing_everything(self):
         self.assertEqual([c[0] for c in ticker.cards(None, None, None, NOW, conf=ALL)], ["stale"])
 
@@ -358,8 +338,8 @@ class Settings(Base):
     def test_defaults_and_nonsense(self):
         s = ticker.settings(None)
         self.assertEqual([k for k, on in s["cards"].items() if on],
-                         ["now", "weather", "soon", "freeze", "warning", "watch", "power", "playing", "stocks", "news", "countdown", "outage",
-                          "agenda", "chore", "inside", "pi", "holiday"])
+                         ["now", "weather", "soon", "freeze", "warning", "watch", "power", "playing", "stocks", "countdown", "outage",
+                          "chore", "pi", "holiday"])
         bad = ticker.settings({"settings": {"day": 900, "night": "x", "clock": 0, "cards": None,
                                             "secs": {"now": 9999, "stocks": "x"}}})
         self.assertEqual((bad["day"], bad["night"], bad["clock"]), (100, 10, 10))
@@ -1185,14 +1165,12 @@ class Pages(Base):
         self.assertIsNone(signpages.turn([("white", "HI")]).frames)
 
     def test_chosen_per_card(self):
-        news = {"ts": NOW.timestamp(), "items": [{"source": "AP", "title": "word " * 14}]}
-        sign = {"settings": {"pages": {"news": True}, "scrolls": 2}}
-        for on in (sign, None):
-            got = {n: p for n, p, _ in ticker.cards(state(), FORECAST, None, NOW, sign=on, news=news, conf=ALL)}
-            self.assertEqual(bool(getattr(got["news"], "frames", None)), on is not None)
-            self.assertTrue(text(got["news"]).startswith("AP: WORD"))
-        conf = ticker.settings(sign)
-        parts = {n: p for n, p, _ in ticker.cards(state(), None, None, NOW, sign=sign, news=news, conf=ALL)}["news"]
+        on, now = {"settings": {"pages": {"playing": True}, "scrolls": 2}}, {**state(), "jellyfin": {"playing": True, "title": "word " * 14}}
+        for sign in (on, None):
+            got = {n: p for n, p, _ in ticker.cards(now, FORECAST, None, NOW, sign=sign, conf=ALL)}["playing"]
+            self.assertEqual(bool(getattr(got, "frames", None)), sign is not None)
+        conf = ticker.settings(on)
+        parts = {n: p for n, p, _ in ticker.cards(now, None, None, NOW, sign=on, conf=ALL)}["playing"]
         self.assertGreaterEqual(ticker.least(parts, conf), 2 * len(parts.frames) * 3)
         self.assertGreater(len(ticker.dim(parts)), 0)
         self.assertFalse(any(ticker.settings(None)["pages"].values()))
@@ -1331,13 +1309,13 @@ class Moving(Base):
             k: 10 for k, _, _ in ticker.CARDS}}}), []
         card = lambda n: (n, signlink.Picture([("white", n)], signlink.blank(96)), None)
         for i in range(120):                                      # one that comes and goes
-            deck = [card(n) for n in ("now", "news", "nascar", "pihole") + (("dirt",) if i % 4 < 2 else ())]
+            deck = [card(n) for n in ("now", "stocks", "nascar", "pihole") + (("dirt",) if i % 4 < 2 else ())]
             key, _, _ = d.pick(noon + dt.timedelta(seconds=10 * i), [("white", "x")], deck, None, conf=conf)
             if key[0] == "card" and (not seen or seen[-1] != key[1:]):
                 seen.append(key[1:])
         names = [n for n, _ in seen]
         for i in range(len(names) - 6):
-            self.assertLessEqual({"now", "news", "nascar", "pihole"}, set(names[i:i + 6]), names)
+            self.assertLessEqual({"now", "stocks", "nascar", "pihole"}, set(names[i:i + 6]), names)
 
     def test_moon_comes_out_at_sunset(self):
         utc = dt.timezone.utc

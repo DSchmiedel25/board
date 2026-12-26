@@ -157,8 +157,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signtimer.py` / `signrain.py` | Kitchen timers, and rain or a freeze on the way |
 | `signpages.py` | Long text as screens of two small lines instead of scrolling |
 | `signsplit.py` | Two smaller cards sharing the LED sign |
-| `agenda.py` | Reads your calendars for the sign and the Pixoo |
-| `signhome.py` | Sign cards for the calendar, reminders, Pi health and room temperature |
+| `signhome.py` | Sign cards for reminders and Pi health |
 | `signholiday.py` | Holiday colors, greetings and the New Year's countdown |
 | `signpower.py` | Estimates the risk of a power outage from the weather |
 | `pixoohome.py` | What the Pixoo's house screens show |
@@ -210,7 +209,7 @@ how things are before you've read a word.
 | `photo` | your uploads |
 | `services`, `pi` | whether everything at home is up, and how the Pi is |
 | `jellyfin` | what's playing |
-| `agenda` | reminders and today's calendar |
+| `agenda` | reminders that are due |
 | `holiday`, `power` | only on or near a holiday, or when an outage is likelier |
 
 Rotation has three moods: race nights give the tracks 30 seconds, mornings
@@ -283,33 +282,13 @@ CUP, XFN or TRK. Finished results are saved separately for each series.
 Live order refreshes every 60 seconds, including while the screen is pinned.
 Install board.py, nascar.py and control.py together for all-series support.
 
-### Calendar, reminders and holidays
-
-All set on the page at `:8081`. Calendar links open everything on that calendar, so
-they're kept beside the code (`calendars.json`, never in git), not in the web folder.
-If a calendar won't add, run `pip3 install --break-system-packages icalendar recurring-ical-events`.
-
-### Inside temperature from a HomePod
-
-Apple doesn't share a HomePod's sensors with the Pi, so a shortcut sends them.
-
-1. On the Pi, make a password for it: `python3 -c "import secrets; print(secrets.token_hex(16))"`.
-   Put it in `local_config.py` as `HOMEKIT_TOKEN = "..."`, then `sudo systemctl restart control`.
-2. In the Home app, add an automation for a time of day, choose the HomePod, then
-   **Convert to Shortcut**.
-3. Add **Get the state of** the HomePod's temperature, and again for its humidity.
-4. Add **Get Contents of URL**: `http://<the Pi's address>:8081/homekit/reading`, method POST,
-   JSON body with `token` (the password), `id` (`livingroom`), `label` (`Living Room`),
-   `temp_f` (the temperature) and `humidity` (the humidity).
-5. Repeat it for each time you want. A reading older than 3 hours comes off the sign.
-
 ### LED sign clock and ticker
 
 `ticker.py` drives a VEVOR S1696 (SpotLED, 96x16) over Bluetooth. It's a clock
 with the weather outside, taking turns with whichever cards are switched on.
 
-Both displays are set from a phone at `:8081`, in tabs (Now, Message, Sign, Pixoo, Match, More): on and off, timers, messages, day and night
-brightness, which cards show and how often, countdowns, news feeds and guest links. Each
+Both displays are set from a phone at `:8081`, in tabs (Now, Modules, Send, Settings): on and off, timers, messages, day and night
+brightness, which cards show and how often, countdowns and guest links. Each
 card has a live preview and a "Show it now" button.
 
 Stock movers need a free key from financialmodelingprep.com, in

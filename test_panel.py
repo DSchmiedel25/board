@@ -51,7 +51,7 @@ class Panel(unittest.TestCase):
                 c.close()
         with patch.object(control.Handler, "log_message", lambda *a: None):
             for origin in ("https://evil.example", "null", "http://127.0.0.1", "http://" + here + ".evil"):
-                for path in ("/sign", "/", "/delete", "/wall/delete", "/layout/save", "/homekit/reading"):
+                for path in ("/sign", "/", "/delete", "/wall/delete", "/layout/save"):
                     self.assertEqual(post(path, Origin=origin), 403, (origin, path))
             self.assertEqual(signpage.load()["messages"], [])
             self.assertEqual(post(Origin="http://" + here), 303)          # its own page
@@ -111,34 +111,30 @@ class Panel(unittest.TestCase):
             def __init__(self, target, daemon):
                 self.start = target
 
-        def do(what, **form):
-            return signpage.handle({"do": what, **form})
         with patch.object(fetch.requests, "get", lambda link, **kw: Reply(link)), \
                 patch.object(feeds.threading, "Thread", Now), \
                 patch.object(feeds, "NEWS_FEEDS", [("OLD", "https://old.example/feed")]):
             self.assertEqual(feeds.load(), [("OLD", "https://old.example/feed")])
-            self.assertEqual(do("feed", link=" news.example/feed "), "")
-            self.assertEqual(do("feed", link="https://site.example", name="mine"), "")
+            self.assertEqual(feeds.add(" news.example/feed "), "")
+            self.assertEqual(feeds.add("https://site.example", "mine"), "")
             self.assertEqual([n for n, _ in feeds.load()], ["OLD", "TIMES", "MINE"])
             self.assertEqual(feeds.failing(), {"OLD"})
-            self.assertIn("Not loading", signpage.page())
             for link, why in (("news.example/feed", "already"), ("https://plain.example", "isn't a news"),
                               ("https://empty.example", "isn't a news"), ("https://gone.example", "404"),
                               ("https://big.example", "too big"), ("file:///etc/passwd", "http"),
                               ("javascript:alert(1)", ""), ("", "http")):
-                self.assertIn(why, do("feed", link=link) or "accepted!", link)
-            self.assertEqual(do("unfeed", name="MINE"), "")
+                self.assertIn(why, feeds.add(link) or "accepted!", link)
+            self.assertEqual(feeds.remove("MINE"), "")
 
             def shown():
                 with open(fetch.DEST) as f:
                     return [i["title"] for i in json.load(f)["items"]]
             self.assertEqual(shown(), ["First story"])                     # gone right away
-            self.assertIn("taken", do("feed", link="https://site.example", name="old"))
+            self.assertIn("taken", feeds.add("https://site.example", "old"))
             for name in ("OLD", "TIMES"):
-                do("unfeed", name=name)
+                feeds.remove(name)
             self.assertEqual((feeds.load(), shown()), ([], []))            # stays empty
             self.assertTrue(fetch.headlines())
-            self.assertIn("No feeds yet", signpage.page())
 
     def test_revised_alerts_still_count(self):
         def feature(event, kind):

@@ -488,39 +488,29 @@ def jellyfin(b, dirt, bath, wx, phase=0):
     return img
 
 
-def today(b, now, found):
-    img = back("blue")
-    ahead = found and not any(k != "tomorrow" for k, _, _ in found)
-    title(img, "Tomorrow" if ahead else "Today", (now + dt.timedelta(days=bool(ahead))).strftime("%-m/%-d"), WHITE, SOFT)
-    if not found:
-        with Shapes(img) as s:
-            tick(s, 32, 28, 9)
-        write(img, 32, 52, "All clear", 10, SOFT, align="m")
-        return img
-    y, said, marks, words = 15, ahead, [], []
-    for kind, when, what in found:
-        if kind == "tomorrow" and not said:
-            if y > 44:
-                break
-            words.append((3, y + 7, "Tomorrow", 8, DIM, False))
-            y, said = y + 9, True
-        if y > 54:
-            break
-        marks.append((y, kind))
-        x = 11 if kind == "chore" else 7
-        if when:
-            words.append((x, y + 8, when, 9, (130, 190, 255), False))
-            x += round(wide(when, 9)) + 3
-        words.append((x, y + 8, fit(nice(what), 62 - x, 9), 9, WHITE, False))
-        y += 10
+def reminders(now, found):
+    img, rows = back("blue"), []                  # rows: (words, whether it starts one)
+    for n, what in enumerate(found[:4]):
+        words, lines = nice(what).split(), [""]
+        for word in words:
+            if lines[-1] and wide(lines[-1] + " " + word, 9) > 51:
+                lines.append("")
+            lines[-1] = (lines[-1] + " " + word).strip()
+        most = 4 - len(rows) - (len(found[:4]) - n - 1)               # leave a line for each of the others
+        if len(lines) > most:
+            lines = lines[:most - 1] + [" ".join(lines[most - 1:])]
+        rows += [(fit(line, 51, 9), not k) for k, line in enumerate(lines)]
+    title(img, "To do", now.strftime("%-m/%-d"), WHITE, SOFT)
     with Shapes(img) as s:
-        for y, kind in marks:
-            if kind == "chore":
-                s.ring(5.6, y + 5, 3, 1, AMBER)
-            else:
-                s.pill(3, y + 1, 4.6, y + 9, BLUE if kind == "today" else (70, 90, 140))
-    for x, y, text, size, fill, bold in words:
-        write(img, x, y, text, size, fill, bold)
+        if not found:
+            tick(s, 32, 28, 9)
+        for i, (_, first) in enumerate(rows):
+            if first:
+                s.ring(5.6, 20.5 + i * 11, 3, 1, AMBER)
+    if not found:
+        write(img, 32, 52, "All clear", 10, SOFT, align="m")
+    for i, (line, _) in enumerate(rows):
+        write(img, 11, 24 + i * 11, line, 9, WHITE)
     return img
 
 
@@ -996,7 +986,7 @@ def party(b, year, left):
 
 def _plans(b):
     now = dt.datetime.now().astimezone()
-    return today(b, now, pixoohome.plans(b.DATA_DIR, now))
+    return reminders(now, pixoohome.plans(b.DATA_DIR, now))
 
 
 def _power(b):

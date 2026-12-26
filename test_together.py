@@ -109,7 +109,7 @@ class Together(unittest.TestCase):
         return out
 
     def test_photos_unless_the_sign_has_a_match(self):
-        for cards in ([], ["stocks"], ["news"], ["countdown"], ["pihole"]):
+        for cards in ([], ["stocks"], ["countdown"], ["pihole"]):
             self.assertEqual(self.names(200, [(0, {"cards": cards})]), ["photo"])
         got = self.play(200, [(0, {}), (60, {"cards": ["now"], "id": "1"}), (120, {"id": "2"})])
         weather = [at for at, n in got if n == "weather"]
@@ -294,12 +294,12 @@ class Together(unittest.TestCase):
         for odd in (None, 5, {"now": "x"}, {"now": ["rm -rf", 3]}, {"now": [None, 20]}, {"now": ["alert", 20]}):
             self.assertEqual(ticker.settings({"settings": {"match": odd}})["match"]["now"], ["weather", 20])
         picked = ticker.settings({"settings": {"match": {"stocks": ["nascar", 45]}}})["match"]
-        self.assertEqual((picked["stocks"], picked["news"]), (["nascar", 45], ["", 30]))
+        self.assertEqual((picked["stocks"], picked["countdown"]), (["nascar", 45], ["", 30]))
         self.assertEqual(ticker.settings({"settings": {"pixoo": "nope"}})["pixoo"], "photos")
 
     def test_order_on_the_sign(self):
-        cards = ["now", "news", "pihole", "stocks"]
-        for order in (["stocks", "now", "pihole", "news"], ["news", "junk", "news"], None):
+        cards = ["now", "countdown", "pihole", "stocks"]
+        for order in (["stocks", "now", "pihole", "countdown"], ["countdown", "junk", "countdown"], None):
             conf = ticker.settings({"settings": {"order": order, "clock": 10, "secs": dict.fromkeys(cards, 10)}})
             want = [k for k in conf["order"] if k in cards]
             self.assertEqual(sorted(conf["order"]), sorted(k for k, _, _ in ticker.CARDS))
@@ -328,16 +328,16 @@ class Together(unittest.TestCase):
                 patch.object(control, "PHOTO_DIR", d):
             conf = lambda: ticker.settings(signpage.load())
             self.assertEqual(signpage.handle({"do": "settings", "order": "stocks,junk,now", "pixoo": "mix",
-                                              "m_news": "nascar", "ms_news": "45", "m_now": "junk", "ms_now": "7",
+                                              "m_countdown": "nascar", "ms_countdown": "45", "m_now": "junk", "ms_now": "7",
                                               "t_now": "30", "c_now": "on"}), "")
             self.assertEqual([k for k in conf()["order"] if k in ("stocks", "now", "weather")], ["stocks", "now", "weather"])
-            self.assertEqual((conf()["match"]["news"], conf()["match"]["now"], conf()["pixoo"]),
+            self.assertEqual((conf()["match"]["countdown"], conf()["match"]["now"], conf()["pixoo"]),
                              (["nascar", 45], ["weather", 20], "mix"))
             signpage.handle({"do": "settings", "m_message": "", "ms_message": "45"})
             self.assertEqual(conf()["match"]["message"], ["", 45])
             self.assertIn('name="m_message"', signpage.page())
             signpage.handle({"do": "settings", "t_now": "30"})         # an old page says nothing about it
-            self.assertEqual((conf()["order"][0], conf()["match"]["news"][0]), ("stocks", "nascar"))
+            self.assertEqual((conf()["order"][0], conf()["match"]["countdown"][0]), ("stocks", "nascar"))
 
             def post(body):
                 h = object.__new__(control.Handler)

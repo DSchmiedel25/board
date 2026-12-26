@@ -57,6 +57,22 @@ class Modules(unittest.TestCase):
         ids = re.findall(r'\bid="([^"]+)"', page.partition("<script>")[0])
         self.assertEqual(sorted({i for i in ids if ids.count(i) > 1}), [])
 
+    def test_colors_are_in_view(self):
+        """Under each of the sign's pictures, not in what opens under the name."""
+        with open(signpage.SIGN, "w") as f:
+            json.dump({"settings": {"colors": {"nascar.days": "#ff00ff"}}}, f)
+        page = self.page()
+        for row in page.split('<li ')[1:]:
+            self.assertNotIn("data-slot", row.partition('<div class="more"')[2].partition("</li>")[0])
+        for slot in ticker.SLOTS:
+            for want in ('data-slot="%s"', 'data-dot="%s"', 'name="k_%s"'):
+                self.assertEqual(page.count(want % slot), 1, want % slot)
+        self.assertIn('data-dot="nascar.days" style="background:#ff00ff"', page)
+        self.assertIn('data-dot="now.temp" style="background:none"', page)                # automatic
+        self.assertIn('data-dot="pihole.text" style="background:#00ff00"', page)
+        tags = page.partition("<script>")[0]
+        self.assertEqual(tags.count("data-auto="), tags.count("data-auto"))               # the Pixoo's sliders' own
+
     def test_order(self):
         cards, screens = [k for k, _, _ in ticker.CARDS], list(control.KEYS)
         names = [m[0] for m in modules.in_order(cards, screens)]

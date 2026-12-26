@@ -572,10 +572,11 @@ OWNER_SCRIPT = r"""
   let soon = 0;
   form.querySelectorAll("input[data-slot]").forEach(c => {
     const real = document.getElementById("k_" + c.dataset.slot), back = c.closest(".ink").querySelector("button");
+    const dot = () => { form.querySelector('[data-dot="' + c.dataset.slot + '"]').style.background = real.value || ("hollow" in c.dataset ? "none" : c.value); };
     c.addEventListener("change", e => e.stopPropagation());      // saved below, as you drag
-    c.addEventListener("input", () => { real.value = c.value; back.hidden = false; clearTimeout(soon);
+    c.addEventListener("input", () => { real.value = c.value; dot(); back.hidden = false; clearTimeout(soon);
       soon = setTimeout(async () => { if (await saveSign()) look(true); }, 350); });
-    back.addEventListener("click", async () => { real.value = ""; c.value = c.dataset.usual; back.hidden = true;
+    back.addEventListener("click", async () => { real.value = ""; c.value = c.dataset.usual; dot(); back.hidden = true;
       if (await saveSign("Back to the usual color")) look(true); });
   });
   form.addEventListener("submit", e => e.preventDefault());
@@ -850,8 +851,9 @@ canvas[data-card]{display:block;width:100%;margin-top:10px;border-radius:8px;bor
 .tog input:checked{background:#3f9a3b}.tog input:checked::after{left:26px}
 .under{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}
 .under .hint{margin:0}.under button{margin-left:auto}
-.inks{margin-top:10px}
-.ink{display:flex;align-items:center;gap:10px;min-height:48px}
+.inks{margin-top:4px}.inks summary{min-height:44px;font-size:15px;font-weight:600;color:var(--slate);justify-content:flex-start;gap:7px}.inks summary::after{margin-left:auto}
+.inks summary i{flex:none;width:18px;height:18px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
+.ink{display:flex;align-items:center;gap:8px;min-height:48px}.ink label{min-width:0}.ink:has(button:not([hidden])) small{display:none}.ink .quiet{flex:none;width:auto;margin:0;padding:0 10px;font-size:15px}
 .ink label{flex:1;display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
 .ink small{display:block;color:var(--slate);font-size:14px}
 input[type=color]{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:36px;padding:0;border:2px solid var(--rail);border-radius:9px;background:none;cursor:pointer}
@@ -1126,20 +1128,22 @@ def _settings(d, sides, pixoo_order):
     conf = ticker.settings(d)
 
     def inks(card):
-        out = ""
+        """The colors one of the sign's cards uses, under its picture."""
+        out = dots = ""
         for slot, (label, usual) in ticker.SLOTS.items():
             if slot.split(".")[0] != card:
                 continue
             picked = conf["colors"].get(slot, "")
             plain = "#%02x%02x%02x" % tuple(signlink.rgb_of(
                 usual or ("red" if card == "warning" else "cyan")))
-            out += ('<div class="ink"><label><input type="color" data-slot="%s" data-usual="%s" value="%s">'
+            dots += '<i data-dot="%s" style="background:%s"></i>' % (slot, picked or (plain if usual else "none"))      # hollow: automatic
+            out += ('<div class="ink"><label><input type="color" data-slot="%s" data-usual="%s"%s value="%s">'
                     '<span>%s%s</span></label><button type="button" class="quiet"%s>Reset</button>'
                     '<input type="hidden" id="k_%s" name="k_%s" value="%s"></div>' % (
-                        slot, plain, picked or plain, label,
-                        "" if usual else "<small>Automatic until you pick one</small>",
+                        slot, plain, "" if usual else " data-hollow", picked or plain, label,
+                        "" if usual else "<small>Automatic</small>",
                         "" if picked else " hidden", slot, slot, picked))
-        return '<div class="inks">%s</div>' % out if out else ""
+        return '<details class="inks"><summary><span>Colors</span>%s</summary>%s</details>' % (dots, out) if out else ""
     words = {k: label for k, label, _ in ticker.CARDS}
     shown = {k: label for k, label, _ in together.SCREENS}
     extra = {"now": '<label class="tog"><span>Animate the weather icons<small>The sign stays dark for about 3 seconds while they load.</small></span>'
@@ -1164,7 +1168,7 @@ def _settings(d, sides, pixoo_order):
             + '<p class="hint" id="l_%s" hidden></p>' % key
             + (select("p_" + key, "Long text", (("scroll", "Scrolls"), ("pages", "Pages")),
                       "pages" if conf["pages"][key] else "scroll") if key in conf["pages"] else "")
-            + goes_with(key) + extra.get(key, "") + inks(key))
+            + goes_with(key) + extra.get(key, ""))
         return ('<details class="sub"><summary>%s</summary>%s</details>' if titled else '<h4>%s</h4>%s') % (
             words[key] if titled else "On the sign", inside)
 
@@ -1179,7 +1183,7 @@ def _settings(d, sides, pixoo_order):
         many = len(cards) > 1
         left = ('<p class="cap">Sign</p>' if many else "") + modules.few([modules.sign_side(
             c, words[c] if many else "Sign", words[c], conf["cards"][c], QUIET[c],
-            backon.note("c_" + c, conf["back"].get(c))) for c in cards])
+            backon.note("c_" + c, conf["back"].get(c)) + inks(c)) for c in cards])
         more = ("<h4>On the sign</h4>" if many else "") + "".join(settings_of(c, many) for c in cards)
         if screen in together.SAYS:
             right = follows(cards, screen, name)
@@ -1194,9 +1198,9 @@ def _settings(d, sides, pixoo_order):
             other = shown.get(conf["match"][cards[0]][0]) if cards else ""
             right = modules.nothing("Shows %s with it" % other if other else "Shows photos.")
         rows += modules.row(key, name, cards, screen, left, right, more + modules.links(key))
-    rows = modules.fixed("clock", "Clock", modules.sign_side("clock", "Sign", "Clock", None, ""),
+    rows = modules.fixed("clock", "Clock", modules.sign_side("clock", "Sign", "Clock", None, "", inks("clock")),
                          modules.nothing("Shows photos."),
-                         slider("clock", "Time between cards", conf["clock"], 10, 900, step=10) + inks("clock")) + modules.fixed(
+                         slider("clock", "Time between cards", conf["clock"], 10, 900, step=10)) + modules.fixed(
         "message", "Messages", modules.sign_side("message", "Sign", "Messages", None, "Example. No messages right now."),
         follows(["message"], "message", "messages"),
         '<p class="hint">A new one shows right away, then keeps coming back until it\'s erased. If several people send one, they take turns.</p>'

@@ -75,6 +75,7 @@ MAX_PHOTOS = 40
 SAVING = threading.Lock()
 SCREENS = together.SCREENS
 KEYS = [k for k, _l, _d in SCREENS]
+WHOSE = [k for k, _ in together.WHOSE]
 
 DWELL_MIN, DWELL_MAX = 4, 90
 DEFAULTS = {"screens": {k: k not in together.STARTS_OFF for k in KEYS}, "pin": None,
@@ -92,7 +93,8 @@ def load():
     out = dict(DEFAULTS)
     scr = saved.get("screens")
     out["always"] = needed.saved(saved.get("always"), needed.SCREENS)
-    out["back"] = backon.saved(saved.get("back"), KEYS)
+    out["back"] = backon.saved(saved.get("back"), KEYS + WHOSE)
+    out["photos"] = together.whose(saved, time.time())
     out["screens"] = {k: backon.is_on((scr or {}).get(k, DEFAULTS["screens"][k]), out["back"].get(k), time.time()) for k in KEYS}
     out["pin"] = saved.get("pin") if saved.get("pin") in KEYS else None
     b = saved.get("brightness", "auto")
@@ -115,6 +117,7 @@ def as_form(cfg):
     for k, r in cfg["back"].items():
         out["b_" + k], out["bt_" + k] = r["pick"], r.get("at", "")
     out.update({"d_" + k: str(v) for k, v in cfg["dwell"].items()})
+    out.update({"ph_" + k: "on" for k, v in cfg["photos"].items() if v}, has_photos="1")
     return {**out, "race_scroll_speed": str(cfg["race_scroll_speed"]), "weather_look": cfg["weather_look"],
             "order": ",".join(cfg["order"]), "pin": cfg["pin"] or ""}
 
@@ -583,10 +586,19 @@ def pixoo_sides(cfg):
     return out
 
 
+def whose_photos(cfg):
+    """(the switches for the owner's photos and the guests', when each comes back)"""
+    switches = "".join(modules.switch(label, "ph_" + k, cfg["photos"][k], "Show %s on the Pixoo" % label.lower())
+                       + backon.note("ph_" + k, cfg["back"].get(k)) for k, label in together.WHOSE)
+    lines = "".join(backon.line(k, label, "ph_" + k, cfg["photos"][k], cfg["back"].get(k)).replace(
+        "<span>Turn back on", "<span>Turn %s back on" % ("mine" if k == "mine" else "guests'"), 1) for k, label in together.WHOSE)
+    return for_pixoo('<div class="side">%s<input type="hidden" name="has_photos" value="1"></div>' % switches), for_pixoo(lines)
+
+
 def pixoo_parts():
     """The Pixoo's share of the page: {placeholder: HTML}, and its side of each module."""
     cfg = load()
-    return {"SIDES": pixoo_sides(cfg), "PIXOOORDER": ",".join(cfg["order"]),
+    return {"SIDES": {**pixoo_sides(cfg), "whose": whose_photos(cfg)}, "PIXOOORDER": ",".join(cfg["order"]),
             "PIN": for_pixoo(_signpage.select("pin", "Hold one screen", [("", "Don't hold")] + [
                 (k, label) for k, label, _ in SCREENS], cfg["pin"] or "")),
             "BRIGHT": _signpage.bright(cfg["brightness"]),
@@ -606,8 +618,9 @@ def show_now(form):
     if not pixoohome.brightness(DATA_DIR, dt.datetime.now(), load()["brightness"]):
         return "The Pixoo's brightness is at 0% right now. Raise it first."
     if screen == "photo":
-        file = guestphotos.path(state, name) if state else name or next(iter(reversed(
-            photo_files() + guestphotos.paths())), "")                   # the one in the picture
+        on, mine, theirs = load()["photos"], photo_files(), guestphotos.paths()
+        up = (mine if on["mine"] else []) + (theirs if on["guests"] else []) or mine + theirs
+        file = guestphotos.path(state, name) if state else name or (up[-1] if up else "")      # the one in the picture
         if not file or not os.path.exists(os.path.join(PHOTO_DIR, file)):
             return "That photo is gone." if name else "Add a photo first."
     else:                                 # with nothing to show, the example goes up, as it does on the sign
@@ -930,7 +943,9 @@ class Handler(BaseHTTPRequestHandler):
             if not any(cfg["screens"].values()):
                 cfg["screens"]["flag"] = True   # a dark board reads as broken
             cfg["always"] = needed.update(cfg["always"], form, needed.SCREENS)
-            cfg["back"] = backon.update(cfg["back"], form, KEYS, lambda k: cfg["screens"][k])
+            if "has_photos" in form:
+                cfg["photos"] = {k: "ph_" + k in form for k in WHOSE}
+            cfg["back"] = backon.update(cfg["back"], form, KEYS + WHOSE, lambda k: {**cfg["screens"], **cfg["photos"]}[k])
             had, cfg["dwell"] = cfg["dwell"], {}
             for k in KEYS:
                 v = form.get("d_" + k, "")

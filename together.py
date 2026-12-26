@@ -33,6 +33,7 @@ SCREENS = [
     ("power",    "Power risk",  "How likely the weather is to knock it out"),
     ("pihole",   "Pi-hole",     "How much it has blocked in the last day"),
 ]
+WHOSE = [("mine", "My photos and clips"), ("guests", "Guest photos")]      # each can be left out of Photos
 STARTS_OFF = {"pihole"}               # until somebody switches them on
 RANK = {"warning": WARNING, "outage": OUTAGE, "race": RACE}
 # Sign card -> [Pixoo screen, seconds] until the owner picks others. "" means
@@ -77,6 +78,14 @@ def times(saved):
     dwell = saved.get("dwell")
     out = {k: int(v) for k, v in (dwell if isinstance(dwell, dict) else {}).items() if k in USUALLY and str(v).isdigit()}
     return out if saved.get("timed") else {k: v for k, v in out.items() if v not in (USUALLY[k], 12)}
+
+
+def whose(saved, ts):
+    """{"mine": on?, "guests": on?} from screens.json. On unless switched off."""
+    import backon
+    was, keys = saved.get("photos"), [k for k, _ in WHOSE]
+    was, back = was if isinstance(was, dict) else {}, backon.saved(saved.get("back"), keys)
+    return {k: backon.is_on(was.get(k, True), back.get(k), ts) for k in keys}
 
 
 def merged(now, form):

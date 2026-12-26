@@ -91,7 +91,7 @@ def row(key, name, cards, screen, sign, pixoo, more):
             'aria-expanded="false" aria-controls="x_%s"><span>%s</span></button></div>'
             '<div class="two"><div>%s</div>%s</div><div class="more" id="x_%s" hidden>%s</div></li>' % (
                 key, ",".join(cards), screen if screen not in together.SAYS else "", e(name), key, e(name),
-                sign or '<div class="side"><p class="cap">Sign</p><small>The sign can\'t show these.</small></div>', pixoo, key, more))
+                sign, pixoo, key, more))
 
 
 def fixed(key, name, sign, pixoo, more):

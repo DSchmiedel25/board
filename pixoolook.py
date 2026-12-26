@@ -92,7 +92,7 @@ def _screens(look):
         return draw("jellyfin", b=bath if on else {**board.DEMO_JF, "title": "Movie title", "sub": "2024", "user": ""}), not on
 
     def photo():
-        shots = board.photo_list()
+        shots = board.photo_list() or board.photo_list(("mine", "guests"))      # a picture to go by, even if they're off
         if shots:                                 # the newest
             with board.Image.open(os.path.join(home, board.PHOTO_DIR, shots[-1])) as img:
                 return img.convert("RGB"), False
@@ -153,8 +153,10 @@ def typing():
 def looks(look="modern"):
     """{screen: {"src": a picture, "sample": whether it's an example}}. One that
     can't be drawn is left out rather than taking the rest with it."""
+    import board
+    look_ = look, tuple(sorted(board.settings()["photos"]))               # a switch shows its effect at once
     with _lock:
-        if _had[1] is not None and _had[0][1] == look and 0 <= time.monotonic() - _had[0][0] < EVERY:
+        if _had[1] is not None and _had[0][1] == look_ and 0 <= time.monotonic() - _had[0][0] < EVERY:
             return _had[1]
         out = {}
         for name, make in _screens(look).items():
@@ -163,5 +165,5 @@ def looks(look="modern"):
                 out[name] = {"src": _picture(img), "sample": sample}
             except Exception as e:
                 print("look %s: %r" % (name, e), flush=True)
-        _had[:] = (time.monotonic(), look), out
+        _had[:] = (time.monotonic(), look_), out
         return out

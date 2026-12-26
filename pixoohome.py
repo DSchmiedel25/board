@@ -1,11 +1,10 @@
 """
-pixoohome.py — what the Pixoo's house screens show: today's plans, the risk of
-an outage and holidays. pixoomodern.py draws them.
+pixoohome.py — what the Pixoo's house screens show: reminders, the risk of an
+outage and holidays. pixoomodern.py draws them.
 """
 
 import os
 
-import agenda
 import config
 import safefile
 import signhome
@@ -22,16 +21,8 @@ def _sign(data_dir):
 
 
 def plans(data_dir, now):
-    """[(kind, when, what)]: reminders due, then what's left of today, then
-    tomorrow if there's room."""
-    out = [("chore", "", c["name"]) for c, _ in signhome.due(_sign(data_dir), now)]
-    for at, title, all_day in agenda.events(now):
-        ahead = (at.date() - now.date()).days
-        if ahead > 1:
-            break
-        out.append(("today" if not ahead else "tomorrow",
-                    "" if all_day else at.strftime("%-I:%M"), title))
-    return out
+    """The reminders that are due."""
+    return [c["name"] for c, _ in signhome.due(_sign(data_dir), now)]
 
 
 def power_now(data_dir, now):

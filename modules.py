@@ -15,11 +15,11 @@ import together
 # screens made of the sign's own words, so their switch is what the Pixoo does
 # when those cards come up. "" means there's nothing for the Pixoo to show.
 MODULES = [
-    ("weather", "Weather", ("now", "weather", "weather 2", "freeze", "inside"), "weather"),
+    ("weather", "Weather", ("now", "weather", "weather 2", "freeze"), "weather"),
     ("alerts", "Weather alerts", together.ALERTS, "alert"),
     ("power", "Power outage risk", ("power",), "power"),
     ("playing", "Now playing on Jellyfin", ("playing",), "jellyfin"),
-    ("today", "Calendar and reminders", ("agenda", "chore"), "agenda"),
+    ("today", "Reminders", ("chore",), "agenda"),
     ("countdown", "Countdowns", ("countdown",), ""),
     ("services", "Services at home", ("outage",), "services"),
     ("pi", "Pi health", ("pi",), "pi"),
@@ -29,7 +29,6 @@ MODULES = [
     ("holiday", "Holidays", ("holiday",), "holiday"),
     ("photo", "Photos", (), "photo"),
     ("stocks", "Biggest stock movers", ("stocks",), ""),
-    ("news", "News headlines", ("news",), ""),
     ("pihole", "Pi-hole", ("pihole",), "pihole"),
 ]
 
@@ -102,8 +101,8 @@ def fixed(key, name, sign, pixoo, more):
 
 
 # What's set up elsewhere on the page: (button, tab, section).
-LINKS = {"today": (("Calendars", "settings", "d_cal"), ("Reminders", "settings", "d_chores")),
-         "countdown": (("Add or remove countdowns", "settings", "d_count"),), "news": (("Add or remove feeds", "settings", "d_feeds"),),
+LINKS = {"today": (("Add or remove reminders", "settings", "d_chores"),),
+         "countdown": (("Add or remove countdowns", "settings", "d_count"),),
          "holiday": (("Pick which holidays", "settings", "d_days"),), "photo": (("Add or remove photos", "send", "s_photos"),),
          "message": (("Send a message", "send", "s_message"),)}
 

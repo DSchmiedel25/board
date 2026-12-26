@@ -27,7 +27,7 @@ SCREENS = [
     ("photo",    "Photos",      "Your uploads, one per turn"),
     ("services", "Services",    "What's up and what's down"),
     ("jellyfin", "Now playing", "Only while something is streaming"),
-    ("agenda",   "Today",       "Reminders and what's on the calendar"),
+    ("agenda",   "Reminders",   "What's due, until it's done"),
     ("pi",       "Pi health",   "Temperature, storage and memory"),
     ("holiday",  "Holiday",     "Only on or near one"),
     ("power",    "Power risk",  "How likely the weather is to knock it out"),
@@ -41,8 +41,8 @@ RANK = {"warning": WARNING, "outage": OUTAGE, "race": RACE}
 USUAL = {"warning": ["alert", 60], "outage": ["services", 30], "race": ["podium", 30],
          "soon": ["alert", 30], "watch": ["alert", 30], "now": ["weather", 20],
          "weather": ["weather", 20], "weather 2": ["weather", 20], "freeze": ["weather", 20],
-         "playing": ["jellyfin", 20], "nascar": ["nascar", 20], "dirt": ["flag", 20], "agenda": ["agenda", 30],
-         "chore": ["agenda", 30], "inside": ["weather", 20], "pi": ["pi", 30], "holiday": ["holiday", 30],
+         "playing": ["jellyfin", 20], "nascar": ["nascar", 20], "dirt": ["flag", 20],
+         "chore": ["agenda", 30], "pi": ["pi", 30], "holiday": ["holiday", 30],
          "power": ["power", 30], "pihole": ["pihole", 20], "message": ["message", 30]}
 ALERTS = ("warning", "watch", "soon")
 SAYS = ("alert", "message")           # screens made of the sign's own words

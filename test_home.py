@@ -1,6 +1,5 @@
-"""Calendar, reminders, the Pi's health, inside temperature and holidays."""
+"""Reminders, the Pi's health and holidays."""
 import datetime as dt
-import io
 import json
 import os
 import tempfile
@@ -9,7 +8,6 @@ from unittest.mock import patch
 
 from PIL import Image
 
-import agenda
 import board
 import control
 import guest
@@ -26,58 +24,8 @@ import ticker
 
 NOW = dt.datetime(2026, 12, 23, 16, 20).astimezone()                      # a Wednesday
 INK = ticker.Ink()
-ICS = """BEGIN:VCALENDAR
-VERSION:2.0
-PRODID:-//t//t//EN
-X-WR-CALNAME:School
-BEGIN:VEVENT
-UID:1
-DTSTART:20261223T230000Z
-DTEND:20261224T000000Z
-SUMMARY:Health Care Policy
-END:VEVENT
-BEGIN:VEVENT
-UID:2
-DTSTART;TZID=America/New_York:20261202T170000
-DTEND;TZID=America/New_York:20261202T180000
-RRULE:FREQ=WEEKLY
-SUMMARY:Study group
-END:VEVENT
-BEGIN:VEVENT
-UID:3
-DTSTART;VALUE=DATE:20261224
-DTEND;VALUE=DATE:20261226
-SUMMARY:Off work
-END:VEVENT
-BEGIN:VEVENT
-UID:4
-STATUS:CANCELLED
-DTSTART:20261223T220000Z
-DTEND:20261223T230000Z
-SUMMARY:Never mind
-END:VEVENT
-END:VCALENDAR
-"""
-
-
 def text(parts):
     return " ".join("".join(t for _, t in parts).split())
-
-
-class Reply:
-    status_code = 200
-
-    def __init__(self, blob):
-        self.blob = blob
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        pass
-
-    def iter_content(self, n):
-        yield self.blob
 
 
 class Home(unittest.TestCase):
@@ -87,10 +35,7 @@ class Home(unittest.TestCase):
         self.dir = d = tmp.name
         for mod, name, value in (
                 (signpage, "DATA_DIR", d), (ticker, "DATA_DIR", d), (board, "DATA_DIR", d), (control, "DATA_DIR", d),
-                (signpage, "SIGN", os.path.join(d, "sign.json")), (guest, "GUESTS", os.path.join(d, "guests.json")),
-                (agenda, "LINKS", os.path.join(d, "c.json")), (agenda, "EVENTS", os.path.join(d, "a.json")),
-                (agenda, "ICS_URL", ""), (control, "HOMEKIT_FILE", os.path.join(d, "homekit.json")),
-                (control, "HOMEKIT_TOKEN", "t")):
+                (signpage, "SIGN", os.path.join(d, "sign.json")), (guest, "GUESTS", os.path.join(d, "guests.json"))):
             p = patch.object(mod, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -99,46 +44,6 @@ class Home(unittest.TestCase):
         self.assertIsInstance(parts, signlink.Picture)
         self.assertEqual(len(parts.columns), signlink.WIDTH)
         self.assertTrue(all(len(c) == signlink.HEIGHT for c in parts.columns))
-
-    # ---- calendar
-    def test_calendar(self):
-        with patch("requests.get", lambda link, **k: Reply(ICS.encode())) as _:
-            self.assertEqual(agenda.add("webcal://example.com/x.ics"), "")
-            self.assertEqual(agenda.saved(), [("School", "https://example.com/x.ics")])
-            self.assertIn("already", agenda.add("https://example.com/x.ics"))
-            self.assertIn("Paste", agenda.add("file:///etc/passwd"))
-            agenda.refresh(NOW)
-        got = agenda.events(NOW)
-        self.assertEqual([(a.strftime("%a %H"), t, d) for a, t, d in got[:3]],
-                         [("Wed 17", "Study group", False), ("Wed 18", "Health Care Policy", False),
-                          ("Thu 00", "Off work", True)])
-        self.assertNotIn("Never mind", [t for _, t, _ in got])
-        self.assertEqual(agenda.next_up(got, NOW)[1], "Study group")
-        for p in (agenda.LINKS, agenda.EVENTS):
-            self.assertEqual(os.stat(p).st_mode & 0o77, 0)                # the links are private
-        with patch("requests.get", lambda link, **k: Reply(b"<html>")):
-            self.assertIn("isn't a calendar", agenda.add("https://example.com/page"))
-            agenda.refresh(NOW)                                           # the site broke
-        self.assertEqual(len(agenda.events(NOW)), len(got))
-        self.assertEqual(agenda.failing(), {"School"})
-        self.assertEqual(agenda.events(NOW + dt.timedelta(days=3)), [])   # too old to trust
-        agenda.remove("School")
-        self.assertEqual((agenda.saved(), agenda.events(NOW)), ([], []))
-
-    def test_calendar_card(self):
-        at = lambda h, m=0, d=0: NOW.replace(hour=h, minute=m) + dt.timedelta(days=d)
-        for event, want in (((at(18), "Dentist", False), "DENTIST TODAY 6 PM"),
-                            ((at(17), "Dentist", False), "DENTIST IN 40 MIN"),
-                            ((at(9, 30, 1), "Parent Teacher's", False), "PARENT TEACHER'S THU 9:30 AM"),
-                            ((at(0), "Off work", True), "OFF WORK TODAY")):
-            parts = signhome.agenda_parts(event, NOW, INK)
-            self.assertEqual(text(parts), want)
-            self.assertFits(parts)
-        long = signhome.agenda_parts((at(18), "Health Care Policy \u2014 week 3 \U0001f600", False), NOW, INK)
-        self.assertNotIsInstance(long, signlink.Picture)                  # scrolls
-        self.assertIsNone(signhome.soon_enough((at(18), "X", False), NOW, 60))
-        self.assertTrue(signhome.soon_enough((at(17), "X", False), NOW, 60))
-        self.assertIsNone(signhome.soon_enough((at(17), "X", False), NOW, 0))
 
     # ---- reminders
     def test_reminders(self):
@@ -205,30 +110,6 @@ class Home(unittest.TestCase):
         rows = control.pi_rows()
         for words in ("83", "Too low", "93% full", "Missing", "Down"):
             self.assertIn(words, rows)
-
-    # ---- inside
-    def post(self, **doc):
-        h, body = object.__new__(control.Handler), json.dumps({"token": "t", "id": "living", **doc}).encode()
-        h.path, h.headers, h.rfile = "/homekit/reading", {"Content-Length": str(len(body))}, io.BytesIO(body)
-        with patch.object(h, "_send") as send:
-            h.do_POST()
-        return send.call_args[0][0]
-
-    def test_inside(self):
-        for sent, want in (("70.6\u00b0F", 70.6), (71, 71), ("21\u00b0C", 69.8), ("21,5 \u00b0C", 70.7)):
-            self.assertIn(b"ok", self.post(temp_f=sent, humidity="41%", label="Living Room"))
-            self.assertEqual(control.homekit_readings()["living"]["temp_f"], want)
-        self.assertIn(b"missing", self.post(temp_f="warm"))
-        got = signhome.rooms(control.homekit_readings())
-        self.assertEqual(got, [("LIVING ROOM", 71, 41)])
-        self.assertIn("Living Room", control.room_rows())
-        cards = signhome.inside_cards(got, 28, INK, ticker.warmth)
-        self.assertEqual(text(cards[0][1]), "INSIDE 71\u00b0 OUTSIDE 28\u00b0")
-        for rooms in (got, got + [("BED", 66, None)], [("X", 100, 100)]):
-            for out in (None, -12, 101):
-                for _, parts, _ in signhome.inside_cards(rooms, out, INK, ticker.warmth):
-                    self.assertFits(parts)
-        self.assertEqual(signhome.rooms({"a": {"label": "X", "temp_f": 70, "ts": 5}, "b": 3}), [])
 
     # ---- holidays
     def test_holidays(self):
@@ -529,9 +410,8 @@ class Home(unittest.TestCase):
             m.services(b, {}, {}, wx)
             m.services(b, {}, {}, {})
             m.jellyfin(b, {}, {"title": "X", "sub": "S12E104 A very long episode name", "pct": 5}, wx)
-            for found in ([], [("chore", "", "Feed the dogs dinner now"), ("today", "12:30", "Parent Teacher Conference"),
-                               ("tomorrow", "10:15", "Orthodontist")], [("tomorrow", "", "Off work")]):
-                m.today(b, NOW, found)
+            for found in ([], ["Trash"], ["Feed the dogs dinner now", "A very long reminder indeed", "Gym", "Bills", "One too many"]):
+                m.reminders(NOW, found)
             for s in ({}, {"temp_c": 104, "disks": [{"mount": "/", "pct": 100}, {"mount": "/mnt/backupdrive", "pct": 100, "missing": True}],
                            "mem": {"pct": 100}}, {"temp_c": 50, "throttled": {"uv_now": True}},
                       {"temp_c": 50, "net": {"tailscale": {"up": False}}}, {"temp_c": 50, "net": {"wan": {"loss": 100}}}):
@@ -561,24 +441,34 @@ class Home(unittest.TestCase):
 
     # ---- together
     def test_on_the_sign_and_the_pixoo(self):
-        with patch("requests.get", lambda link, **k: Reply(ICS.encode())):
-            agenda.add("https://example.com/x.ics")
-            agenda.refresh(NOW)
         sign = {"chores": [{"id": "a", "name": "TRASH", "at": "16:00", "days": [2]}]}
         with open(signpage.SIGN, "w") as f:
             json.dump(sign, f)
         state = {"generated": NOW.isoformat(), "weather": {"temp": 28, "code": 73}, "sysnet": {"temp_c": 90}}
-        home = {"events": agenda.events(NOW), "rooms": {"a": {"label": "L", "temp_f": 70, "ts": 9e12}}}
-        deck = {n: (text(p), news) for n, p, news in ticker.cards(state, None, None, NOW, sign=sign, home=home)}
-        self.assertEqual((deck["agenda"][0], deck["chore 1"][0], deck["pi"][0]),
-                         ("STUDY GROUP IN 40 MIN", "TRASH", "PI IS HOT 90\u00b0C"))
-        self.assertIn("inside 1", deck)
+        deck = {n: (text(p), news) for n, p, news in ticker.cards(state, None, None, NOW, sign=sign)}
+        self.assertEqual((deck["chore 1"][0], deck["pi"][0]),
+                         ("TRASH", "PI IS HOT 90\u00b0C"))
         self.assertNotIn("holiday", deck)                                 # two days early
-        self.assertEqual([p[:2] for p in pixoohome.plans(self.dir, NOW)],
-                         [("chore", ""), ("today", "5:00"), ("today", "6:00"), ("tomorrow", "")])
-        self.assertEqual(pixoomodern.today(board, NOW, pixoohome.plans(self.dir, NOW)).size, (64, 64))
+        self.assertEqual(pixoohome.plans(self.dir, NOW), ["TRASH"])
+        for due in ([], ["Trash tonight"], ["A long reminder about something"] * 9):
+            self.assertEqual(pixoomodern.reminders(NOW, due).size, (64, 64))
         for name in ("agenda", "pi", "holiday"):
             board.SCREENS[name]({}, {}, {}, {})
+        # What was saved about the news, the calendar and the rooms before they were taken out does no harm.
+        gone = ["news", "agenda", "inside"]
+        old = {"settings": {"cards": dict.fromkeys(gone, True), "order": [*gone, "pihole"], "secs": dict.fromkeys(gone, 60), "lead": 60,
+                            "match": {k: ["agenda", 30] for k in gone}, "pages": {"news": True}, "always": gone, "colors": {"news.text": "#ff0000"},
+                            "back": {"news": {"pick": "7d", "at": "", "until": 9e9}}},
+               "show": {"card": "news", "at": NOW.timestamp()}}
+        conf = ticker.settings(old)
+        self.assertEqual(conf["order"][0], "pihole")
+        self.assertNotIn("news", {*conf["cards"], *conf["order"], *conf["match"], *conf["pages"], *conf["secs"], *conf["back"]})
+        with open(signpage.SIGN, "w") as f:
+            json.dump(old, f)
+        page = signpage.page(pixoo=control.pixoo_parts())
+        for word in ("News", "Calendar", "Inside temperature", "{{"):
+            self.assertNotIn(word, page)
+        self.assertNotIn("news", {n for n, _, _ in ticker.cards(state, None, None, NOW, sign=old)})
         # A reminder at night waits for morning; the card has its own turn by day.
         d, night = ticker.Director(), NOW.replace(hour=2)
         key = lambda t: d.pick(t, [("white", "x")], [("chore 1", [("white", "T")], "1")], None)[0][0]

@@ -38,7 +38,6 @@ import sys
 import threading
 import time
 
-import agenda
 import backon
 import needed
 import safefile
@@ -85,12 +84,10 @@ FLAGS = {1: ("green", "GREEN"), 2: ("yellow", "CAUTION"), 3: ("red", "RED FLAG")
 SERIES = {1: "CUP", 2: "XFN", 3: "TRK"}
 
 TICK = 10                             # seconds between looks
-URGENT = ("warning", "outage", "power", "pi", "agenda", "chore", "soon", "watch", "holiday", "playing")     # worst first
-AGENDA_EVERY = 600                    # seconds between looks at the calendars
+URGENT = ("warning", "outage", "power", "pi", "chore", "soon", "watch", "holiday", "playing")     # worst first
 BACK_FOR = 120                        # seconds to say something is back up
-DAYTIME = ("soon", "agenda", "chore", "pi", "holiday", "power")       # these can wait for morning
+DAYTIME = ("soon", "chore", "pi", "holiday", "power")       # these can wait for morning
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
-NEWS_OLD, NEWS_LONG = 3 * 3600, 90     # seconds; characters of a headline
 DIM = 5                               # % brightness and under: small red letters
 SEND_TIME = 3                         # seconds before the sign starts showing it
 SCROLL_TEST = [("white", "SCROLL TEST 1 2 3 4 5")]
@@ -115,7 +112,6 @@ SLOTS = {
     "weather.day": ("Days", "white"), "weather.high": ("Highs", "#ff6e00"),
     "weather.low": ("Lows", "#008cff"),
     "soon.text": ("Minutes", None), "freeze.text": ("Low", "cyan"),
-    "news.source": ("Source", "cyan"), "news.text": ("Headline", "white"),
     "warning.text": ("Alert", None), "watch.text": ("Words", "yellow"),
     "playing.label": ("Label", "purple"), "playing.title": ("Title", "white"),
     "playing.sub": ("Episode or year", "cyan"),
@@ -128,9 +124,7 @@ SLOTS = {
     "nascar.date": ("Date", "white"),
     "dirt.track": ("Track", "orange"),
     "pihole.label": ("Label", "white"), "pihole.text": ("Number", "green"),
-    "agenda.title": ("Event", "white"), "agenda.when": ("When", "cyan"),
     "chore.text": ("Words", "yellow"), "power.text": ("Words", None), "pi.text": ("Words", "orange"),
-    "inside.text": ("Labels", "white"), "inside.temp": ("Temperatures", None),
 }
 
 
@@ -331,19 +325,6 @@ def forecast_parts(doc, now, ink=INK):
     return out
 
 
-def news_parts(doc, now, ink=INK):
-    """One headline from the wall's list, a different one each minute."""
-    items = (doc or {}).get("items") or []
-    if not items or now.timestamp() - (doc.get("ts") or 0) > NEWS_OLD:
-        return []
-    it = items[int(now.timestamp() // 60) % len(items)]
-    title = signpage.tidy(str(it.get("title") or ""), 400)
-    if len(title) > NEWS_LONG:            # end on a whole word
-        title = title[:NEWS_LONG - 3].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
-    source = signpage.tidy(str(it.get("source") or ""), 12)
-    return ([(ink("news.source"), source + ": ")] if source else []) + [
-        (ink("news.text"), title + GAP)] if title else []
-
 
 def countdown_parts(name, date, now, ink=INK):
     """A big number beside "DAYS TO / CHRISTMAS", or scrolling if it's long."""
@@ -537,16 +518,13 @@ CARDS = [
     ("power", "Power outage risk", True),
     ("playing", "Now playing on Jellyfin", True),
     ("stocks", "Biggest stock movers", True),
-    ("news", "News headlines", True),
     ("countdown", "Countdowns", True),
     ("outage", "Outages at home", True),
     ("race", "Live NASCAR race", False),
     ("nascar", "Next NASCAR race", False),
     ("dirt", "Dirt tracks", False),
     ("pihole", "Pi-hole", False),
-    ("agenda", "Next on the calendar", True),
     ("chore", "Reminders", True),
-    ("inside", "Inside temperature", True),
     ("pi", "Pi needs attention", True),
     ("holiday", "Holiday greeting", True),
 ]
@@ -563,7 +541,7 @@ def least(parts, conf, still=False):
 def base(name):
     """"countdown 2" -> "countdown" and "weather+watch 1" -> "weather", but "weather 2" is a card of its own."""
     name = name.split("+")[0]             # two sharing go by the first
-    return next((k for k in ("countdown", "watch", "chore", "inside") if name.startswith(k)), name)
+    return next((k for k in ("countdown", "watch", "chore") if name.startswith(k)), name)
 
 
 def settings(sign):
@@ -605,7 +583,6 @@ def settings(sign):
             "pages": {k: bool(pages.get(k, False)) for k in signpages.CAN},
             "split": {k: bool(share.get(k, on)) for k, on in signsplit.CAN.items()},
             "cards": {k: backon.is_on(chosen.get(k, on), back.get(k), time.time()) for k, _, on in CARDS}, "back": back,
-            "lead": s["lead"] if s.get("lead") in (0, 15, 30, 60, 120) else 60,
             "holidays": signholiday.choices(s.get("holidays")),
             "festive": {k: bool((s.get("festive") if isinstance(s.get("festive"), dict) else {}).get(k, True)) for k in ("sign", "pixoo")},
             "sign_days": signholiday.shown(s, "sign"),
@@ -615,7 +592,7 @@ def settings(sign):
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
 
 
-def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None, home=None):
+def all_cards(state, forecast, alerts, now, sign=None, stocks=None, home=None):
     """[(key, parts, news)] for everything with something to say, wanted or not.
     news identifies something worth interrupting for, or is None."""
     conf = settings(sign)
@@ -629,7 +606,6 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None, h
     warn = warning_parts(alerts, now, ink)
     week = forecast_parts(forecast, now, ink)
     home = home or {}
-    event = agenda.next_up(home.get("events") or [], now)
     danger = signpower.read(home.get("power"), now)
     ill = signhome.troubles(state.get("sysnet"))
     back = [] if down else (state.get("services") or {}).get("back") or []
@@ -649,15 +625,11 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, news=None, h
         ("weather 2", week[1], None),
         ("stocks", signstocks.parts(
             stocks, now, GAP, tuple(ink("stocks." + k) for k in ("label", "up", "down"))), None),
-        ("news", news_parts(news, now, ink), None),
         *countdown_cards(sign, now, ink),
         ("dirt", dirt_parts(state.get("dirt"), ink), None),
         ("nascar", nascar_parts(state.get("nascar"), now, ink), None),
         ("pihole", pihole_parts(state.get("pihole"), ink), None),
-        ("agenda", signhome.agenda_parts(event, now, ink), signhome.soon_enough(event, now, conf["lead"])),
         *signhome.chore_cards(sign, now, ink),
-        *signhome.inside_cards(signhome.rooms(home.get("rooms")),
-                               (state.get("weather") or {}).get("temp"), ink, warmth),
         ("pi", signhome.pi_parts(state.get("sysnet"), ink), tuple(kind for kind, _ in ill)),
         ("holiday", signholiday.parts(signholiday.today(now, conf["sign_days"])), now.date().isoformat()),
         ("stale", [] if fresh else [("orange", "BOARD NOT UPDATING    ")], None),
@@ -670,7 +642,7 @@ def styled(name, parts, conf):
     return signpages.turn(parts) if parts and conf["pages"].get(name) else parts
 
 
-def halves(state, forecast, alerts, now, sign=None, stocks=None, news=None, home=None):
+def halves(state, forecast, alerts, now, sign=None, stocks=None, home=None):
     """{card name: a short version, or None if it won't go in half the sign}."""
     ink, state, small = Ink(settings(sign)["colors"]), state or {}, signsplit.small
     out = {"watch %d" % (i + 1): None if isinstance(n, Statement)
@@ -731,7 +703,6 @@ def samples(now, ink=INK):
         "stocks": signstocks.parts({"at": now.timestamp(), "up": [["ABC", 9.4], ["XYZ", 7.1]],
                                     "down": [["DEF", -8.2], ["QRS", -6.5]]}, now, GAP,
                                    tuple(ink("stocks." + k) for k in ("label", "up", "down"))),
-        "news": [(ink("news.source"), "SOURCE: "), (ink("news.text"), "HEADLINES SCROLL BY LIKE THIS    ")],
         "countdown": countdown_parts("Christmas", "%d-12-25" % (
             now.year + (now.month == 12 and now.day > 25)), now, ink),
         "outage": [(ink("outage.text"), "DOWN: SERVICE NAME    ")],
@@ -743,10 +714,7 @@ def samples(now, ink=INK):
         "pihole": pihole_parts({"total": 1, "pct": 21}, ink),
         "power": signpower.parts({"level": 1, "start": now + dt.timedelta(hours=9), "end": now + dt.timedelta(hours=20),
                                   "why": ["wind"], "gust": 50}, now, ink),
-        "agenda": signhome.agenda_parts((now.replace(hour=18, minute=0) if now.hour < 18 else
-                                         now + dt.timedelta(minutes=45), "Dentist", False), now, ink),
         "chore": signhome.chore_parts("TRASH TONIGHT", ink),
-        "inside": signhome.inside_cards([("INSIDE", 70, 41)], 28, ink, warmth)[0][1],
         "pi": signhome.pi_parts({"temp_c": 82}, ink),
         "holiday": signholiday.parts(("christmas", ("red", "green"), "tree", "MERRY CHRISTMAS")),
     }
@@ -975,7 +943,7 @@ class Sources:
         self.stocks = signstocks.Movers(STOCKS_KEY, saved.get("stocks"))
         self.live, self.live_at, self.racing = None, None, False
         self.live_got = 0
-        self.fetch_at = self.stocks_job = self.agenda_at = None
+        self.fetch_at = self.stocks_job = None
         self.down, self.back, self.back_at = [], [], 0
         self.outlook, self.outlook_at, self.outlook_try, self.danger = None, 0, None, None
 
@@ -1059,11 +1027,8 @@ class Sources:
             self.fetch_at = time.monotonic()
             threading.Thread(target=_fetch, daemon=True).start()
         args = (state, self.forecast, alerts, now)
-        if agenda.links() and (self.agenda_at is None or time.monotonic() - self.agenda_at > AGENDA_EVERY):
-            self.agenda_at = time.monotonic()
-            threading.Thread(target=agenda.refresh, daemon=True).start()
         self._outlook(alerts, now)
-        kw = {"sign": sign, "stocks": self.stocks.data, "news": _file("news.json"), "home": home_now(now)}
+        kw = {"sign": sign, "stocks": self.stocks.data, "home": home_now(now)}
         show = sign.get("show")
         if show and 0 <= now.timestamp() - show["at"] < 600:
             real = {c[0]: c[1] for c in reversed(all_cards(*args, **kw))}
@@ -1095,7 +1060,7 @@ def with_jellyfin(state):
 
 def home_now(now):
     """What the cards about the house need that isn't in state.json."""
-    return {"events": agenda.events(now), "rooms": _file("homekit.json"), "power": _file("power.json")}
+    return {"power": _file("power.json")}
 
 
 def face(state, now, ink=INK, holiday=None):

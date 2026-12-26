@@ -1,6 +1,5 @@
 """
-signhome.py — cards about the house: the calendar, reminders, the Pi's health
-and the temperature inside.
+signhome.py — cards about the house: reminders and the Pi's health.
 
 Reminders live in sign.json as {"id", "name", "at", "days", "done"}. days are
 0 for Monday; none means just once, on "date". One stays up from its time
@@ -8,7 +7,6 @@ until somebody taps Done.
 """
 
 import datetime as dt
-import time
 
 import signlink
 from signfont import SMALL
@@ -16,7 +14,6 @@ from signfont import SMALL
 MOST_CHORES, MAX_CHORE = 20, 26
 CHORE_FOR = 12                        # hours a repeating one waits to be done
 ONCE_FOR = 7 * 24
-SENSOR_OLD = 3 * 3600                 # seconds before a room's reading is dropped
 HOT, FULL, PACKED = 80, 90, 97        # degrees C, % of the Pi's card, % of another drive
 ACROSS = 16                           # small letters in a line
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -53,55 +50,7 @@ def _box(rows, palette):
     return signlink.ink(rows, {k: signlink.rgb_of(v) for k, v in palette.items()})
 
 
-def page_icon(day):
-    """A tear-off calendar page with the date on it."""
-    number = signlink.two_lines("", str(day))          # small digits, low on the page
-    rows = ["0" * 13] + ["r" * 13] * 4 + ["w" + "0" * 11 + "w"] * 9 + ["w" * 13] + ["0" * 13]
-    wide = len(number[0])
-    left = (13 - wide) // 2
-    for y in range(7):
-        line = list(rows[6 + y])
-        for x, dot in enumerate(number[9 + y]):
-            if dot == "1":
-                line[left + x] = "w"
-        rows[6 + y] = "".join(line)
-    return _box(rows, {"r": "red", "w": "white"})
-
-
 BOX = ["0" * 11] * 2 + ["1" * 11] + ["1" + "0" * 9 + "1"] * 9 + ["1" * 11] + ["0" * 11] * 3
-
-
-# ---------------------------------------------------------------- calendar
-
-def when_words(at, now, all_day=False):
-    """"IN 40 MIN", "TODAY 6 PM", "FRI 9 AM"."""
-    left = (at - now).total_seconds() / 60
-    if not all_day and 0 < left <= 60:
-        return "IN %d MIN" % -(-left // 1)
-    day = "TODAY" if at.date() == now.date() else at.strftime("%a").upper()
-    if all_day:
-        return day
-    return day + at.strftime(" %-I %p" if not at.minute else " %-I:%M %p")
-
-
-def agenda_parts(event, now, ink):
-    if not event:
-        return []
-    at, title, all_day = event
-    when, name = when_words(at, now, all_day), plain(title)
-    parts = [(ink("agenda.title"), name + "    "), (ink("agenda.when"), when + "    ")]
-    colors = [c for c, _ in parts]
-    for icon, room in ((page_icon(at.day), 13), ([], ACROSS)):
-        if name and len(name) <= room:
-            return signlink.Picture(parts, beside(icon, (name, when), colors))
-    return parts
-
-
-def soon_enough(event, now, lead):
-    """What makes it news: it's within the lead time the owner picked."""
-    if not event or event[2] or not lead or (event[0] - now).total_seconds() > lead * 60:
-        return None
-    return event[1], event[0].isoformat()
 
 
 # ---------------------------------------------------------------- reminders
@@ -210,46 +159,3 @@ def pi_parts(sysnet, ink):
         return parts
     return signlink.Picture(parts, beside([], lines if len(lines) == 2 else wrap(lines[0], ACROSS),
                                           (color, color)))
-
-
-# ---------------------------------------------------------------- inside
-
-def rooms(readings, ts=None):
-    """[(name, degrees F, humidity or None)] from recent readings."""
-    out, ts = [], ts or time.time()
-    for key, r in sorted((readings or {}).items() if isinstance(readings, dict) else []):
-        try:
-            if ts - r["ts"] <= SENSOR_OLD and -40 <= r["temp_f"] <= 150:
-                out.append((plain(str(r.get("label") or key)), round(r["temp_f"]),
-                            None if r.get("humidity") is None else round(r["humidity"])))
-        except (KeyError, TypeError):
-            continue
-    return out
-
-
-def inside_cards(found, outside, ink, warmth):
-    """With one sensor, in against out. With more, a card for each room."""
-    label, out = signlink.rgb_of(ink("inside.text")), []
-
-    def side(lines, temp):
-        rows = signlink.two_lines(*[w.ljust(max(map(len, lines))) for w in lines])
-        return signlink.ink(rows, label) + signlink.blank(3) + signlink.typeset(
-            [(ink("inside.temp", warmth(temp)), "%d\u00b0" % temp)])
-    for i, (name, temp, damp) in enumerate(found[:4]):
-        wet = "" if damp is None else "%d%%" % damp
-        parts = [(ink("inside.text"), "%s " % (name if len(found) > 1 else "INSIDE")),
-                 (ink("inside.temp", warmth(temp)), "%d\u00b0    " % temp)]
-        columns = None
-        if len(found) == 1 and outside is not None:
-            parts += [(ink("inside.text"), "OUTSIDE "), (ink("inside.temp", warmth(outside)), "%d\u00b0    " % outside)]
-            a, b = side(("IN", wet), temp), side(("OUT", ""), outside)
-            room = signlink.WIDTH - len(a) - len(b)
-            if room >= 4:
-                columns = a + signlink.blank(room) + b
-        if columns is None:
-            title = name if len(found) > 1 else "INSIDE"
-            columns = signlink.centered(side((title[:12].strip(), wet and wet + " HUMID"), temp))
-        if len(columns) <= signlink.WIDTH:
-            parts = signlink.Picture(parts, columns)
-        out.append(("inside %d" % (i + 1), parts, None))
-    return out

@@ -142,12 +142,12 @@ class Modules(unittest.TestCase):
             h.path, h.headers, h.rfile = "/sign", {"Content-Length": str(len(body))}, io.BytesIO(body.encode())
             with patch.multiple(h, send_response=lambda *a: None, send_header=lambda *a: None, end_headers=lambda: None):
                 h.do_POST()
-        post("do=settings&m_message=&ms_message=30&t_news=60&b_news=4h")
+        post("do=settings&m_message=&ms_message=30&t_countdown=60&b_countdown=4h")
         self.assertTrue(on("warning") and not on("message"))
         back = lambda: ticker.settings(signpage.load())["back"]
-        self.assertIn("news", back())
-        post("do=settings&t_news=60&b_news=")                     # "When I turn it on"
-        self.assertNotIn("news", back())
+        self.assertIn("countdown", back())
+        post("do=settings&t_countdown=60&b_countdown=")                     # "When I turn it on"
+        self.assertNotIn("countdown", back())
 
 
 if __name__ == "__main__":

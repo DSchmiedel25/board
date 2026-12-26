@@ -6,7 +6,7 @@ take turns, for anyone who'd rather not wait for it to scroll by.
 import signlink
 from signfont import SMALL
 
-CAN = ("news", "playing", "stocks", "nascar", "dirt")     # cards that may
+CAN = ("playing", "stocks", "nascar", "dirt")     # cards that may
 ACROSS = 16                           # small letters in a line
 HOLD = 3000                           # ms for each screen
 MOST = 8                              # screens; each is 4.6 KB to send

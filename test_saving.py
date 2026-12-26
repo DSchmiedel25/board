@@ -36,11 +36,11 @@ class Saving(_Base):
     def test_nothing_changed_changes_nothing(self):
         for conf in (ticker.settings(None),
                      ticker.settings({"settings": {"cards": {"pihole": True, "now": False}, "colors": {"now.text": "#ff0000"},
-                                                   "always": ["dirt"], "lead": 15, "split": {"stocks": True}, "guests": False, "animate": True,
+                                                   "always": ["dirt"], "split": {"stocks": True}, "guests": False, "animate": True,
                                                    "holidays": {"halloween": False}, "festive": {"sign": False, "pixoo": True},
                                                    "back": {"now": {"pick": "7d", "at": "", "until": 9e9}},
-                                                   "match": {"news": ["weather", 60], "now": ["", 20]}, "pages": {"news": True},
-                                                   "secs": {"news": 90}, "order": ["news", "pihole"]}})):
+                                                   "match": {"countdown": ["weather", 60], "now": ["", 20]}, "pages": {"dirt": True},
+                                                   "secs": {"countdown": 90}, "order": ["countdown", "pihole"]}})):
             with signpage.changing() as d:
                 d["settings"] = conf
             self.assertEqual(self.sign(""), conf)
@@ -53,14 +53,14 @@ class Saving(_Base):
         self.assertEqual(got, {**was, "cards": {**was["cards"], "pihole": True}})
         got = self.sign("c_pihole")                                           # named but not there: switched off
         self.assertEqual(got, was)
-        self.assertEqual(self.sign("t_news", t_news="120")["secs"]["news"], 120)
+        self.assertEqual(self.sign("t_countdown", t_countdown="120")["secs"]["countdown"], 120)
         self.assertEqual(self.sign("k_now.text", **{"k_now.text": "#00ff00"})["colors"]["now.text"], "#00ff00")
         got = self.sign("k_now.text", **{"k_now.text": ""})
         self.assertFalse(got["colors"].get("now.text"))
-        self.assertEqual(got["secs"]["news"], 120)
+        self.assertEqual(got["secs"]["countdown"], 120)
         self.assertEqual(self.sign("m_now", m_now="")["match"]["now"], ["", was["match"]["now"][1]])
-        got = self.sign("c_news,b_news", b_news="4h")
-        self.assertTrue(got["back"]["news"]["until"])
+        got = self.sign("c_countdown,b_countdown", b_countdown="4h")
+        self.assertTrue(got["back"]["countdown"]["until"])
         self.assertEqual(self.sign("clock", clock="60")["back"], got["back"])         # and that stays
 
         cfg = control.load()
@@ -92,9 +92,9 @@ class Saving(_Base):
         self.pixoo("power")                                                   # one phone
         self.sign("c_pihole", c_pihole="on")
         self.pixoo("services")                                                # the other, opened before that
-        self.sign("c_news", c_news="on")
+        self.sign("c_countdown", c_countdown="on")
         got = control.load()["screens"], ticker.settings(signpage.load())["cards"]
-        self.assertEqual((got[0]["power"], got[0]["services"], got[1]["pihole"], got[1]["news"]), (False, False, True, True))
+        self.assertEqual((got[0]["power"], got[0]["services"], got[1]["pihole"], got[1]["countdown"]), (False, False, True, True))
 
 
 for _name in [n for n in dir(_Base) if n.startswith("test_")]:

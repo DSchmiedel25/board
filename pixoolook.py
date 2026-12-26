@@ -109,8 +109,7 @@ def _screens(look):
         "podium": lambda: pick(board.race_candidates(nc), "podium", lambda: draw("podium", w=race())),
         "services": lambda: pick(wx["services"].get("rows") or wx["services"].get("offline"), "services",
                                  lambda: draw("services", w=board.DEMO_WX)),
-        "agenda": lambda: pick(pixoohome.plans(home, now), "agenda", lambda: pixoomodern.today(
-            board, now, [("chore", "", "Trash tonight"), ("today", "6:00", "Dentist")])),
+        "agenda": lambda: pick(pixoohome.plans(home, now), "agenda", lambda: pixoomodern.reminders(now, ["Trash tonight", "Feed the cat"])),
         "pi": lambda: pick(sysnet.get("temp_c") or sysnet.get("disks"), "pi", lambda: draw("pi", w={"sysnet": {
             "temp_c": 52, "disks": [{"mount": "/", "pct": 38}], "mem": {"pct": 41}}})),
         "pihole": lambda: pick(wx["pihole"].get("total"), "pihole", lambda: draw("pihole", w=board.DEMO_WX)),

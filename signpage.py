@@ -15,7 +15,7 @@ import os
 import re
 import secrets
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 from contextlib import contextmanager
 
 import safefile
@@ -201,7 +201,7 @@ def _as_form(conf):
                           ("w_", {k: "always" if k in conf["always"] else "needed" for k in needed.CARDS}),
                           ("b_", {k: r["pick"] for k, r in conf["back"].items()}), ("bt_", {k: r.get("at", "") for k, r in conf["back"].items()}),
                           ("m_", {k: m[0] for k, m in conf["match"].items()}), ("ms_", {k: m[1] for k, m in conf["match"].items()}),
-                          ("", {k: conf[k] for k in ("clock", "scrolls", "msg_for", "msg_gap", "pixoo", "lead")})):
+                          ("", {k: conf[k] for k in ("clock", "scrolls", "msg_for", "msg_gap", "pixoo")})):
         out.update({first + k: str(v) for k, v in values.items()})
     return {**out, "order": ",".join(conf["order"])}
 
@@ -292,8 +292,6 @@ def _handle(form, do):
             new["split"] = {k: "h_" + k in form for k in signsplit.CAN}
         if form.get("pixoo"):
             new["pixoo"] = form["pixoo"]
-        if form.get("lead", "").isdigit():
-            new["lead"] = int(form["lead"])
         if "has_days" in form:
             new["holidays"] = {h[0]: "y_" + h[0] in form for h in signholiday.HOLIDAYS}
         if "has_festive" in form:
@@ -340,10 +338,6 @@ def _handle(form, do):
             if form["card"] == "clock":       # and stop a timer that's flashing
                 d["timers"] = [t for t in d.get("timers") or [] if t["ends"] > time.time()]
         return ""
-    if do in ("calendar", "uncalendar"):
-        import agenda
-        return (agenda.add(form.get("link", ""), form.get("name", "")) if do == "calendar"
-                else agenda.remove(form.get("name", "")))
     if do == "chore":
         return _add_chore(form)
     if do in ("done", "unchore"):
@@ -353,10 +347,6 @@ def _handle(form, do):
             else:
                 d["chores"] = [c for c in d.get("chores") or [] if c["id"] != form.get("name")]
         return ""
-    if do in ("feed", "unfeed"):
-        import feeds
-        return (feeds.add(form.get("link", ""), form.get("name", "")) if do == "feed"
-                else feeds.remove(form.get("name", "")))
     if do == "countdown":
         name = tidy(form.get("name", ""), MAX_NAME)
         try:
@@ -396,17 +386,14 @@ QUIET = {
     "watch": "Example. No watches or advisories right now.",
     "playing": "Example. Nothing is playing.",
     "stocks": "Example. No stock data yet.",
-    "news": "Example. No recent headlines.",
     "countdown": "Example. No countdowns yet.",
     "outage": "Example. Everything is up.",
     "race": "Example. Shows during a race.",
     "nascar": "Example. No race scheduled.",
     "dirt": "Example. No dirt races coming up.",
     "pihole": "Example. No Pi-hole data.",
-    "agenda": "Example. Nothing coming up.",
     "power": "Example. The risk is low right now.",
     "chore": "Example. Nothing due right now.",
-    "inside": "Example. No readings yet. See the Settings tab.",
     "pi": "Example. The Pi is fine.",
     "holiday": "Example. Shows on the day.",
 }
@@ -424,7 +411,7 @@ def cards_now():
     real = {}
     for key, parts, _ in ticker.all_cards(state, data.get("forecast"),
                                           ticker._file("alerts.json"), now, sign=sign,
-                                          stocks=data.get("stocks"), news=ticker._file("news.json"), home=ticker.home_now(now)):
+                                          stocks=data.get("stocks"), home=ticker.home_now(now)):
         real.setdefault(ticker.base(key), parts)
     spare = ticker.samples(now, ink)
     out = {"clock": signlink.preview(
@@ -432,7 +419,7 @@ def cards_now():
         else ticker.face(state, now, ink, signholiday.today(now, conf["sign_days"])), True), "pps": conf["pps"]}
     both = [c for c in ticker.cards(state, data.get("forecast"), ticker._file("alerts.json"), now,
                                     sign=sign, stocks=data.get("stocks"),
-                                    news=ticker._file("news.json"), conf=conf, home=ticker.home_now(now)) if "+" in c[0]]
+                                    conf=conf, home=ticker.home_now(now)) if "+" in c[0]]
     import signsplit
     example = signsplit.pair([("weather", spare["weather"], None), ("watch 1", spare["watch"], None)],
                              {"watch 1": signsplit.watch("WINTER STORM WATCH", ink("watch.text"))},
@@ -983,15 +970,7 @@ fieldset+.hint{margin-top:12px}
 <button>Make a link</button></form></details></section></div>
 <div class="tp" data-with="settings" hidden>
 <h3 class="grp">What they show</h3>
-<section class="list"><details id="d_cal"><summary><h2>Calendars</h2></summary>{{CALENDARS}}
-<form method="post" action="/sign">
-<input type="hidden" name="do" value="calendar">
-<label class="f" for="clink">Calendar link</label>
-<input type="text" id="clink" name="link" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" maxlength="600" placeholder="https:// or webcal://" required>
-<label class="f" for="cname">Name (optional)</label>
-<input type="text" id="cname" name="name" maxlength="20" autocomplete="off">
-<p class="hint">Google: on a computer, open the calendar's settings and copy "Secret address in iCal format". iPhone: tap the i next to the calendar, turn on Public Calendar, then Share Link. Anyone with that link can see the calendar, so keep it private.</p>
-<button>Add calendar</button></form></details><details id="d_chores"><summary><h2>Reminders</h2></summary>{{CHORES}}
+<section class="list"><details id="d_chores"><summary><h2>Reminders</h2></summary>{{CHORES}}
 <form method="post" action="/sign">
 <input type="hidden" name="do" value="chore">
 <label class="f" for="chname">What</label>
@@ -1007,16 +986,7 @@ fieldset+.hint{margin-top:12px}
 <input type="text" id="name" name="name" maxlength="{{MAXNAME}}" autocomplete="off" placeholder="Christmas" required>
 <label class="f" for="date">Date</label>
 <input type="date" id="date" name="date" min="{{TODAY}}" required>
-{{PREVIEW}}<button>Add countdown</button></form></details><details id="d_feeds"><summary><h2>News feeds</h2></summary>
-<p class="hint">Used by the sign and your wall board. The sign shows one headline at a time.</p>{{FEEDS}}
-<form method="post" action="/sign">
-<input type="hidden" name="do" value="feed">
-<label class="f" for="link">Link</label>
-<input type="text" id="link" name="link" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" maxlength="500" placeholder="https://example.com/feed" required>
-<label class="f" for="fname">Short name (optional)</label>
-<input type="text" id="fname" name="name" maxlength="12" autocomplete="off">
-<p class="hint">A site's main page often works too. Checking it takes a few seconds.</p>
-<button>Add feed</button></form></details></section></div>
+{{PREVIEW}}<button>Add countdown</button></form></details></section></div>
 <form id="settings" method="post" action="/sign" autocomplete="off">
 <input type="hidden" name="do" value="settings"><input type="hidden" name="order" value="{{ORDER}}">
 <div class="tp" id="p_modules" role="tabpanel" aria-labelledby="tab_modules" hidden>
@@ -1040,7 +1010,6 @@ fieldset+.hint{margin-top:12px}
 <div class="tp" data-with="settings" hidden>
 <h3 class="grp">How they're doing</h3>
 <section class="list"><details id="d_pi"><summary><h2>Pi health</h2><small>{{PIWELL}}</small></summary>{{PI}}</details>
-<details id="d_rooms"><summary><h2>Inside temperature</h2></summary>{{ROOMS}}</details>
 <details id="d_data"><summary><h2>Where the data comes from</h2><small>{{DATAWELL}}</small></summary>{{HEALTH}}</details></section>
 <div class="acts"><button type="button" class="quiet" data-board="refresh">Refresh data</button>
 <button type="button" class="quiet" data-board="restart">Restart Pixoo</button></div>
@@ -1069,14 +1038,6 @@ def _item(title, small, do, button, name="", more=""):
             '<input type="hidden" name="do" value="%s"><input type="hidden" name="name" value="%s">%s'
             '<button class="quiet" aria-label="%s %s">%s</button></form></div>' % (
                 e(title), e(small), do, e(name), more, button, e(title), button))
-
-
-def _calendars():
-    import agenda
-    down = agenda.failing()
-    return "".join(_item(name, "Not loading. The last copy is still used." if name in down else
-                         urlsplit(link).hostname or "", "uncalendar", "Remove", name)
-                   for name, link in agenda.saved()) or '<p class="hint">No calendars yet.</p>'
 
 
 def _power():
@@ -1111,15 +1072,6 @@ def _chores(d):
     return "".join(_item(c["name"], "%s at %s" % (signhome.repeats(c), dt.time.fromisoformat(
         c["at"]).strftime("%-I:%M %p")), "unchore", "Remove", c["id"])
         for c in sorted(d.get("chores") or [], key=lambda c: c["at"]))
-
-
-def _feeds():
-    import feeds
-    down = feeds.failing()
-    return "".join(_item(name, ("Not loading. " if name in down else "")
-                         + re.sub(r"^https?://(www\.)?", "", link)[:60],
-                         "unfeed", "Remove", name) for name, link in feeds.load()) or (
-        '<p class="hint">No feeds yet.</p>')
 
 
 def _time(secs):
@@ -1191,9 +1143,7 @@ def _settings(d, sides, pixoo_order):
     words = {k: label for k, label, _ in ticker.CARDS}
     shown = {k: label for k, label, _ in together.SCREENS}
     extra = {"now": '<label class="tog"><span>Animate the weather icons<small>The sign stays dark for about 3 seconds while they load.</small></span>'
-             '<input type="checkbox" name="animate"%s></label>' % (" checked" if conf["animate"] else ""),
-             "agenda": select("lead", "Heads up before an event", (
-                 (0, "None"), (15, "15 min"), (30, "30 min"), (60, "1 hour"), (120, "2 hours")), conf["lead"])}
+             '<input type="checkbox" name="animate"%s></label>' % (" checked" if conf["animate"] else "")}
 
     screens = [("", "Photos")] + [(k, label) for k, label, _ in together.SCREENS if k != "photo"]
 
@@ -1373,7 +1323,7 @@ def page(err="", note="", pixoo=None):
                 0: "today", 1: "tomorrow"}.get(days, "%d days" % days)),
                 "remove", "Remove", c["name"])
     out = PAGE
-    pixoo = {**dict.fromkeys(("PI", "PIWELL", "DATAWELL", "ROOMS", "NEWSHOTS", "GUESTSHOTS", "PIXOOORDER", "PIN", "PHOTOS", "HEALTH",
+    pixoo = {**dict.fromkeys(("PI", "PIWELL", "DATAWELL", "NEWSHOTS", "GUESTSHOTS", "PIXOOORDER", "PIN", "PHOTOS", "HEALTH",
                               "PIXOOCSS", "PIXOOJS"), ""), **(pixoo or {"BRIGHT": bright()})}
     sides = pixoo.pop("SIDES", {})
     for key, value in (
@@ -1383,7 +1333,7 @@ def page(err="", note="", pixoo=None):
             ("POWER", "" if d.get("off") else " checked"), ("ONOFF", "Off" if d.get("off") else "On"),
             ("PRESETS", "".join('<button type="button" class="quiet" data-min="%d" aria-label="%d minutes">%d</button>' % (
                 m, m, m) for m in (5, 10, 15, 30, 60))),
-            ("NOW", up), ("FEEDS", _feeds()), ("CALENDARS", _calendars()), ("DUE", _due(d)), ("POWER_RISK", _power()), ("CHORES", _chores(d)),
+            ("NOW", up), ("DUE", _due(d)), ("POWER_RISK", _power()), ("CHORES", _chores(d)),
             ("WEEK", "".join('<label><input type="checkbox" name="day%d"><span>%s</span></label>' % x
                              for x in enumerate(signhome.DAYS))), ("LIST", rows), ("GUESTS", _guests()),
             ("PREVIEW", PREVIEW), ("PICKER", PICKER), ("CUSTOM", CUSTOM), ("SCRIPT", SCRIPT), ("OWNER", OWNER_SCRIPT), *_settings(d, sides, pixoo["PIXOOORDER"].split(",")), ("MAXNAME", str(MAX_NAME)), ("MAX", str(MAX_TEXT)),

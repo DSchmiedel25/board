@@ -51,19 +51,33 @@ def switch(label, name, on, about, extra=""):
         label, ' name="%s"' % name if name else "", " checked" if on else "", extra, html.escape(about))
 
 
+def picture(tag, about, on, attr=""):
+    """What it looks like. Tapping it puts it up, if attr says how."""
+    if not attr:
+        return '<div class="pic">%s</div>' % tag
+    return '<button type="button" class="pic" %s aria-label="Show %s on the %s now">%s<span>Show now</span></button>' % (attr, html.escape(about), on, tag)
+
+
 def sign_side(key, label, about, on, note, back=""):
     """A card's switch and picture. note is what to say when the picture is an example."""
-    return ('<div class="side">%s<canvas width="768" height="128" data-card="%s" role="img" aria-label="%s on the sign"></canvas>%s'
-            '<small id="n_%s" hidden>%s</small>%s</div>') % (
+    return '<div class="side">%s%s<small id="n_%s" hidden>%s</small>%s</div>' % (
         switch(label, "c_" + key, on, "Show %s on the sign" % about) if on is not None else '<p class="cap">%s</p>' % label,
-        key, html.escape(about), "" if key == "message" else '<button type="button" class="quiet go" data-show="%s" '
-        'aria-label="Show %s on the sign now">Show now</button>' % (key, html.escape(about)), key, html.escape(note), back)
+        picture('<canvas width="768" height="128" data-card="%s"></canvas>' % key, about, "sign",
+                "" if key == "message" else 'data-show="%s"' % key), key, html.escape(note), back)
 
 
 def pixoo_side(screen, toggle, about, back=""):
-    return ('<div class="side px">%s<img data-look="%s" alt="%s on the Pixoo" width="64" height="64">%s<small hidden>Example</small>%s</div>'
-            % (toggle, screen, html.escape(about), "" if screen == "message" else '<button type="button" class="quiet go" data-px="%s" '
-               'aria-label="Show %s on the Pixoo now">Show now</button>' % (screen, html.escape(about)), back))
+    return '<div class="side px">%s%s%s<small class="ex" hidden>Example</small>%s</div>' % (
+        toggle, picture('<img data-look="%s" alt="" width="64" height="64">' % screen, about, "Pixoo",
+                        "" if screen == "message" else 'data-px="%s"' % screen),
+        '<button type="button" class="quiet" id="replay" hidden>Replay</button>' if screen == "weather" else "", back)
+
+
+def few(sides):
+    """The first card, with any others folded up under it once there are more than two."""
+    if len(sides) < 3:
+        return "".join(sides)
+    return '%s<details class="rest"><summary>%d more</summary>%s</details>' % (sides[0], len(sides) - 1, "".join(sides[1:]))
 
 
 def nothing(words):
@@ -88,10 +102,10 @@ def fixed(key, name, sign, pixoo, more):
 
 
 # What's set up elsewhere on the page: (button, tab, section).
-LINKS = {"today": (("Calendars", "more", "d_cal"), ("Reminders", "more", "d_chores")),
-         "countdown": (("Add or remove countdowns", "more", "d_count"),), "news": (("Add or remove feeds", "more", "d_feeds"),),
-         "holiday": (("Pick which holidays", "more", "d_days"),), "photo": (("Add or remove photos", "photos", ""),),
-         "message": (("Send a message", "message", ""),)}
+LINKS = {"today": (("Calendars", "settings", "d_cal"), ("Reminders", "settings", "d_chores")),
+         "countdown": (("Add or remove countdowns", "settings", "d_count"),), "news": (("Add or remove feeds", "settings", "d_feeds"),),
+         "holiday": (("Pick which holidays", "settings", "d_days"),), "photo": (("Add or remove photos", "send", "s_photos"),),
+         "message": (("Send a message", "send", "s_message"),)}
 
 
 def links(key):

@@ -123,6 +123,34 @@ def _screens(look):
     }
 
 
+TYPING, STEP = 11.2, .1                # seconds: how long it types for, and between pictures
+_typed = [None, b""]                  # what it was drawn from, the moving picture
+
+
+def typing():
+    """The weather typing itself out, as a PNG that plays once. Kept until the weather changes."""
+    import board
+    import pixoomodern
+    wx = _state(board.DATA_DIR).get("weather") or {}
+    if "temp" not in wx or wx.get("status") in ("OFFLINE", "UNKNOWN"):
+        wx = {**board.DEMO_WX, "status": "OK"}
+    key = [wx.get(k) for k in ("temp", "feels", "code", "wind", "wind_dir", "high", "low", "status")] + [
+        board.is_dark(), dt.date.today().isoformat()]
+    with _lock:
+        if _typed[0] != key:
+            held = dict(pixoomodern.LOOK)
+            pixoomodern.LOOK.update(typed=True, asked=False)
+            try:
+                frames = [board.SCREENS["weather"]({}, {}, wx, {}, phase=i * STEP / board.WEATHER_STEP).convert("RGB")
+                          for i in range(int(TYPING / STEP) + 1)]
+            finally:
+                pixoomodern.LOOK.update(held)
+            out = io.BytesIO()
+            frames[0].save(out, format="PNG", save_all=True, append_images=frames[1:], duration=int(STEP * 1000), loop=1)
+            _typed[:] = key, out.getvalue()
+        return _typed[1]
+
+
 def looks(look="modern"):
     """{screen: {"src": a picture, "sample": whether it's an example}}. One that
     can't be drawn is left out rather than taking the rest with it."""

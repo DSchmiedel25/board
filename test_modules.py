@@ -118,6 +118,20 @@ class Modules(unittest.TestCase):
             img = draw(**kw)                                                 # one that twinkles for a holiday is a list
             self.assertEqual((img[0][0] if isinstance(img, tuple) else img).size, (64, 64), kw)
 
+    def test_weather_types_itself_out(self):
+        import pixoomodern
+        held = dict(pixoomodern.LOOK)
+        moving = Image.open(io.BytesIO(pixoolook.typing()))
+        self.assertGreater(moving.n_frames, 50)
+        self.assertEqual((moving.size, moving.info.get("loop")), ((64, 64), 1))
+        lit = []
+        for i in (3, moving.n_frames - 1):
+            moving.seek(i)
+            lit.append(sum(max(p) > 60 for p in moving.convert("RGB").getdata()))
+        self.assertLess(lit[0] * 3, lit[1])                                  # a command first, then the answer
+        self.assertIs(pixoolook.typing(), pixoolook.typing())                # drawn once
+        self.assertEqual(pixoomodern.LOOK, held)
+
     def test_going_along(self):
         """The switch for alerts and messages is what the Match tab says."""
         on = lambda k: re.search(r'<input type="checkbox"( checked)? data-says="[^"]*%s' % k, self.page()).group(1)

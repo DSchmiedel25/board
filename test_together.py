@@ -377,7 +377,7 @@ class Together(unittest.TestCase):
             self.assertEqual(board.settings()["screens"], {"nascar", "photo"})
             self.assertEqual((board.settings()["pin"], board.settings()["brightness"]), (None, "auto"))
             self.assertNotIn("{{", page)
-            for tab in ("now", "message", "modules", "photos", "match", "more"):
+            for tab in ("now", "modules", "send", "settings"):
                 self.assertIn('id="p_%s"' % tab, page)
 
     def test_real_drawings(self):

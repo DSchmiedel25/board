@@ -64,6 +64,32 @@ def match(saved, card):
     return [got[0] if got[0] in known else usual[0], got[1] if got[1] in SECONDS else usual[1]]
 
 
+# How long each Pixoo screen usually stays up, for the settings page. board.py
+# has its own times for mornings and race nights.
+USUALLY = {"flag": 14, "weather": 14, "nascar": 12, "podium": 10, "photo": 12, "services": 10, "jellyfin": 18,
+           "agenda": 12, "pi": 8, "holiday": 12, "power": 12, "pihole": 12}
+
+
+def times(saved):
+    """The screen times somebody picked, from screens.json. The page used to
+    save the usual ones too, whatever was changed, so those don't count unless
+    the file is from after that was fixed."""
+    dwell = saved.get("dwell")
+    out = {k: int(v) for k, v in (dwell if isinstance(dwell, dict) else {}).items() if k in USUALLY and str(v).isdigit()}
+    return out if saved.get("timed") else {k: v for k, v in out.items() if v not in (USUALLY[k], 12)}
+
+
+def merged(now, form):
+    """A form as if the page had sent everything, when it only sent what
+    changed. now is the form as things stand. "changed" names what's different:
+    one that's named but not there was unchecked, or cleared."""
+    if "changed" not in form:
+        return form
+    names = [n for n in form["changed"].split(",") if n]
+    return {**{k: v for k, v in now.items() if k not in names}, **{k: form[k] for k in names if k in form},
+            "do": form.get("do", ""), "changed": form["changed"]}
+
+
 def solo(conf):
     """Pixoo screens that no card switched on for the sign would bring up."""
     with_it = {conf["match"][card][0] for card, on in conf["cards"].items() if on and card in conf["match"]}

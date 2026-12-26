@@ -38,7 +38,7 @@ GUESTS = os.path.join(HERE, "guests.json")
 MAX_BODY, MAX_TEXT, MAX_GUESTS = 4096, 60, 10
 MOST_AT_ONCE = 24                     # visitors
 LONGEST = 120                         # minutes a message can last
-TOKEN = re.compile(r"/([A-Za-z0-9_-]{22,64})(/preview|/photo)?")
+TOKEN = re.compile(r"/([A-Za-z0-9_-]{22,64})(/preview|/photo|/clip)?")
 
 
 # ---------------------------------------------------------------- the list
@@ -197,14 +197,14 @@ def allowance(g, now):
         says.append("%d left %s." % (max(0, can["daily"] - used(g, now)),
                                      "this hour" if can["per"] == "hour" else "today"))
     if says and can["photos"] != "off":
-        says.append("Messages and photos both count.")
+        says.append("Messages, photos and videos all count.")
     return " ".join(says)
 
 
 _photos = threading.Lock()
 
 
-def send_photo(token, blob, now=None):
+def send_photo(token, blob, now=None, clip=False):
     """(what went wrong or "", what to tell them)."""
     now = now or time.time()
     g = find(token)
@@ -216,16 +216,16 @@ def send_photo(token, blob, now=None):
     if can["ends"] and now >= can["ends"]:
         return ENDED, ""
     if can["photos"] == "off":
-        return "This link can't send photos.", ""
+        return "This link can't send photos or videos.", ""
     import ticker
     if not ticker.settings(signpage.load())["guests"]:
-        return "Photos are turned off right now. Try again later.", ""
-    img = guestphotos.read(blob)
+        return "Photos and videos are turned off right now. Try again later.", ""
+    img = guestphotos.read_clip(blob) if clip else guestphotos.read(blob)
     if not img:
-        return "That photo didn't come through. Try another.", ""
+        return "That %s didn't come through. Try another." % ("clip" if clip else "photo"), ""
     with _photos:                         # counted and kept one at a time
         if guestphotos.full(g["name"], now):
-            return "That's all the photos there's room for today. Try again tomorrow.", ""
+            return "That's all there's room for today. Try again tomorrow.", ""
         why = _count(token, now)
         if why:
             return why, ""
@@ -306,10 +306,10 @@ def pace():
 
 
 PHOTO_JS = r"""
-photoEditor({add: async canvas => {
-  const say = document.getElementById("upstat");
-  const blob = await new Promise(ok => canvas.toBlob(ok, "image/png"));
-  const r = await fetch(document.getElementById("photo").dataset.to, {method: "POST", body: blob});
+photoEditor({clips: true, add: async (canvas, file, clip) => {
+  const say = document.getElementById("upstat"), to = document.getElementById("photo").dataset;
+  const blob = clip || await new Promise(ok => canvas.toBlob(ok, "image/png"));
+  const r = await fetch(clip ? to.clip : to.to, {method: "POST", body: blob});
   const got = await r.json();
   say.textContent = got.say;
   say.className = got.ok ? "ok" : "err";
@@ -323,13 +323,14 @@ def photo_box(token, can):
     if can["photos"] == "off" or not can["on"] or can["ends"] and time.time() >= can["ends"]:
         return ""
     editor = photoedit.HTML
-    for old, new in (("Board preview", "How it will look"), (">Skip<", ">Cancel<"), (">Add to board<", ">Send photo<")):
+    for old, new in (("Board preview", "How it will look"), (">Skip<", ">Cancel<"), (">Add to board<", ">Send it<"), (">Whole photo<", ">Show all of it<")):
         editor = editor.replace(old, new)
-    return ('<section id="photo" data-to="/%s/photo"><h2>Send a photo</h2>'
-            '<p class="hint">It goes on a small square screen, 64 dots across, so close-ups work best. It\'s deleted '
-            'after 24 hours unless it gets saved.</p><input type="file" id="pick" accept="image/*">'
-            '<label for="pick" class="filebtn">Choose a photo</label>%s<p id="upstat" role="status"></p></section>'
-            % (token, editor))
+    return ('<section id="photo" data-to="/%s/photo" data-clip="/%s/clip"><h2>Send a photo or video</h2>'
+            '<p class="hint">It goes on a small square screen, 64 dots across, so close-ups work best. Videos play up to '
+            '7.5 seconds, with no sound. It\'s deleted after 24 hours unless it gets saved.</p>'
+            '<input type="file" id="pick" accept="image/*,video/*">'
+            '<label for="pick" class="filebtn">Choose a photo or video</label>%s<p id="upstat" role="status"></p></section>'
+            % (token, token, editor))
 
 
 def page(token, nonce, err="", sent=False):
@@ -380,7 +381,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
                          "default-src 'none'; style-src 'unsafe-inline'; "
-                         + ("script-src 'nonce-%s'; connect-src 'self'; img-src blob:; " % nonce
+                         + ("script-src 'nonce-%s'; connect-src 'self'; img-src blob:; media-src blob:; " % nonce
                             if nonce else "") +
                          "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
@@ -389,8 +390,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _guest(self):
         m = TOKEN.fullmatch(self.path.split("?")[0])
-        if m and find(m.group(1)) and m.group(2) != (
-                "/photo" if self.command != "POST" else "/preview"):
+        if m and find(m.group(1)) and m.group(2) not in (
+                ("/photo", "/clip") if self.command != "POST" else ("/preview",)):
             return m.group(1)
         self.close_connection = True
         self._reply(404, "Not found")
@@ -416,12 +417,12 @@ class Handler(BaseHTTPRequestHandler):
         if not token:
             return
         n = self.headers.get("Content-Length") or ""
-        photo = self.path.partition("?")[0].endswith("/photo")
-        if not n.isdigit() or int(n) > (guestphotos.MAX_BYTES if photo else MAX_BODY):
+        kind = self.path.partition("?")[0].rpartition("/")[2]
+        if not n.isdigit() or int(n) > {"photo": guestphotos.MAX_BYTES, "clip": guestphotos.MAX_CLIP}.get(kind, MAX_BODY):
             self.close_connection = True
             return self._reply(413, "Too large")
-        if photo:
-            err, say = send_photo(token, self.rfile.read(int(n)))
+        if kind in ("photo", "clip"):
+            err, say = send_photo(token, self.rfile.read(int(n)), clip=kind == "clip")
             return self._reply(400 if err else 200, json.dumps({"ok": not err, "say": err or say}), kind="application/json")
         form = dict(parse_qsl(self.rfile.read(int(n)).decode("utf-8", "replace")))
         done = form.get("do") == "done"

@@ -33,7 +33,7 @@ SCREENS = [
     ("power",    "Power risk",  "How likely the weather is to knock it out"),
     ("pihole",   "Pi-hole",     "How much it has blocked in the last day"),
 ]
-WHOSE = [("mine", "My photos and clips"), ("guests", "Guest photos")]      # each can be left out of Photos
+WHOSE = [("mine", "My photos and clips"), ("guests", "Guest photos and clips")]      # each can be left out of Photos
 STARTS_OFF = {"pihole"}               # until somebody switches them on
 RANK = {"warning": WARNING, "outage": OUTAGE, "race": RACE}
 # Sign card -> [Pixoo screen, seconds] until the owner picks others. "" means

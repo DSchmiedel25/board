@@ -419,7 +419,7 @@ def guest_shots(*states):
 def new_shots():
     """For the first tab: the ones waiting to be looked at."""
     rows = guest_shots(guestphotos.WAITING)
-    return "<section><h2>Photos to check</h2>%s</section>" % rows if rows else ""
+    return "<section><h2>Photos and clips to check</h2>%s</section>" % rows if rows else ""
 
 
 def health_rows():

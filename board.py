@@ -203,8 +203,14 @@ def open_photo(pick):
             except EOFError:
                 pass
             return (frames, speed_ms) if frames else img   # empty/unreadable gif falls through
-        img.paste(Image.open(os.path.join(DATA_DIR, PHOTO_DIR, pick))
-                  .convert("RGB"), (0, 0))
+        with Image.open(os.path.join(DATA_DIR, PHOTO_DIR, pick)) as src:
+            if getattr(src, "n_frames", 1) > 1:       # a guest's clip. Frames that didn't change are stored once
+                step, frames = 1000 // guestphotos.FPS, []
+                for i in range(src.n_frames):
+                    src.seek(i)
+                    frames += [src.convert("RGB")] * max(1, round(src.info.get("duration", step) / step))
+                return frames[:guestphotos.MOST_FRAMES], step
+            img.paste(src.convert("RGB"), (0, 0))
     except Exception:
         return pixoomodern.empty("Photo", "won't open", "purple")
     return img

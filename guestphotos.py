@@ -1,5 +1,5 @@
 """
-guestphotos.py — pictures guests send for the Pixoo.
+guestphotos.py — pictures and short clips guests send for the Pixoo.
 
 They're kept apart from the owner's own, in guest_photos/ beside this file:
 DATA_DIR is served to the whole network by nginx, and these aren't for that.
@@ -11,6 +11,8 @@ Each is deleted a day after it arrives unless the owner saves it.
 
 The browser does the cropping, so only a finished 64x64 PNG is ever accepted.
 It's drawn again here before it's stored, so nothing else in the file survives.
+A clip arrives as bare dots, 64x64 for each frame, with no file to open at all.
+It's stored as a PNG that moves.
 """
 
 import io
@@ -23,6 +25,8 @@ HOME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guest_photos")
 WAITING, SHOWN, SAVED = STATES = ("waiting", "shown", "saved")
 KEPT = 24 * 3600                      # seconds
 MAX_BYTES = 40000                     # 64x64 can't need more
+FRAME, FPS, MOST_FRAMES = 64 * 64 * 3, 8, 60          # the Pixoo holds 60, so 7.5 seconds
+MAX_CLIP = FRAME * MOST_FRAMES
 MOST = 50                             # from one guest in a day
 NAME = re.compile(r"(\d{13})-[0-9a-f]{16}\.png")
 
@@ -84,11 +88,21 @@ def read(blob):
         return None
 
 
+def read_clip(blob):
+    """Its frames, or None if it isn't a whole number of them."""
+    from PIL import Image
+    n, over = divmod(len(blob), FRAME)
+    if over or not 2 <= n <= MOST_FRAMES:
+        return None
+    return [Image.frombytes("RGB", (64, 64), blob[i * FRAME:(i + 1) * FRAME]) for i in range(n)]
+
+
 def full(who, now=None):
     return sum(about(state, name)[0] == who for state in (WAITING, SHOWN) for name in listing(state, now)) >= MOST
 
 
 def keep(img, who, state, now=None):
+    """img is a picture, or a clip's frames."""
     from PIL.PngImagePlugin import PngInfo
     note = PngInfo()
     now = now or time.time()
@@ -97,7 +111,11 @@ def keep(img, who, state, now=None):
     name = "%013d-%s.png" % (now * 1000, secrets.token_hex(8))
     os.makedirs(os.path.join(HOME, state), mode=0o700, exist_ok=True)
     at = path(state, name)
-    img.save(at + ".tmp", format="PNG", pnginfo=note)
+    if isinstance(img, list):
+        img[0].save(at + ".tmp", format="PNG", pnginfo=note, save_all=True, append_images=img[1:],
+                    duration=1000 // FPS, loop=0)
+    else:
+        img.save(at + ".tmp", format="PNG", pnginfo=note)
     os.replace(at + ".tmp", at)               # never half a picture
     return name
 

@@ -353,3 +353,112 @@ Prefer:
 - easy to read from across the room
 - themed transitions only when appropriate
 - instant bypass for urgent alerts
+
+---
+
+## Settings page cleanup and animated weather preview (2026-12-25)
+
+Review baseline: `main` at `2c5d8f2713ec7422d91b407c84a2cdfe9d5aeaed`. PR #46 already combined the Sign and Pixoo module lists, #47 added Show Now, #48 added Pixoo Pi-hole, and #49 aligned the displays' day/night weather imagery. Build on those changes rather than recreating them.
+
+**Goal:** make the phone control panel easy to operate with one hand, without removing functionality or changing the panel's physical behavior. Dave also wants the terminal-style weather to visibly type out in the settings-page preview.
+
+### 1. Four top-level tabs
+
+| Tab | What belongs there |
+| --- | --- |
+| **Now** | Live Sign and Pixoo previews, actual current content and connection/freshness, power control, quick brightness, Show Now (Sign / Pixoo / Both), quick timer/message, active timers and due reminders |
+| **Modules** | Compact content rows, individual Sign/Pixoo enable settings, conditional display, rotation order, duration, pause/return, pairing and previews |
+| **Media** | Full message composer, active message management, photos/clips, guest submissions, uploads and moderation |
+| **Settings** | Day/night brightness and schedule, existing data sources (news, calendars, reminders, countdowns, holidays), guest link administration, device health, refresh/restart, wall layout/gallery links, scroll calibration |
+
+Keep the existing owner panel URL and routes working. Do not add calendar integrations; calendar-related controls already present in the code can remain available. Distinguish the wall dashboard (separate layout editor) from the LED Sign and Pixoo; do not imply that it participates in Sign/Pixoo pairing.
+
+Put the live previews and immediate actions first on Now. The full four-slider brightness editor and night hours should not push the live displays below the fold. Show risk information when meaningful, not as permanent clutter. Respect existing brightness/dim behavior and clarify the difference between dimming hours and actual sunset-based weather imagery.
+
+### 2. Compact, expandable Modules
+
+The current `modules.py` contains 16 content groups (plus fixed Clock and Messages); `ticker.py` defines 22 Sign cards; `together.py` defines 12 regular Pixoo screens. Each row currently displays its preview(s), toggles and Show Now buttons before the advanced details are expanded. On phones this is a long list, especially the five-card Weather group.
+
+Instead show a short heading, compact Sign/Pixoo status or toggle, and a chevron. When expanded, reveal per-display previews, individual subcard toggles, Show Now, pause/resume, timing, conditional display, colors, styles and pairing. For a multi-card group preserve every individual switch, indicate mixed states, and avoid silently enabling/disabling all subcards. If a display does not support a module, show an unobtrusive N/A rather than a large empty card.
+
+Example, not a mandate for exact styling:
+
+```
+WEATHER
+  Weather         Sign: Mixed     Pixoo: On   >
+  Weather alerts  Sign: On        Pixoo: On   >
+  Power risk      Sign: On        Pixoo: On   >
+
+RACING
+  Live NASCAR     Sign: Off       Pixoo: On   >
+  Next race       Sign: Off       Pixoo: Off  >
+  Dirt tracks     Sign: On        Pixoo: On   >
+```
+
+Use small meaningful state labels: enabled, disabled, paused until [time], only when needed, and waiting for/stale data. Do not confuse a configured enabled card with one currently eligible to display. Retain the example-data indication. Keep tap targets at least 44px, readable contrast, keyboard-accessible controls, and remembered expansion state.
+
+### 3. Separate browsing and rotation
+
+Organize the normal list into convenient categories: Weather, Home/Network, Racing, Entertainment/Media, Information and fixed Clock/Messages. Browsing/filtering must never modify the stored order.
+
+Use a distinct **Edit rotation** view with the existing accessible drag/arrow controls. The saved Sign order and Pixoo order must survive entering/leaving it; preserve the order of independently configured cards even if grouping would otherwise make them adjacent. Allow edits to the correct display, and make coupled behavior clear when applicable. Do not silently couple their independent rotation orders.
+
+### 4. Move Match into Modules
+
+Put the three existing `together.MODES` options in one clearly labeled selector near the top:
+
+- Independent displays (On its own).
+- Pixoo follows Sign, photos in between.
+- Pixoo follows Sign, all enabled screens in between.
+
+Show pairing override and dwell duration in the expanded module where it matters. Provide an advanced all-pairs overview if needed, but avoid maintaining duplicate edit forms. Preserve existing mappings, special alert/message behavior, fallback/solo screens, current priority hierarchy, disabled-screen skipping, and all existing pairing durations. Explicitly explain that matching is content coordination, not a claim that the two devices are physically synchronized to the frame.
+
+### 5. Animated terminal-weather settings preview (requested)
+
+**Current situation:** `pixooterm.py:screen(..., t, ...)` already renders a typed command, blinking cursor, weather artwork and incrementally typed answer. `pixoolook.py:_picture()` deliberately collapses animated frames to one middle PNG, and `_screens().weather()` passes a finished phase for the typed style. `control.py:pixoo_looks()` also treats the "both" (Take turns) option as modern-only for the preview. The effect on the Pixoo itself exists, but the settings-page weather thumbnail doesn't show the typing.
+
+Show the real type-out sequence when the Weather module is open, or when the user taps **Play preview**. Reuse the existing renderer/data, keeping text and icons faithful to the actual device. Do not send preview frames to physical hardware.
+
+- Pixoo: begin with the blinking prompt and `> WEATHER` typed a character at a time, load the sky scene, type conditions/temperature/feels-like/wind, then high/low or quip; show the final screen for a moment.
+- Sign: preview its actual 96x16 VGA-font scroll/prompt behavior using `signterm.py` and the existing canvas rendering. If offering extra typing in the web preview, label it a web styling preview rather than claiming the Bluetooth sign can render that exact effect. The hardware's existing scrolling and blinking cursor must remain intact.
+- Preview styles: Regular, Typed out, Take turns. The last should demonstrate both styles, or expose a preview toggle. Use the selected device's existing style/font settings rather than introducing new unrelated settings.
+- Use actual weather when available; otherwise display a clearly marked example. Never change a real weather value just to produce animation.
+- Include Replay and Pause, with no constant animation in collapsed sections. Respect reduced-motion preference by showing the final frame and allowing deliberate playback.
+- Generate a small cached frame sequence or a tightly bounded animated image from existing renderers; reuse it on the browser. Prefer no additional Pi polling outside the Weather preview. Avoid rendering fresh frames per browser tick or repeatedly fetching the same forecast.
+- A mock timing target: command ~1.3s, scene load ~0.7s, then the existing answer cadence; use the real renderer timings if they differ.
+
+### 6. Scope saving to what changed (highest technical priority)
+
+The current owner JS posts `new FormData(form)` and `new FormData(pix)` on changes. Hidden inputs and controls from other tabs remain included. `signpage._handle(..., "settings")` reconstructs colors, animate and durations; `control.Handler.do_POST` reconstructs all Pixoo screen toggles and resets `cfg["dwell"] = {}` before repopulating it from form values.
+
+In particular `control.pixoo_sides()` renders a dwell slider even when the underlying config has no explicit override, using `DWELL_HINT`. Saving an unrelated change can therefore materialize all displayed default hints as fixed dwell values; contrary to the comment above `DWELL_HINT`, the full form submission doesn't know which slider was moved. Please verify/reproduce before fixing.
+
+- Represent automatic (time-of-day/race-night) timings distinctly from explicit overrides. Provide Reset to automatic.
+- Save only the setting(s) actually edited, merging with current settings under the existing safe write/lock mechanism. Patch-style semantics must distinguish absent field ("leave unchanged") from deliberately unchecked, cleared, or zero values. Keep existing full-form behavior compatible until all callers migrate.
+- Avoid out-of-order autosave requests and stale tabs clobbering unrelated changes. Serialize/coalesce changes, show Saving / Saved / Couldn't save, and reload or roll back the failed control when necessary.
+- Ensure no setting gets reset because its expandable section or tab is collapsed, not rendered, or a new category is selected. Preserve safe atomic storage, guest/admin separation, and the process isolation between control and renderer.
+
+### 7. Preview and UI performance
+
+`signpage.OWNER_SCRIPT` calls `look()` every 30s even outside Modules; Pixoo's `looks()` already gates on visibility and the Modules tab. `control.PIXOO_JS` fetches the live mirror every 2s whenever the document is visible, even when the Now panel is hidden. Make network polling and animation visibility-aware. Preview only the visible/expanded cards, avoid fetching the whole gallery/rendering all cards for a single static control change when feasible, and reuse cached frames. The existing 20s preview cache, 5s Now status and timer update, and IntersectionObserver are useful starting points. Do not poll the physical Bluetooth sign from the web panel.
+
+### Suggested implementation order and regressions
+
+1. Reproduce and test accidental dwell overrides and stale whole-form writes. Fix request scoping/merge semantics before lazy-rendering forms.
+2. Restructure navigation and compact module rows, preserving routes, existing settings, per-card visibility and accessible controls.
+3. Add per-module Match details and separate category browsing vs ordering.
+4. Add the animated terminal-weather preview, including Take turns and reduced-motion, using the existing renderers.
+5. Optimize polling and review real mobile layout at 375–430px widths and desktop.
+
+Acceptance checks:
+- On a phone, power, live displays, Show Now, message and timer are quickly accessible; all existing settings remain discoverable.
+- All current control actions work after reload, including custom colors/fonts, schedules, pause/return, split cards, show-when-needed, photos, guest rules, match modes and wall links.
+- Changing one module or brightness field doesn't alter other settings, clear the Pixoo pin, reset existing pause/return times, or overwrite automatic dwell rules.
+- Two browser tabs changing different settings preserve both updates.
+- Category browsing does not change order; explicit reorder saves correctly.
+- Weather preview types out and can replay using saved weather styling without touching hardware; sample/stale status remains clear.
+- Hidden tabs stop unnecessary preview requests and animations. Preview failure must not block settings or the display loop.
+- Run existing offline tests, including `test_panel.py`, `test_modules.py`, `test_together.py`, `test_backon.py`, `test_needed.py`, `test_shownow.py`, `test_scroll_control.py`, `test_ticker.py`, `test_sundown.py` and the full suite (`python3 -m unittest`). Add focused regressions for scoped saving and preview modes. Test the actual owner page in a browser before hardware validation.
+
+This is a review and implementation proposal, not a request to rewrite rendering/scheduling, expose new services, or replace the existing application. Please independently verify the findings against the latest checkout and make a small, reversible plan. No application code was changed in this handoff.
+

@@ -20,6 +20,7 @@ import tempfile
 import json
 import os
 import subprocess
+import threading
 import re
 import time
 from urllib.parse import parse_qsl
@@ -78,16 +79,11 @@ MAX_UPLOAD = 200 * 1024 * 1024
 MAX_SMALL_BODY = 4 * 1024 * 1024
 MAX_PHOTOS = 40
 
+SAVING = threading.Lock()
 SCREENS = together.SCREENS
 KEYS = [k for k, _l, _d in SCREENS]
 
 DWELL_MIN, DWELL_MAX = 4, 90
-# Matches board.py's time-of-day plan for a normal afternoon; the slider only
-# writes a value once you move it, so untouched screens keep following the
-# race-night / morning schedules.
-DWELL_HINT = {"flag": 14, "weather": 14, "nascar": 12, "podium": 10,
-              "photo": 12, "services": 10, "jellyfin": 18, "agenda": 12, "pi": 8, "holiday": 12, "power": 12, "pihole": 12}
-
 DEFAULTS = {"screens": {k: k not in together.STARTS_OFF for k in KEYS}, "pin": None,
             "brightness": "auto", "dwell": {}, "race_scroll_speed": 5, "command": None,
             "command_id": 0, "weather_look": "both", "back": {}, "always": []}
@@ -108,9 +104,7 @@ def load():
     out["pin"] = saved.get("pin") if saved.get("pin") in KEYS else None
     b = saved.get("brightness", "auto")
     out["brightness"] = b if (b == "auto" or isinstance(b, (int, float))) else "auto"
-    dw = saved.get("dwell")
-    out["dwell"] = {k: int(v) for k, v in (dw or {}).items()
-                    if k in KEYS and str(v).isdigit()}
+    out["dwell"] = together.times(saved)
     speed = saved.get("race_scroll_speed", 5)
     if isinstance(speed, int) and not isinstance(speed, bool):
         out["race_scroll_speed"] = max(2, min(12, speed))
@@ -119,6 +113,17 @@ def load():
     out["order"] = together.in_order(saved.get("order"), KEYS)
     out["command_id"] = saved.get("command_id") or 0
     return out
+
+
+def as_form(cfg):
+    """The settings as the page would send them if nothing had been touched."""
+    out = {k: "on" for k in KEYS if cfg["screens"][k]}
+    out.update({"w_" + k: "always" if k in cfg["always"] else "needed" for k in needed.SCREENS})
+    for k, r in cfg["back"].items():
+        out["b_" + k], out["bt_" + k] = r["pick"], r.get("at", "")
+    out.update({"d_" + k: str(v) for k, v in cfg["dwell"].items()})
+    return {**out, "race_scroll_speed": str(cfg["race_scroll_speed"]), "weather_look": cfg["weather_look"],
+            "order": ",".join(cfg["order"]), "pin": cfg["pin"] or ""}
 
 
 def save(cfg):
@@ -131,7 +136,7 @@ def save(cfg):
         os.makedirs(DATA_DIR, exist_ok=True)
         tmp = STATE + ".tmp"
         with open(tmp, "w") as f:
-            json.dump(cfg, f)
+            json.dump({**cfg, "timed": True}, f)              # see together.times
         os.replace(tmp, STATE)      # atomic: board.py never reads half a file
         return ""
     except OSError as e:
@@ -482,7 +487,7 @@ def health_rows():
 
 
 PIXOO_CSS = _photoedit.CSS + r"""
-#mirror{display:block;width:192px;height:192px;margin:12px auto;border-radius:10px;
+#mirror{display:block;flex:none;width:132px;height:132px;border-radius:10px;
         image-rendering:pixelated;background:var(--sunk)}
 .hrow{display:flex;align-items:center;gap:10px;padding:7px 0;
       border-bottom:1px solid var(--rail);font-size:15px}
@@ -504,14 +509,14 @@ PIXOO_CSS = _photoedit.CSS + r"""
 .gshot img{width:96px;height:96px;border-radius:9px;image-rendering:pixelated;flex:none}
 .gshot div{flex:1;min-width:0;overflow-wrap:anywhere}.gshot small{display:block;color:var(--slate);font-size:15px}
 .gshot .acts{flex:0 0 100%;margin:0}
-.empty{color:var(--slate);font-size:14px;padding:10px 0}
+.empty{color:var(--slate);font-size:15px;padding:4px 0;grid-column:1/-1}
 """
 
 # Crops in the browser and posts a finished 64x64 PNG, so the Pi never handles
 # a 12-megapixel JPEG and you see the exact pixels before adding them.
 PIXOO_JS = r"""
-setInterval(() => { if (!document.hidden)
-  document.getElementById("mirror").src = "/frame.png?t=" + Date.now(); }, 2000);
+setInterval(mirror, 2000);
+document.querySelector(".plainup").hidden = true;       // choosing them is enough
 """+ _photoedit.JS + r"""
 photoEditor({
   /* A canvas can only take an image. Clips and GIFs have no 64x64 crop to
@@ -610,9 +615,23 @@ def room_rows():
         "First set HOMEKIT_TOKEN in local_config.py. The README has the steps.")
 
 
+def well(rows):
+    """A word for the closed section."""
+    return "" if "dot" not in rows else "Needs a look" if "dot bad" in rows else "All good"
+
+
 def for_pixoo(inside):
     """Its settings sit among the sign's, but save to their own form."""
     return re.sub(r"<(input|select) ", r'<\1 form="pixoo" ', inside)
+
+
+def stays(k, secs, picked):
+    """How long it's up by itself. Automatic until somebody moves it."""
+    bar = _signpage.slider("d_" + k, "On its own, stays up for", secs, DWELL_MIN, DWELL_MAX)
+    if not picked:
+        bar = re.sub("(<output.*?>).*?</output>", r"\1Automatic</output>", bar)
+    return bar + '<button type="button" class="quiet auto" data-auto="d_%s" data-usual="%d"%s>Back to automatic</button>' % (
+        k, together.USUALLY[k], "" if picked else " hidden")
 
 
 def pixoo_sides(cfg):
@@ -623,14 +642,14 @@ def pixoo_sides(cfg):
         for v, words in ((2, "Slow"), (5, "Normal"), (8, "Fast"), (12, "Fastest")))
     out = {}
     for k, label, about in SCREENS:
-        on, secs = cfg["screens"][k], cfg["dwell"].get(k, DWELL_HINT.get(k, 12))
+        on, secs = cfg["screens"][k], cfg["dwell"].get(k, together.USUALLY[k])
         extra = {"podium": '<fieldset><legend>Scroll speed</legend><div class="chips">%s</div></fieldset>' % speed,
                  "weather": _signpage.select("weather_look", "Style", LOOKS, cfg["weather_look"])}.get(k, "")
         out[k] = (for_pixoo(modules.switch(
             "Pixoo", k, on, "Show %s on the Pixoo" % label, ' data-brings="%s"' % k if k in together.STARTS_OFF else "")), backon.note(k, cfg["back"].get(k)),
                   for_pixoo('<p class="hint">%s.</p>' % about + backon.line(k, label + " on the Pixoo", k, on, cfg["back"].get(k))
                             + needed.choice(k, needed.SCREENS, cfg["always"])
-                            + _signpage.slider("d_" + k, "Stays up for", secs, DWELL_MIN, DWELL_MAX) + extra))
+                            + stays(k, secs, k in cfg["dwell"]) + extra))
     return out
 
 
@@ -638,13 +657,13 @@ def pixoo_parts():
     """The Pixoo's share of the page: {placeholder: HTML}, and its side of each module."""
     cfg = load()
     return {"SIDES": pixoo_sides(cfg), "PIXOOORDER": ",".join(cfg["order"]),
-            "PIN": for_pixoo(_signpage.select("pin", "Hold one screen", [("", "Off")] + [
+            "PIN": for_pixoo(_signpage.select("pin", "Hold one screen", [("", "Don't hold")] + [
                 (k, label) for k, label, _ in SCREENS], cfg["pin"] or "")),
             "BRIGHT": _signpage.bright(cfg["brightness"]),
             "PHOTOS": PHOTOS + _photoedit.HTML + '<div class="gal">%s</div>' % gallery(),
             "NEWSHOTS": new_shots(),
-            "GUESTSHOTS": guest_shots(guestphotos.SHOWN, guestphotos.SAVED) or '<div class="empty">None right now.</div>',
-            "HEALTH": health_rows(), "PI": pi_rows(), "ROOMS": room_rows(), "PIXOOCSS": PIXOO_CSS, "PIXOOJS": PIXOO_JS}
+            "GUESTSHOTS": guest_shots(guestphotos.SHOWN, guestphotos.SAVED) or '<p class="hint">None right now.</p>',
+            "HEALTH": health_rows(), "PI": pi_rows(), "PIWELL": well(pi_rows()), "DATAWELL": well(health_rows()), "ROOMS": room_rows(), "PIXOOCSS": PIXOO_CSS, "PIXOOJS": PIXOO_JS}
 
 
 def show_now(form):
@@ -738,6 +757,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/sign/cards":
             self._send(_signpage.cards_now().encode(), "application/json")
             return
+        if path == "/pixoo/typing":
+            try:
+                import pixoolook
+                self._send(pixoolook.typing(), "image/png")
+            except Exception as e:
+                print("typing: %r" % e, flush=True)
+                self.send_error(404)
+            return
         if path == "/pixoo/looks":
             self._send(pixoo_looks().encode(), "application/json")
             return
@@ -787,7 +814,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/sign":
             # Blanks count: one is how a card is set to "Photos" or to stay off.
             form = dict(parse_qsl(self.rfile.read(n).decode("utf-8", "replace"), keep_blank_values=True))
-            err = _signpage.handle(form)
+            with SAVING:
+                err = _signpage.handle(form)
             if err:
                 self._page(err=err, code=400)
                 return
@@ -983,27 +1011,38 @@ class Handler(BaseHTTPRequestHandler):
         # base64, which is full of + and = and would come out corrupted.
         form = dict(parse_qsl(raw, keep_blank_values=True))
 
-        cfg = load()
         action = form.get("do", "save")
         if action == "show":
             err = show_now(form)
             return self._page("" if err else "On the Pixoo now", err, 400 if err else 200)
+        with SAVING:                      # one at a time, so none is lost
+            msg, err = self._change(form, action)
+        if err:
+            return self._page(err="Could not save. " + err, code=500)
+        if "changed" in form:             # the page keeps itself up to date
+            return self._send(b"{}", "application/json")
+        self._page(msg)
 
+    def _change(self, form, action):
+        """Save the Pixoo's settings, or pass on a command. (what to say, what went wrong)"""
+        cfg = load()
         # Logged so `journalctl -u control` shows exactly which fields the
         # browser submitted. A checkbox that never arrives and one that
         # arrives unchecked look identical in the saved file.
         print("POST %s fields=%s" % (action, sorted(form)), flush=True)
 
         if action == "save":
+            form = together.merged(as_form(cfg), form)
             cfg["screens"] = {k: (k in form) for k in KEYS}
             if not any(cfg["screens"].values()):
                 cfg["screens"]["flag"] = True   # a dark board reads as broken
             cfg["always"] = needed.update(cfg["always"], form, needed.SCREENS)
             cfg["back"] = backon.update(cfg["back"], form, KEYS, lambda k: cfg["screens"][k])
-            cfg["dwell"] = {}
+            had, cfg["dwell"] = cfg["dwell"], {}
             for k in KEYS:
                 v = form.get("d_" + k, "")
-                if v.isdigit():
+                # A page from before it sent only what changed sends the usual times too.
+                if v.isdigit() and ("changed" in form or k in had or int(v) != together.USUALLY[k]):
                     cfg["dwell"][k] = max(DWELL_MIN, min(DWELL_MAX, int(v)))
             speed = form.get("race_scroll_speed", str(cfg["race_scroll_speed"]))
             if speed.isdigit():
@@ -1019,10 +1058,7 @@ class Handler(BaseHTTPRequestHandler):
             cfg["command_id"] = int(time.time())
             msg = "Refreshing" if action == "refresh" else "Restarting board"
 
-        err = save(cfg)
-        if err:
-            return self._page(err="Could not save. " + err, code=500)
-        self._page(msg)
+        return msg, save(cfg)
 
     def log_message(self, *a):
         pass

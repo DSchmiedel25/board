@@ -462,3 +462,10 @@ Acceptance checks:
 
 This is a review and implementation proposal, not a request to rewrite rendering/scheduling, expose new services, or replace the existing application. Please independently verify the findings against the latest checkout and make a small, reversible plan. No application code was changed in this handoff.
 
+### Status (2026-12-25)
+
+Done: scoped saving with automatic screen times (`together.merged`, `together.times`, `test_saving.py`), four tabs, Match inside
+each module, the typed weather preview (`/pixoo/typing`), and polling only for the tab that's showing.
+
+Left alone on purpose, because Dave asked for them this way: brightness stays at the top of Now, every module keeps its pictures
+in view, and Change order moves a module on both displays.

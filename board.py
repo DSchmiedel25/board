@@ -327,11 +327,7 @@ def settings():
     b = saved.get("brightness", "auto")
     if b == "auto" or (isinstance(b, (int, float)) and 0 <= b <= 100):
         d["brightness"] = b
-    dw = saved.get("dwell")
-    if isinstance(dw, dict):
-        d["dwell"] = {k: int(v) for k, v in dw.items()
-                      if k in SCREENS and str(v).isdigit()
-                      and DWELL_MIN <= int(v) <= DWELL_MAX}
+    d["dwell"] = {k: v for k, v in together.times(saved).items() if DWELL_MIN <= v <= DWELL_MAX}
 
     speed = saved.get("race_scroll_speed", 5)
     if isinstance(speed, int) and not isinstance(speed, bool):

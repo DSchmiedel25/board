@@ -1186,6 +1186,9 @@ def _settings(d, sides, pixoo_order):
         elif screen in sides:
             toggle, back, inside = sides[screen]
             right = modules.pixoo_side(screen, toggle, name, back)
+            if screen == "photo":
+                left, whose = sides["whose"]
+                inside = whose + inside
             more += "<h4%s>On the Pixoo</h4>" % (' class="gap"' if cards else "") + inside
         else:
             other = shown.get(conf["match"][cards[0]][0]) if cards else ""

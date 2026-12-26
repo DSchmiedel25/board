@@ -130,20 +130,22 @@ PHOTO_DIR = "photos"
 _photo_at = [0]
 
 
-def photo_list():
-    """Uploaded photos, already sized to 64x64 by the control panel.
+def photo_list(whose=None):
+    """Uploaded photos, from whoever is switched on, already sized to 64x64 by the control panel.
 
     .gif entries are animated — screen_photo() returns a list of frames for
     those instead of a single Image, and push() forwards a list straight to
     push_frames() rather than push_image().
     """
+    whose = settings()["photos"] if whose is None else whose
     try:
         d = os.path.join(DATA_DIR, PHOTO_DIR)
-        own = sorted(f for f in os.listdir(d)
+        own = [] if "mine" not in whose else sorted(f for f in os.listdir(d)
                      if f.endswith(".png") or f.endswith(".gif"))
     except OSError:
         own = []
-    return own + guestphotos.paths()      # whole paths, since they live elsewhere
+    # Guests' are whole paths, since they live elsewhere.
+    return own + (guestphotos.paths() if "guests" in whose else [])
 
 
 _met = [None]                             # guests' photos that have had a turn
@@ -153,10 +155,11 @@ _just = [None]                            # one that was let in ahead of its tur
 def _next_photo(shots):
     """The next in line, unless a guest just sent one. That goes first."""
     theirs = {os.path.basename(s): s for s in shots if os.path.isabs(s)}
+    there = {os.path.basename(p) for p in guestphotos.paths()} | set(theirs)      # switched off or not
     if _met[0] is None:                   # starting up, so none is news
-        _met[0] = set(theirs)
+        _met[0] = set(there)
     new = sorted(set(theirs) - _met[0])
-    _met[0] = _met[0] & set(theirs) | set(new[:1])
+    _met[0] = _met[0] & there | set(new[:1])
     if new:
         _photo_at[0] -= 1                 # the line picks up where it was
         _just[0] = theirs[new[0]]
@@ -302,7 +305,7 @@ def settings():
     """
     d = {"screens": set(SCREENS) - together.STARTS_OFF, "pin": None, "brightness": "auto",
          "dwell": {}, "race_scroll_speed": 5, "command": None, "command_id": 0, "order": None,
-         "weather_look": "both", "always": []}
+         "weather_look": "both", "always": [], "photos": {k for k, _ in together.WHOSE}}
     try:
         with open(os.path.join(DATA_DIR, SCREENS_FILE)) as f:
             saved = json.load(f)
@@ -322,6 +325,7 @@ def settings():
         keep = set(SCREENS) - off
         if keep:
             d["screens"] = keep
+    d["photos"] = {k for k, on in together.whose(saved, time.time()).items() if on}
     if saved.get("pin") in SCREENS:
         d["pin"] = saved["pin"]
     b = saved.get("brightness", "auto")

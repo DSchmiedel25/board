@@ -70,7 +70,7 @@ def _screens(look):
     home, now = board.DATA_DIR, dt.datetime.now().astimezone()
     doc = _state(home)
     dirt = {**(doc.get("dirt") or {})}
-    wx = {**(doc.get("weather") or {}), **{k: doc.get(k) or {} for k in ("nascar", "services", "sysnet", "pihole")}}
+    wx = {**(doc.get("weather") or {}), **{k: doc.get(k) or {} for k in ("nascar", "services", "sysnet", "pihole", "bathroom")}}
     draw = lambda name, d=dirt, b={}, w=wx, phase=None: board.SCREENS[name](d, b, w, {}, phase=phase)
 
     def pick(real, name, sample):
@@ -115,6 +115,7 @@ def _screens(look):
         "pi": lambda: pick(sysnet.get("temp_c") or sysnet.get("disks"), "pi", lambda: draw("pi", w={"sysnet": {
             "temp_c": 52, "disks": [{"mount": "/", "pct": 38}], "mem": {"pct": 41}}})),
         "pihole": lambda: pick(wx["pihole"].get("total"), "pihole", lambda: draw("pihole", w=board.DEMO_WX)),
+        "bathroom": lambda: pick(wx["bathroom"].get("people") is not None, "bathroom", lambda: draw("bathroom", w=board.DEMO_WX)),
         "holiday": lambda: pick(pixoohome.holiday_now(home, dt.datetime.now()), "holiday", lambda: pixoomodern.holiday(
             board, ("christmas", ("red", "green"), "tree", "MERRY CHRISTMAS"))),
         "power": lambda: pick(pixoohome.power_now(home, now), "power", lambda: pixoomodern.power(board, risk, now)),

@@ -35,7 +35,7 @@ import together
 
 from config import (
     PIXOO_IP, LAT, LON, DIRTCHECK_BASE, DATA_DIR,
-    PIHOLE_HOST, PIHOLE_PASSWORD, PIHOLE_TOKEN,
+    PIHOLE_HOST, PIHOLE_PASSWORD, PIHOLE_TOKEN, BR_STATS_URL,
     SYS_MOUNTS, SYS_WAN_HOST, SYS_TAILSCALE, SYS_NET_EVERY,
     JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER,
     MORNING, RACE_DAYS, RACE_WINDOW,
@@ -82,6 +82,9 @@ DEMO_WX = {
     "pihole": {"total": 41870, "blocked": 8925, "pct": 21.3, "clients": 24, "enabled": True,
                "history": [(int(180 + 150 * math.sin(i / 23 - 2) + i * 37 % 60), int(40 + 32 * math.sin(i / 23 - 2) + i * 13 % 22))
                            for i in range(144)]},
+    "bathroom": {"day": "2026-12-26", "people": 72, "avg": 61.0, "pct": 18,
+                 "spark": [30, 78, 54, 58, 59, 56, 72, 72], "taps": 22, "record": False, "best": 78,
+                 "sc_day": "2026-12-25", "clicks": 45, "shown": 41137},
     "nascar": {"live": False, "venue": "RICHMOND",
         "podium": {"venue": "IOWA", "top": [("1","GIBBS"),("2","BELL"),("3","BLANEY")]},
         "rows": [
@@ -373,7 +376,7 @@ def rotation(now=None, dwell=None, order=None):
         plan = [("flag", 14), ("weather", 14), ("nascar", 12), ("podium", 10), ("photo", 12), ("services", 10),
                 ("jellyfin", 18)]
 
-    plan += [("agenda", 12), ("holiday", 12), ("power", 12), ("pi", 8), ("pihole", 12)]
+    plan += [("agenda", 12), ("holiday", 12), ("power", 12), ("pi", 8), ("pihole", 12), ("bathroom", 12)]
     if order:
         order = together.in_order(order, [name for name, _ in plan])
         plan.sort(key=lambda p: order.index(p[0]))
@@ -439,6 +442,8 @@ def _get(url, fallback, name):
 
 
 CACHE = {}                 # name -> (value, unix_seconds)
+BR_EVERY = 3 * 3600        # BathroomReport's numbers only change overnight
+BR_TRIED = 0               # when it was last asked, so a dead site isn't asked every cycle
 STALE_AFTER = 3600         # an hour old stops counting as current
 
 
@@ -474,11 +479,12 @@ def snapshot(dirt, bath, wx, path=None):
         "dirt": {k: v for k, v in dirt.items() if k != "art"},
         "weather": {k: v for k, v in wx.items()
                     if k not in ("nascar", "radar", "services", "pihole",
-                                 "sysnet")},
+                                 "sysnet", "bathroom")},
         "nascar": wx.get("nascar") or {},
         "radar": wx.get("radar") or {},
         "services": wx.get("services") or {},
         "pihole": wx.get("pihole") or {},
+        "bathroom": wx.get("bathroom") or {},
         "sysnet": wx.get("sysnet") or {},
         "health": HEALTH,
         "jellyfin": {k: v for k, v in bath.items() if k != "art"},
@@ -617,6 +623,26 @@ def fetch():
             else:
                 note_health("pihole", False, err or "no answer")
                 wx["pihole"] = {"offline": True}
+
+    # BathroomReport. The site's numbers change once a night, so this asks at
+    # most every three hours; in between, and when the site doesn't answer,
+    # the last good numbers stand, marked stale once they're over a day old.
+    if BR_STATS_URL:
+        import brstats as _brstats
+        global BR_TRIED
+        got, when = CACHE.get("bathroom", (None, 0))
+        due = time.time() - when > BR_EVERY and time.time() - BR_TRIED > 900   # a failed try waits a quarter hour
+        if not got or due:
+            if time.time() - BR_TRIED > 900:
+                BR_TRIED = time.time()
+                fresh = _brstats.build(_get(BR_STATS_URL, None, "bathroomreport"))
+                if fresh:
+                    got = remember("bathroom", fresh)
+        if got:
+            stale = (dt.date.today() - dt.date.fromisoformat(got["day"])).days > 1
+            wx["bathroom"] = {**got, "stale": stale}
+        else:
+            wx["bathroom"] = {"offline": True}
 
     # System and network health. Purely local except for two pings, which
     # sysnet rate-limits itself, so unlike the remote feeds there's no cached
@@ -901,6 +927,7 @@ def run(dev):
                      "power": lambda: pixoohome.power_now(DATA_DIR, dt.datetime.now().astimezone()),
                      "holiday": lambda: pixoohome.holiday_now(DATA_DIR, dt.datetime.now()),
                      "pihole": lambda: (wx.get("pihole") or {}).get("total"),
+                     "bathroom": lambda: (wx.get("bathroom") or {}).get("people") is not None,
                      }.get(name, lambda: True)())
 
     def worth(name):

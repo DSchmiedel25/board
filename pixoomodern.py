@@ -600,6 +600,49 @@ def pihole(b, dirt, bath, wx, phase=0):
     return img
 
 
+def bathroom(b, dirt, bath, wx, phase=0):
+    """How BathroomReport did on its last whole day: visitors against the week
+    before, eight days of them as a line, and what Google sent. A best-ever
+    day gets a gold title; numbers more than a day old say which day."""
+    br = wx.get("bathroom") or {}
+    if br.get("people") is None:
+        return empty("No numbers", "Bathroom site", "night", lambda s: tick(s, 32, 20, 9, False))
+    img = back("blue")
+    day = dt.date.fromisoformat(br["day"])
+    when = "%d/%d" % (day.month, day.day) if br.get("stale") else day.strftime("%a")
+    if br.get("record"):
+        title(img, "Best day!", when, AMBER, AMBER if br.get("stale") else DIM)
+    else:
+        title(img, "Old data" if br.get("stale") else "Bathroom", when, AMBER if br.get("stale") else SOFT, AMBER if br.get("stale") else DIM)
+    people = count(br["people"])
+    size = next((z for z in (18, 14) if wide(people, z, True) + 2 + wide("people", 9) <= 58), 12)
+    write(img, 3, 31, people, size, WHITE, True)
+    write(img, 5 + wide(people, size, True), 31, "people", 9, SOFT)
+    pct = br.get("pct")
+    if pct is not None:
+        up = pct >= 0
+        line = ("+%d%%" if up else "%d%%") % pct + " vs week"
+        write(img, 3, 40, fit(line, 58, 9), 9, GREEN if up else RED)
+    spark = [v for v in br.get("spark") or []][-8:]
+    if len(spark) >= 2:
+        lo, hi = min(spark), max(spark)
+        top, bottom = 43.5, 50.5
+        pts = [(4 + i * 56 / (len(spark) - 1), bottom - (v - lo) / ((hi - lo) or 1) * (bottom - top))
+               for i, v in enumerate(spark)]
+        with Shapes(img) as s:
+            s.line(pts, (*BLUE, 200), 1.1)
+            s.dot(*pts[-1], 1.8, AMBER if br.get("record") else WHITE)
+    if br.get("clicks") is not None:
+        g = "%s clicks" % count(br["clicks"])        # from Google; how often it was shown, dimmer
+        write(img, 3, 61, g, 9, WHITE)
+        seen = count(br.get("shown") or 0)
+        if wide(g, 9) + wide(seen, 9) + 4 <= 58:
+            write(img, 61, 61, seen, 9, DIM, align="r")
+    elif br.get("taps") is not None:
+        write(img, 3, 61, "%d taps in app" % br["taps"], 9, SOFT)
+    return img
+
+
 def bolt(s, x, y, k, fill):
     s.shape([(x + a * k, y + b * k) for a, b in ((1.6, -8), (-5, 1.4), (-.6, 1.4), (-1.8, 8), (5, -2), (.6, -2))], fill)
 
@@ -1015,6 +1058,7 @@ SCREENS = {
     "pi": lambda b, dirt, bath, wx, phase=0: pi(b, wx.get("sysnet")),
     "holiday": lambda b, dirt, bath, wx, phase=0: holiday(b, pixoohome.holiday_now(b.DATA_DIR, dt.datetime.now())),
     "power": lambda b, dirt, bath, wx, phase=0: _power(b), "pihole": pihole,
+    "bathroom": bathroom,
 }
 
 

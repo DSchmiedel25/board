@@ -114,6 +114,10 @@ PIHOLE_HOST = ""
 PIHOLE_PASSWORD = ""
 PIHOLE_TOKEN = ""                     # v5 only
 
+# BathroomReport's numbers from yesterday (visitors, Google clicks). The site
+# publishes this file every night; blank drops the screen and the sign card.
+BR_STATS_URL = "https://bathroomreport.app/analytics-data.json"
+
 # System and network health.
 #
 # SYS_MOUNTS is what gets a fullness bar. "/" is the boot disk; add the media

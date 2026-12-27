@@ -319,7 +319,7 @@ class Settings(Base):
         s = ticker.settings(None)
         self.assertEqual([k for k, on in s["cards"].items() if on],
                          ["now", "weather", "soon", "freeze", "warning", "watch", "power", "playing", "stocks", "countdown", "outage",
-                          "chore", "pi", "holiday"])
+                          "bathroom", "chore", "pi", "holiday"])
         bad = ticker.settings({"settings": {"day": 900, "night": "x", "clock": 0, "cards": None,
                                             "secs": {"now": 9999, "stocks": "x"}}})
         self.assertEqual((bad["day"], bad["night"], bad["clock"]), (100, 10, 10))

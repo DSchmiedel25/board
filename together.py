@@ -32,6 +32,7 @@ SCREENS = [
     ("holiday",  "Holiday",     "Only on or near one"),
     ("power",    "Power risk",  "How likely the weather is to knock it out"),
     ("pihole",   "Pi-hole",     "How much it has blocked in the last day"),
+    ("bathroom", "BathroomReport", "Yesterday's visitors and Google clicks"),
 ]
 WHOSE = [("mine", "My photos and clips"), ("guests", "Guest photos and clips")]      # each can be left out of Photos
 STARTS_OFF = {"pihole"}               # until somebody switches them on
@@ -44,7 +45,8 @@ USUAL = {"warning": ["alert", 60], "outage": ["services", 30],
          "weather": ["weather", 20], "weather 2": ["weather", 20], "freeze": ["weather", 20],
          "playing": ["jellyfin", 20],
          "chore": ["agenda", 30], "pi": ["pi", 30], "holiday": ["holiday", 30],
-         "power": ["power", 30], "pihole": ["pihole", 20], "message": ["message", 30]}
+         "power": ["power", 30], "pihole": ["pihole", 20], "bathroom": ["bathroom", 20],
+         "message": ["message", 30]}
 ALERTS = ("warning", "watch", "soon")
 SAYS = ("alert", "message")           # screens made of the sign's own words
 SECONDS = (10, 20, 30, 45, 60, 90, 120)
@@ -65,7 +67,7 @@ def match(saved, card):
 # How long each Pixoo screen usually stays up, for the settings page. board.py
 # has its own times for mornings and race nights.
 USUALLY = {"flag": 14, "weather": 14, "nascar": 12, "podium": 10, "photo": 12, "services": 10, "jellyfin": 18,
-           "agenda": 12, "pi": 8, "holiday": 12, "power": 12, "pihole": 12}
+           "agenda": 12, "pi": 8, "holiday": 12, "power": 12, "pihole": 12, "bathroom": 12}
 
 
 def times(saved):

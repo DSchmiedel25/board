@@ -389,6 +389,7 @@ QUIET = {
     "countdown": "Example. No countdowns yet.",
     "outage": "Example. Everything is up.",
     "pihole": "Example. No Pi-hole data.",
+    "bathroom": "Example. No BathroomReport numbers yet.",
     "power": "Example. The risk is low right now.",
     "chore": "Example. Nothing due right now.",
     "pi": "Example. The Pi is fine.",

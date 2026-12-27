@@ -116,6 +116,7 @@ SLOTS = {
     "countdown.days": ("Number", PINK), "countdown.name": ("Name", "white"),
     "outage.text": ("Outage", "red"),
     "pihole.label": ("Label", TEAL), "pihole.text": ("Number", "white"),
+    "bathroom.label": ("Label", TEAL), "bathroom.text": ("Numbers", "white"),
     "chore.text": ("Words", "yellow"), "power.text": ("Words", None), "pi.text": ("Words", "orange"),
 }
 
@@ -404,6 +405,21 @@ def freeze_parts(forecast, now, ink=INK):
     return [] if low is None else signrain.freeze_parts(low, ink("freeze.text"))
 
 
+def bathroom_parts(br, ink=INK):
+    """BATHROOMREPORT 72 PEOPLE +18%  45 GOOGLE CLICKS"""
+    if (br or {}).get("people") is None or br.get("stale"):
+        return []
+    out = [(ink("bathroom.label"), "BATHROOMREPORT "), (ink("bathroom.text"), "%d PEOPLE " % br["people"])]
+    if br.get("pct") is not None:
+        out.append(("green" if br["pct"] >= 0 else "red", "%+d%% " % br["pct"]))
+    if br.get("record"):
+        out.append(("yellow", "BEST DAY YET "))
+    if br.get("clicks") is not None:
+        out.append((ink("bathroom.text"), "  %d GOOGLE CLICKS" % br["clicks"]))
+    out[-1] = (out[-1][0], out[-1][1].rstrip() + "    ")
+    return out
+
+
 def pihole_parts(ph, ink=INK):
     if not (ph or {}).get("total"):
         return []
@@ -427,6 +443,7 @@ CARDS = [
     ("countdown", "Countdowns", True),
     ("outage", "Outages at home", True),
     ("pihole", "Pi-hole", False),
+    ("bathroom", "BathroomReport yesterday", True),
     ("chore", "Reminders", True),
     ("pi", "Pi needs attention", True),
     ("holiday", "Holiday greeting", True),
@@ -530,6 +547,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, home=None):
             stocks, now, GAP, tuple(ink("stocks." + k) for k in ("label", "up", "down"))), None),
         *countdown_cards(sign, now, ink),
         ("pihole", pihole_parts(state.get("pihole"), ink), None),
+        ("bathroom", bathroom_parts(state.get("bathroom"), ink), (state.get("bathroom") or {}).get("day")),
         *signhome.chore_cards(sign, now, ink),
         ("pi", signhome.pi_parts(state.get("sysnet"), ink), tuple(kind for kind, _ in ill)),
         ("holiday", signholiday.parts(signholiday.today(now, conf["sign_days"])), now.date().isoformat()),
@@ -605,6 +623,7 @@ def samples(now, ink=INK):
             now.year + (now.month == 12 and now.day > 25)), now, ink),
         "outage": [(ink("outage.text"), "DOWN: SERVICE NAME    ")],
         "pihole": pihole_parts({"total": 1, "pct": 21}, ink),
+        "bathroom": bathroom_parts({"people": 72, "pct": 18, "clicks": 45}, ink),
         "power": signpower.parts({"level": 1, "start": now + dt.timedelta(hours=9), "end": now + dt.timedelta(hours=20),
                                   "why": ["wind"], "gust": 50}, now, ink),
         "chore": signhome.chore_parts("TRASH TONIGHT", ink),

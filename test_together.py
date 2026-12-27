@@ -222,7 +222,7 @@ class Together(unittest.TestCase):
     def test_on_its_own_without_the_sign(self):
         with patch.object(board, "is_race_night", lambda now=None: False):
             alone = [n for n, _ in board.rotation() if n not in (
-                "jellyfin", "agenda", "pi", "holiday", "power", "pihole")]       # mornings differ
+                "jellyfin", "agenda", "pi", "holiday", "power", "pihole", "bathroom")]       # mornings differ
         for says in ([], [(0, {"off": True, "cards": ["now"]})], [(0, {"mode": "off", "cards": ["warning"]})],
                      [(0, {"at": T0 - 900})], [(0, {"at": "junk"})]):
             self.assertEqual(self.names(60 + 38, says)[:len(alone)], alone, says)

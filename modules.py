@@ -30,6 +30,7 @@ MODULES = [
     ("photo", "Photos", (), "photo"),
     ("stocks", "Biggest stock movers", ("stocks",), ""),
     ("pihole", "Pi-hole", ("pihole",), "pihole"),
+    ("bathroom", "BathroomReport", ("bathroom",), "bathroom"),
 ]
 
 

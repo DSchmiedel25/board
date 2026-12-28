@@ -162,9 +162,12 @@ class Together(unittest.TestCase):
                 for i, (t, w) in enumerate((("HI", "Sam"), ("YO", "Sam"), ("MINE", "")))]
         n = ticker.Now([], [], {"messages": msgs}, conf, None)
         for m in msgs:
-            got = ticker.companion(("message", (m["from"], m["sent"]), ts, True), n, ts)
+            got = ticker.companion(("message", (m["from"], (m["sent"],)), ts, True), n, ts)
             self.assertEqual((got["cards"], got["match"]), (["message"], {"message": ["message", 30]}))
             self.assertEqual(got["words"], {"message": [{"text": m["text"], "color": "red", "who": m["from"]}]})
+        got = ticker.companion(("message", ("Sam", (ts, ts + 1)), ts, True), n, ts)["words"]["message"]        # one screen each
+        self.assertEqual([(w["text"], w["who"], w["at"]) for w in got], [("HI", "Sam", "12:00"), ("YO", "Sam", "12:00")]
+                         if ticker.sent_at(msgs[0]) == "12:00 PM" else [("HI", "Sam", "MON 12:00"), ("YO", "Sam", "MON 12:00")])
         # Switched to photos on the Match tab, it leaves the Pixoo alone.
         picked = ticker.settings({"settings": {"match": {"message": ["", 30], "now": ["message", 30]}}})["match"]
         self.assertEqual((picked["message"], picked["now"]), (["", 30], ["weather", 30]))
@@ -179,6 +182,8 @@ class Together(unittest.TestCase):
                 img = pixoomodern.message(board, {"text": text, "color": "blue", "who": who})
                 pages = img[0] if isinstance(img, tuple) else [img]
                 self.assertTrue(1 <= len(pages) <= 8)
+                timed = pixoomodern.message(board, {"text": text, "color": "blue", "who": who, "at": "12:48"})
+                pages = [*pages, *(timed[0] if isinstance(timed, tuple) else [timed])]
                 for page in pages:                                  # nothing runs off an edge
                     self.assertEqual(page.size, (64, 64))
                     down = 14 if who else 0

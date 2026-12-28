@@ -646,7 +646,7 @@ class Director:
         self.news, self.until = None, None
         self.waiting = {}             # card name -> news held up by something worse
         self.said = {}                # message -> when it last went up
-        self.saying, self.quiet = None, 0     # the one up now, or when one last was
+        self.saying, self.quiet = None, 0     # (sender, when each was sent) up now, or when one last was
         self.back = None              # when "Clock" was last tapped
 
     def _card_busy(self, ts, conf, deck):
@@ -680,17 +680,18 @@ class Director:
         """The message that's up now, or None. A new one shows at once, at any
         hour, since someone is waiting to see it, though what's already up gets
         its full scrolls first. After that they take turns, one every so often,
-        once whatever is on has had its time, until they're erased."""
+        once whatever is on has had its time, until they're erased. A guest's
+        go by together, as many as one scroll holds."""
         live = {(m.get("from", ""), m["sent"]): m for m in messages if m["sent"] <= ts}
         self.said = {k: began for k, began in self.said.items() if k in live}
         new = [k for k in live if k not in self.said and ts < live[k]["until"]
                and not live[k].get("wait")]
-        if self.saying in live:
-            message = live[self.saying]
-            need = least(message_parts(message), conf, True)
+        run = [live.get((self.saying[0], sent)) for sent in self.saying[1]] if self.saying else []
+        if run and all(run):
+            need = least(run_parts(run), conf, True)
             up = max(TICK, need) if new else max(conf["msg_for"], need)
-            if ts - self.said[self.saying] < up - 1:
-                return message            # finishes, even if its time runs out
+            if ts - self.said[self.saying[0], run[0]["sent"]] < up - 1:
+                return run                # finishes, even if its time runs out
             self.saying, self.quiet = None, ts
         self.saying = None
         if not new:
@@ -701,9 +702,11 @@ class Director:
                 return None
         # Oldest new one, or whoever has waited longest. Some guests' new ones
         # aren't in a hurry, and only join in here.
-        self.saying = min(new, key=lambda k: self.said.get(k, k[1]))
-        self.said[self.saying] = ts
-        return live[self.saying]
+        new.sort(key=lambda k: self.said.get(k, k[1]))
+        run = one_run([live[k] for k in new if k[0] == new[0][0]])
+        self.saying = (new[0][0], tuple(m["sent"] for m in run))
+        self.said.update({(new[0][0], m["sent"]): ts for m in run})
+        return run
 
     def pick(self, now, clock, deck, messages=(), conf=None, show=None):
         """(key, parts, still). The sign is only touched when key changes."""
@@ -748,11 +751,11 @@ class Director:
                 m["sent"] > back["at"] and not m.get("wait") for m in messages):
             self.clock_at = ts
             return clock
-        message = self._message_turn(messages, ts, conf, deck)
-        if message:
+        run = self._message_turn(messages, ts, conf, deck)
+        if run:
             self.card, self.clock_at = None, None
-            return (("message", self.saying, self.said[self.saying]),
-                    message_parts(message), True)
+            return (("message", self.saying, self.said[self.saying[0], run[0]["sent"]]),
+                    run_parts(run), True)
 
         if night:                         # only what somebody is watching
             deck = [c for c in deck if c[0] == "playing"]
@@ -971,6 +974,36 @@ def message_parts(message):
     return dim(parts) if message.get("dim") else parts
 
 
+def sent_at(message):
+    """When it was sent, "6:42 PM", with the day if that wasn't today."""
+    at = dt.datetime.fromtimestamp(message["sent"]).astimezone()
+    return at.strftime("%-I:%M %p" if at.date() == dt.datetime.now().date() else "%a %-I:%M %p").upper()
+
+
+def run_parts(messages):
+    """Several from one person: the name once, then each after the time it was sent."""
+    if len(messages) == 1:
+        return message_parts(messages[0])
+    parts = [part for m in messages for part in (
+        (VIOLET if m["color"] == "white" else "white", sent_at(m) + " "), (m["color"], m["text"] + GAP))]
+    who = next((m["who"] for m in reversed(messages) if m.get("who")), "")
+    if who:
+        parts.insert(0, (parts[0][0], who + ": "))
+    return dim(parts) if messages[0].get("dim") else parts
+
+
+def one_run(messages):
+    """As many of someone's messages as one scroll holds, oldest first. The
+    earlier in the list, the surer to be in it. My own go one at a time."""
+    run = messages[:1]
+    for m in messages[1:] if run and run[0].get("from") else []:
+        more = sorted(run + [m], key=lambda m: m["sent"])
+        if len(signlink.compose(run_parts(more))) > signlink.MAX_SHAPES:
+            break
+        run = more
+    return run
+
+
 def level_at(conf, now):
     return conf["night" if is_night(now, conf) else "day"]
 
@@ -1045,8 +1078,10 @@ def companion(pick, n, ts):
             also.setdefault(card, []).extend(alert_words(parts))
     if kind == "message":
         cards = ["message"]
-        words["message"] = [{"text": m["text"], "color": m["color"], "who": m.get("from", "")}
-                            for m in signpage.messages(n.sign) if (m.get("from", ""), m["sent"]) == pick[1]]
+        who, sent = pick[1]
+        words["message"] = [{"text": m["text"], "color": m["color"], "who": who,
+                             **({"at": sent_at(m).rpartition(" ")[0]} if len(sent) > 1 else {})}
+                            for m in signpage.messages(n.sign) if m.get("from", "") == who and m["sent"] in sent]
     timer = next(iter(signtimer.live(n.sign, ts)), None)
     # The Pixoo counts the last seconds itself, whether or not the sign joins in.
     at = signholiday.midnight(dt.datetime.fromtimestamp(ts).astimezone()) if n.conf["pixoo_days"]["newyear"] else None
@@ -1075,8 +1110,9 @@ def label(key):
                  "stale": "Board not updating"}
         return " and ".join(dict.fromkeys(known.get(base(n), n) for n in key[1].split("+")))
     if kind == "message":
-        who = key[1][0]
-        return "Message from %s" % who if who else "Your message"
+        who, sent = key[1]
+        return ("%d messages from %s" % (len(sent), who) if len(sent) > 1 else
+                "Message from %s" % who if who else "Your message")
     return {"clock": "Clock", "timer": "Timer", "off": "Dark", "party": "New Year's"}[kind]
 
 

@@ -57,6 +57,12 @@ class Modules(unittest.TestCase):
         ids = re.findall(r'\bid="([^"]+)"', page.partition("<script>")[0])
         self.assertEqual(sorted({i for i in ids if ids.count(i) > 1}), [])
 
+    def test_a_real_alert_is_pictured(self):
+        import datetime as dt
+        for card, parts in (("watch", [("yellow", "WINTER STORM WATCH    ")]), ("soon", [("white", "RAIN IN 20 MIN    ")])):
+            with patch.object(ticker, "all_cards", lambda *a, **k: [(card, parts, None)]):
+                self.assertEqual(pixoolook._alert(dt.datetime.now().astimezone()), [" ".join(parts[0][1].split())])
+
     def test_colors_are_in_view(self):
         """Under each of the sign's pictures, not in what opens under the name."""
         with open(signpage.SIGN, "w") as f:

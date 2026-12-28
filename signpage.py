@@ -425,7 +425,8 @@ def cards_now():
     out["split"] = {**signlink.preview((both or example)[0][1], False, animate), "sample": not both}
     import pixoolook
     up = pixoolook.said(sign, now.timestamp())
-    out["message"] = {**signlink.preview(ticker.message_parts(up or pixoolook.HELLO), True), "sample": not up}
+    theirs = [m for m in reversed(messages(sign)) if up and m["until"] > now.timestamp() and m.get("from", "") == up["who"]]
+    out["message"] = {**signlink.preview(ticker.run_parts(ticker.one_run(theirs) or [pixoolook.HELLO]), True), "sample": not up}
     for key, _, _ in ticker.CARDS:
         parts = real.get(key) or ticker.styled(key, spare[key], conf)
         out[key] = {**signlink.preview(parts, False, animate), "sample": key not in real,

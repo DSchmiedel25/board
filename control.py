@@ -16,6 +16,7 @@ by board.py, for the live mirror and the source health list.
 import base64
 import binascii
 import html
+import ipaddress
 import tempfile
 import json
 import os
@@ -671,6 +672,33 @@ class Handler(BaseHTTPRequestHandler):
 
     def _page(self, note="", err="", code=200):
         self._send(_signpage.page(err, note, pixoo_parts()).encode(), code=code)
+
+    def _by_name(self):
+        """Whether this came to some other website's address. A page can point
+        its own name at this machine to get past _elsewhere, but then that name
+        is what the browser asks for. An IP address or a name only this house
+        or Tailscale gives out is fine."""
+        host = re.sub(r":\d+$", "", (self.headers.get("Host") or "").strip().lower()).strip("[]").rstrip(".")
+        try:
+            ipaddress.ip_address(host)
+            return False
+        except ValueError:
+            return "." in host and not host.endswith((".local", ".localdomain", ".lan", ".home", ".home.arpa", ".internal", ".ts.net"))
+
+    def parse_request(self):
+        """Every request passes through here before it's acted on."""
+        if not super().parse_request():
+            return False
+        n = self.headers.get("Content-Length")
+        if self._by_name():
+            self.close_connection = True
+            self.send_error(403, "Use this machine's own address")
+            return False
+        if n is not None and not (n.isascii() and n.isdigit()):
+            self.close_connection = True
+            self.send_error(400)
+            return False
+        return True
 
     def do_GET(self):
         path = self.path.split("?")[0]

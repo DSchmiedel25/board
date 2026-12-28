@@ -938,10 +938,6 @@ def timer(b, t, now):
 
 # ---------------------------------------------------------------- holidays
 
-def _circle(x, y, r, n=24):
-    return [(x + r * math.cos(i * math.tau / n), y + r * math.sin(i * math.tau / n)) for i in range(n)]
-
-
 def _star(x, y, r, inner=.42, n=5):
     return [(x + (r if i % 2 == 0 else r * inner) * math.sin(i * math.pi / n),
              y - (r if i % 2 == 0 else r * inner) * math.cos(i * math.pi / n)) for i in range(2 * n)]

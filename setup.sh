@@ -24,7 +24,7 @@ sudo apt-get install -y -qq nginx python3-pip git ffmpeg
 
 say "Installing Python libraries"
 pip3 install --break-system-packages -q \
-  pillow requests icalendar recurring-ical-events
+  pillow requests
 
 # ---------------------------------------------------------------- web root
 
@@ -38,12 +38,11 @@ ln -sf "$REPO/index.html" "$WEB_DIR/index.html"
 say "Fetching data for the first time"
 cd "$REPO"
 python3 fetch.py || echo "  (news fetch failed — check NEWS_FEEDS in config.py)"
-python3 nextevent.py || echo "  (calendar failed — set ICS_URL in config.py)"
 
 # ---------------------------------------------------------------- cron
 
 say "Installing cron job"
-CRON_LINE="*/15 * * * * cd $REPO && /usr/bin/python3 fetch.py >/dev/null 2>&1; /usr/bin/python3 nextevent.py >/dev/null 2>&1"
+CRON_LINE="*/15 * * * * cd $REPO && /usr/bin/python3 fetch.py >/dev/null 2>&1"
 ( crontab -l 2>/dev/null | grep -v "cd $REPO" ; echo "$CRON_LINE" ) | crontab -
 
 # ---------------------------------------------------------------- pixoo
@@ -105,6 +104,20 @@ EOF
 sudo systemctl daemon-reload
 sudo systemctl enable --now control >/dev/null
 
+# ---------------------------------------------------------------- the LED sign, and the guest page
+#
+# The files in the repo name one machine's user and folder, so they're filled in
+# with this one's. The sign waits until SIGN_ADDR is set. The guest page is only
+# reachable from outside once Tailscale Funnel points at it (see README.md).
+
+for unit in ticker guest; do
+  say "Installing $unit.service"
+  sed -e "s|^User=.*|User=$USER_NAME|" -e "s|/home/jellyfin/board|$REPO|g" "$REPO/$unit.service" \
+    | sudo tee "/etc/systemd/system/$unit.service" >/dev/null
+done
+sudo systemctl daemon-reload
+sudo systemctl enable --now ticker guest >/dev/null
+
 # ---------------------------------------------------------------- kiosk
 
 if [ -n "${DISPLAY:-}" ] || [ -d "$HOME/.config" ] && command -v chromium-browser >/dev/null 2>&1; then
@@ -145,7 +158,7 @@ cat <<EOF
   config.py, then:  git pull && sudo systemctl restart pixoo
 
   Check on things:
-    systemctl status pixoo control
+    systemctl status pixoo control ticker guest
     journalctl -u pixoo -f
     journalctl -u control -f
     python3 board.py --screen weather

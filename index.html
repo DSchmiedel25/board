@@ -1134,7 +1134,7 @@ function renderServices(svc){
   box.innerHTML = svc.rows.map(r => `
     <div class="svc ${r.up?"up":"dn"}">
       <span class="sdot"></span>
-      <span class="sname">${r.name}</span>
+      <span class="sname">${esc(r.name)}</span>
       <span class="spct">${r.uptime!=null ? r.uptime.toFixed(1)+"%" : ""}</span>
     </div>`).join("");
 }
@@ -1180,9 +1180,9 @@ function renderMedia(jf){
              onerror="this.setAttribute('data-empty','')">` : ""}
         <div class="heroScrim"></div>
         <div class="heroInfo">
-          <div class="hwho">${v.paused ? "Paused &middot; " : "Watching &middot; "}${(v.user||"").toUpperCase()}</div>
-          <div class="htitle">${v.title||""}</div>
-          <div class="hsub">${v.sub||""}</div>
+          <div class="hwho">${v.paused ? "Paused &middot; " : "Watching &middot; "}${esc((v.user||"").toUpperCase())}</div>
+          <div class="htitle">${esc(v.title||"")}</div>
+          <div class="hsub">${esc(v.sub||"")}</div>
           <div class="prog"><i style="width:${v.pct||0}%"></i></div>
         </div>
       </div>`;
@@ -1196,9 +1196,9 @@ function renderMedia(jf){
              onerror="this.setAttribute('data-empty','')">`
         : ""}
       <div class="sinfo">
-        <div class="swho">${(v.user||"").toUpperCase()}${v.paused?" &middot; PAUSED":""}</div>
-        <div class="stitle">${v.title||""}</div>
-        <div class="ssub">${v.sub||""}</div>
+        <div class="swho">${esc((v.user||"").toUpperCase())}${v.paused?" &middot; PAUSED":""}</div>
+        <div class="stitle">${esc(v.title||"")}</div>
+        <div class="ssub">${esc(v.sub||"")}</div>
         <div class="prog"><i style="width:${v.pct||0}%"></i></div>
       </div>
     </div>`).join("");

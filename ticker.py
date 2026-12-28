@@ -512,6 +512,12 @@ def settings(sign):
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
 
 
+def weather_now(state):
+    """The weather, unless it's what was kept from before its source went quiet."""
+    wx = (state or {}).get("weather") or {}
+    return {} if wx.get("status") in ("STALE", "OFFLINE", "UNKNOWN") else wx
+
+
 def all_cards(state, forecast, alerts, now, sign=None, stocks=None, home=None):
     """[(key, parts, news)] for everything with something to say, wanted or not.
     news identifies something worth interrupting for, or is None."""
@@ -522,6 +528,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, home=None):
     fresh = bool(stamp and (now - stamp).total_seconds() < STATE_OLD)
     if not fresh:                         # Jellyfin is asked directly, so it stays
         state = {"jellyfin": state.get("jellyfin")}
+    state = {**state, "weather": weather_now(state)}
     down = sorted((state.get("services") or {}).get("down") or [])
     warn = warning_parts(alerts, now, ink)
     week = forecast_parts(forecast, now, ink)
@@ -960,7 +967,7 @@ def face(state, now, ink=INK, holiday=None):
     the day if it's a holiday."""
     stamp = _when((state or {}).get("generated"))
     fresh = stamp and (now - stamp).total_seconds() < STATE_OLD
-    wx = ((state or {}).get("weather") or {}) if fresh else {}
+    wx = weather_now(state) if fresh else {}
     code = wx.get("code")
     return clock_parts(wx.get("temp"), now, sky(code)[1] if code is not None else None,
                        ink, holiday and holiday[1])

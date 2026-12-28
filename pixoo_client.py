@@ -16,6 +16,10 @@ import base64
 import requests
 
 
+class PixooError(RuntimeError):
+    """It answered, but wouldn't do it."""
+
+
 class Pixoo:
     SIZE = 64
 
@@ -32,7 +36,7 @@ class Pixoo:
         r.raise_for_status()
         body = r.json()
         if body.get("error_code", 0) != 0:
-            raise RuntimeError(f"Pixoo error {body['error_code']}: {payload['Command']}")
+            raise PixooError(f"Pixoo error {body['error_code']}: {payload['Command']}")
         return body
 
     # ------------------------------------------------------------ public

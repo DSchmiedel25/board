@@ -68,7 +68,7 @@ say "Using $($BASE_PY --version) at $BASE_PY"
 "$BASE_PY" -m venv "$VENV"
 "$VENV/bin/pip" install --quiet --upgrade pip
 "$VENV/bin/pip" install --quiet \
-  pillow requests pyobjc-framework-EventKit
+  pillow requests
 
 # ---------------------------------------------------------------- data dir
 
@@ -82,14 +82,11 @@ cat > "$REPO/refresh.sh" <<EOF
 #!/usr/bin/env bash
 cd "$REPO"
 "$PY" fetch.py
-"$PY" nextevent-mac.py
 EOF
 chmod +x "$REPO/refresh.sh"
 
 say "Fetching data for the first time"
-echo "  macOS will ask for Calendar access — approve it. This prompt only"
-echo "  appears when run from Terminal, which is why we do it here."
-"$REPO/refresh.sh" || echo "  (calendar or news failed — see above)"
+"$REPO/refresh.sh" || echo "  (news failed — see above)"
 
 # ---------------------------------------------------------------- launchd
 

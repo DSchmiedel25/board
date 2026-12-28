@@ -3,11 +3,11 @@
 A wall dashboard and a Pixoo-64 status board, fed by one always-on machine —
 a Mac mini or a Raspberry Pi.
 
-- **Wall display** — a 16:9 kiosk page: clock, weather, calendar, news, DirtCheck, BathroomReport
-- **Pixoo-64** — four rotating 64×64 screens, each with a bar that answers a
-  different question
+- **Wall display** — a 16:9 kiosk page: clock, weather, news, DirtCheck, what's playing, home services
+- **Pixoo-64** — 64×64 screens that go with whatever the sign is showing, and photos in between
+- **LED sign** — a clock that takes turns with weather, alerts, messages and more
 
-Both read from the same `data/` directory. One set of cron jobs feeds them.
+All of them read from the same `data/` directory.
 
 ---
 
@@ -41,23 +41,24 @@ cd board
 ```
 
 That installs nginx and the Python libraries, creates the web root, does a
-first data pull, installs the cron job and the `pixoo` systemd service, and
-sets up kiosk autostart if a desktop is present.
+first data pull, installs the cron job and the services (`pixoo`, `control`,
+`ticker` and `guest`), and sets up kiosk autostart if a desktop is present.
 
-### 4. Fill in config.py
+### 4. Fill in local_config.py
 
-Edit it on GitHub, then on the Pi:
+It holds what's particular to this machine, and never goes to GitHub:
 
 ```bash
-git pull && sudo systemctl restart pixoo
+cp local_config.example.py local_config.py
+nano local_config.py
+sudo systemctl restart pixoo control ticker guest
 ```
-
-The two values that must be right before anything works:
 
 | Value | Where to find it |
 | --- | --- |
 | `PIXOO_IP` | Divoom app → your device → settings |
-| `ICS_URL` | Pi only. Apple Calendar → right-click calendar → Share Calendar → Public Calendar, then change `webcal://` to `https://`. Not needed on a Mac. |
+| `SIGN_ADDR` | The LED sign's Bluetooth address. Blank leaves it off. |
+| `JELLYFIN_KEY` | Jellyfin → Dashboard → API Keys. Blank drops what's playing. |
 | `PIHOLE_HOST` | Optional. Address of the Pi-hole box. Blank drops the screen from the rotation. No credential needed on v6 with no web password set. |
 
 Give the Pixoo a DHCP reservation in your router so its IP doesn't move.
@@ -86,13 +87,6 @@ That installs into a venv inside the repo and runs everything through
 `launchd` instead of systemd and cron. Data lands in
 `~/Library/Application Support/board/data`. The dashboard is served at
 `http://localhost:8080/`.
-
-**No published calendar needed.** On a Mac the board reads Calendar.app
-directly through EventKit, so nothing goes on the public internet and it sees
-subscribed and work calendars too. macOS will ask for Calendar access the
-first time — `setup-mac.sh` triggers that prompt from Terminal on purpose,
-because a launchd background agent can't display it. Approve it there and
-it's done.
 
 **Disable sleep first.** A sleeping Mac stops the board:
 
@@ -164,8 +158,6 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `together.py` | Lets the Pixoo match whatever the sign is showing |
 | `safefile.py` | Saves settings so a power cut can't wipe them |
 | `signstocks.py` | The day's biggest stock movers |
-| `nextevent.py` | Expands recurring events from a published .ics (Pi) |
-| `nextevent-mac.py` | Reads Calendar.app directly via EventKit (Mac) |
 | `fetch.py` | Pulls RSS feeds and NWS alerts past CORS |
 | `pixoo_client.py` | One HTTP POST to the device |
 | `setup.sh` | Installs all of the above on a Pi |
@@ -229,17 +221,15 @@ layout without touching the Pi.
 
 ## Wiring in real data
 
-`board.py` ships with demo data and falls back to it whenever a fetch fails,
-so it renders correctly before anything is connected. Two mappings in
-`fetch()` convert your real JSON into what the screens expect:
-
-Both are wired to the real files and need no mapping changes:
+Demo data is only for `--preview`. A source that doesn't answer, or whose answer
+makes no sense, leaves its last good numbers up, marked old after an hour. The
+settings page says which one, under Settings > Where the data comes from.
 
 **DirtCheck** — `events.json` (season schedule + track metadata) and
 `status.json` (per-event flag, rain probability). Handled in `dirtcheck.py`.
 
 **BathroomReport** — `analytics-data.json` at the site root, GA4 daily figures
-plus the Clarity quality metrics. Handled inside `board.py`.
+and Google clicks. Handled in `brstats.py`.
 
 If either moves, change `config.py`. If the shape changes, change the mapping
 module, not the drawing code.
@@ -252,10 +242,9 @@ module, not the drawing code.
   drawn eight times too big and shrunk, which is what makes them smooth.
 - The Pixoo client is `pixoo_client.py` rather than the PyPI `pixoo` package,
   which needs Python 3.10+. The device API is one HTTP POST.
-- The calendar screen was removed from the Pixoo, but `nextevent-mac.py` still
-  runs for the wall dashboard's calendar panel.
-- If the kiosk page comes up blank, check `http://localhost/data/next.json`
-  loads on the Pi first. A 404 there means the cron job hasn't run yet.
+- If the Pixoo is unplugged, the board waits for it and carries on when it's back.
+- The settings page only answers to this machine's IP address, `.local` or Tailscale
+  name. Any other name gets a 403, so another website can't pass itself off as it.
 
 ### Colors on the sign
 

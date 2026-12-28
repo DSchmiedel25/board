@@ -1,8 +1,8 @@
 """
 config.py — shared, public settings. TRACKED BY GIT.
 
-Nothing machine-specific lives here. Your Pixoo IP, Jellyfin key and calendar
-URL belong in local_config.py, which .gitignore keeps out of the repo.
+Nothing machine-specific lives here. Your Pixoo IP and Jellyfin key belong in
+local_config.py, which .gitignore keeps out of the repo.
 
 That split exists for a practical reason: this file gets replaced wholesale
 whenever you upload a new version, and anything you'd hand-edited here gets
@@ -59,10 +59,6 @@ NEWS_KEEP = 24
 # three-day-old headlines sitting on the wall looking current.
 NEWS_MAX_AGE_HOURS = 36
 
-# Calendar entries containing any of these are dropped — races already have
-# their own screen on the Pixoo.
-CALENDAR_SKIP = ("albany-saratoga", "fonda", "lebanon valley")
-
 # Uptime Kuma. Override in local_config.py if it isn't on this box.
 KUMA_URL = "http://localhost:3001"
 KUMA_SLUG = "board"
@@ -97,7 +93,6 @@ else:
 PIXOO_IP = ""
 JELLYFIN_URL = "http://localhost:8096"
 JELLYFIN_KEY = ""
-ICS_URL = ""
 
 # LIFX bulb driven by Jellyfin now-playing art (lifx_jf.py). Declared here
 # with harmless defaults because a fresh clone otherwise fails on import:

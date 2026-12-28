@@ -19,7 +19,7 @@ import together
 T0 = 1_800_000_000.0
 
 
-class Done(Exception):
+class Done(BaseException):                # past everything the loop catches
     pass
 
 

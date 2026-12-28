@@ -46,10 +46,6 @@ def beside(icon, lines, colors):
     return signlink.centered((icon + signlink.blank(4) if icon else []) + both)
 
 
-def _box(rows, palette):
-    return signlink.ink(rows, {k: signlink.rgb_of(v) for k, v in palette.items()})
-
-
 BOX = ["0" * 11] * 2 + ["1" * 11] + ["1" + "0" * 9 + "1"] * 9 + ["1" * 11] + ["0" * 11] * 3
 
 

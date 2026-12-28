@@ -75,7 +75,7 @@ class SeriesTests(unittest.TestCase):
         def fetch():
             calls.append(clock.now)
             if len(calls) >= 3:
-                raise StopIteration('enough polls')
+                raise KeyboardInterrupt      # past everything the loop catches
             return {}, {}, {'nascar': nc}, {}
         cfg = {'screens': None, 'pin': 'podium', 'dwell': {'podium': 4},
                'brightness': 'auto', 'command_id': 0, 'command': None,
@@ -88,7 +88,7 @@ class SeriesTests(unittest.TestCase):
              patch.object(board, 'connect', return_value=Device()), \
              patch.object(board, 'mirror'), \
              patch.object(board, '_race_at', [0]):
-            with self.assertRaises(StopIteration):
+            with self.assertRaises(KeyboardInterrupt):
                 board.main()
         self.assertGreaterEqual(calls[2], 60)
         self.assertLess(calls[2], 61)

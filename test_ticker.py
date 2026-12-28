@@ -543,6 +543,7 @@ class Settings(Base):
                 seen.append(got)
         self.assertEqual(seen, ["NOW", "10:"] * 3)
 
+    @patch.object(ticker, "_fetch", lambda: None)              # not from the real sites
     def test_show_it_now(self):
         self.assertTrue(signpage.handle({"do": "show", "card": "nope"}))
         self.assertEqual(signpage.handle({"do": "show", "card": "stocks"}), "")

@@ -32,11 +32,6 @@ SYS_WAN_HOST = "1.1.1.1"
 SYS_TAILSCALE = True
 SYS_NET_EVERY = 60               # seconds between pings
 
-# Apple Calendar -> right-click the calendar -> Share Calendar -> Public
-# Calendar -> copy link, then change webcal:// to https://
-# Leave blank if you don't use the calendar.
-ICS_URL = ""
-
 # Uptime Kuma. Only set these if Kuma is NOT on this box at port 3001, or if
 # your published status page uses a slug other than "board".
 # KUMA_URL = "http://192.168.1.xxx:3001"

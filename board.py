@@ -20,6 +20,7 @@ import json
 import os
 import sys
 import time
+import traceback
 
 import requests
 from PIL import Image
@@ -33,6 +34,7 @@ import shownow
 import sundown
 import together
 
+from pixoo_client import PixooError
 from config import (
     PIXOO_IP, LAT, LON, DIRTCHECK_BASE, DATA_DIR,
     PIHOLE_HOST, PIHOLE_PASSWORD, PIHOLE_TOKEN, BR_STATS_URL,
@@ -105,6 +107,7 @@ DEMO_JF = {
 # ---------------------------------------------------------------- screens
 
 WEATHER_STEP = 0.08      # target 12.5 fps; one motion unit per frame
+PIXOO_RETRY = 15         # seconds before trying a Pixoo that didn't answer
 MARQUEE_STEP = 0.22      # seconds between frames while a title slides
 MARQUEE_PX = 2           # pixels per frame
 MARQUEE_MAX = 34         # seconds; cap so one long title can't own the board
@@ -519,6 +522,52 @@ def snapshot(dirt, bath, wx, path=None):
     return doc
 
 
+def _made(name, build, otherwise=None):
+    """What build() makes of a source's answer. An answer that makes no sense
+    counts as none at all: it must never be able to stop the board."""
+    odd = "Its answer made no sense"
+    try:
+        got = build()
+        if (HEALTH.get(name) or {}).get("error") == odd:
+            note_health(name, True)
+        return got
+    except Exception as e:
+        note_health(name, False, odd)
+        print("%s: %r" % (name, e), file=sys.stderr)
+        return otherwise
+
+
+def read_dirt(ev_doc, st_doc):
+    import dirtcheck
+    dirt = dirtcheck.build(ev_doc, st_doc)
+    dirt["rows"] = dirtcheck.track_rows(ev_doc, st_doc)
+    return dirt
+
+
+def read_weather(raw_w):
+    cur, day = raw_w["current"], raw_w["daily"]
+    return {
+        "temp": round(cur["temperature_2m"]),
+        "feels": round(cur["apparent_temperature"]),
+        "high": round(day["temperature_2m_max"][0]),
+        "low": round(day["temperature_2m_min"][0]),
+        "code": cur["weather_code"],
+        "wind": round(cur["wind_speed_10m"]),
+        "wind_dir": cur.get("wind_direction_10m"),   # degrees it comes from
+        "rain": day["precipitation_probability_max"][0] or 0,
+        # Per-day rain chance was already in the API call and thrown
+        # away; the forecast strip prints it when it's worth knowing.
+        "days": [
+            (_day_name(day["time"][i]),
+             round(day["temperature_2m_max"][i]),
+             round(day["temperature_2m_min"][i]),
+             round((day.get("precipitation_probability_max") or [0] * 9)[i] or 0),
+             (day.get("weather_code") or [None] * 9)[i])
+            for i in range(1, min(4, len(day["temperature_2m_max"])))
+        ],
+    }
+
+
 def fetch():
     """Adjust the two mappings below to match your real JSON.
     Nothing else in the file needs to change."""
@@ -526,17 +575,15 @@ def fetch():
     st_doc = _get(f"{DIRTCHECK_BASE}/status.json", None, "dirtcheck status")
     raw_w = _get(WEATHER_URL, None, "weather")
     raw_n = fetch_nascar()
-    radar = fetch_radar()
-    svc = fetch_services()
+    radar = _made("radar", fetch_radar)
+    svc = _made("services", fetch_services)
 
     # NEVER fall back to demo data here. A demo Albany is green and racing,
     # so a failed fetch would put a confident "RACING" on the wall when the
     # truth is that we cannot reach DirtCheck. Last known good, clearly aged,
     # or an explicit offline state.
-    if ev_doc and st_doc:
-        import dirtcheck
-        dirt = dirtcheck.build(ev_doc, st_doc)
-        dirt["rows"] = dirtcheck.track_rows(ev_doc, st_doc)
+    dirt = _made("dirtcheck", lambda: read_dirt(ev_doc, st_doc)) if ev_doc and st_doc else None
+    if dirt:
         dirt["status"] = "OK"
         remember("dirt", dirt)
     else:
@@ -545,28 +592,8 @@ def fetch():
                                            "label": ""}
         dirt["status"] = state
     bath = fetch_jellyfin()
-    if raw_w and "current" in raw_w:
-        cur, day = raw_w["current"], raw_w["daily"]
-        wx = {
-            "temp": round(cur["temperature_2m"]),
-            "feels": round(cur["apparent_temperature"]),
-            "high": round(day["temperature_2m_max"][0]),
-            "low": round(day["temperature_2m_min"][0]),
-            "code": cur["weather_code"],
-            "wind": round(cur["wind_speed_10m"]),
-            "wind_dir": cur.get("wind_direction_10m"),   # degrees it comes from
-            "rain": day["precipitation_probability_max"][0] or 0,
-            # Per-day rain chance was already in the API call and thrown
-            # away; the forecast strip prints it when it's worth knowing.
-            "days": [
-                (_day_name(raw_w["daily"]["time"][i]),
-                 round(day["temperature_2m_max"][i]),
-                 round(day["temperature_2m_min"][i]),
-                 round((day.get("precipitation_probability_max") or [0] * 9)[i]),
-                 (day.get("weather_code") or [None] * 9)[i])
-                for i in range(1, min(4, len(day["temperature_2m_max"])))
-            ],
-        }
+    wx = _made("weather", lambda: read_weather(raw_w)) if raw_w and "current" in raw_w else None
+    if wx:
         wx["status"] = "OK"
         remember("wx", wx)
     else:
@@ -576,7 +603,8 @@ def fetch():
 
     if raw_n:
         import nascar as _nascar
-        wx["nascar"] = keep_podium(_nascar.build(raw_n, get=_get))
+        if got := _made("nascar", lambda: keep_podium(_nascar.build(raw_n, get=_get))):
+            wx["nascar"] = got
     if radar:
         wx["radar"] = radar
     wx["services"] = svc or {"offline": True, "reason": "NO ANSWER"}
@@ -635,7 +663,8 @@ def fetch():
         if not got or due:
             if time.time() - BR_TRIED > 900:
                 BR_TRIED = time.time()
-                fresh = _brstats.build(_get(BR_STATS_URL, None, "bathroomreport"))
+                raw_b = _get(BR_STATS_URL, None, "bathroomreport")
+                fresh = _made("bathroomreport", lambda: _brstats.build(raw_b))
                 if fresh:
                     got = remember("bathroom", fresh)
         if got:
@@ -672,7 +701,7 @@ def fetch_jellyfin():
     sess = jellyfin.sessions(JELLYFIN_URL, JELLYFIN_KEY)
     note_health("jellyfin", not jellyfin.trouble, jellyfin.trouble)
     cnts = jellyfin.counts(JELLYFIN_URL, JELLYFIN_KEY)
-    jf = jellyfin.build(sess, cnts, user=JELLYFIN_USER)
+    jf = _made("jellyfin", lambda: jellyfin.build(sess, cnts, user=JELLYFIN_USER)) or jellyfin.build([], {})
     jf["art"] = (jellyfin.poster(JELLYFIN_URL, JELLYFIN_KEY, jf["art_id"],
                                  whole=True)
                  if jf.get("art_id") else None)
@@ -905,6 +934,7 @@ def run(dev):
     race_visits, flag_due, alone = 0, False, None
     partner = together.Partner(os.path.join(DATA_DIR, together.FILE))
     queue, plan, matched, snaps, last_own = [], [], False, 0, ""
+    gone = False                          # whether the Pixoo has stopped answering
     asked = shown_at = None               # what's been picked by hand, and which was last shown
 
     def refresh():
@@ -1132,29 +1162,48 @@ def run(dev):
                 time.sleep(interval)
 
     while True:
-        refresh_after = 60 if (wx.get("nascar") or {}).get("live") else poll_secs()
-        if time.time() - last_fetch >= refresh_after:
-            refresh()
-        cfg = settings()
-
-        # A command is a one-shot: acted on once, then remembered by id so it
-        # doesn't fire again.
-        if cfg["command_id"] and cfg["command_id"] != last_cmd:
-            last_cmd = cfg["command_id"]
-            if cfg["command"] == "refresh":
+        # Nothing in here may end the board. Starting over means asking every
+        # source again, so a Pixoo that's unplugged is waited for instead.
+        step = None
+        try:
+            refresh_after = 60 if (wx.get("nascar") or {}).get("live") else poll_secs()
+            if time.time() - last_fetch >= refresh_after:
                 refresh()
-            elif cfg["command"] == "restart":
-                print("restart requested from control panel", file=sys.stderr)
-                return                    # systemd brings it straight back
+            cfg = settings()
 
-        # Jellyfin is a LAN call, so ask every step rather than on the remote
-        # poll. Playback shows up within a few seconds.
-        bath = fetch_jellyfin()
-        step = choose()
-        if step:
-            show(*step)
-        else:
-            nap(5, together.FILL)
+            # A command is a one-shot: acted on once, then remembered by id so it
+            # doesn't fire again.
+            if cfg["command_id"] and cfg["command_id"] != last_cmd:
+                last_cmd = cfg["command_id"]
+                if cfg["command"] == "refresh":
+                    refresh()
+                elif cfg["command"] == "restart":
+                    print("restart requested from control panel", file=sys.stderr)
+                    return                    # systemd brings it straight back
+
+            # Jellyfin is a LAN call, so ask every step rather than on the remote
+            # poll. Playback shows up within a few seconds.
+            bath = fetch_jellyfin()
+            step = choose()
+            if step:
+                show(*step)
+            else:
+                nap(5, together.FILL)
+            if gone:
+                print("the Pixoo is back", file=sys.stderr)
+                gone = False
+                note_health("pixoo", True)
+        except (requests.RequestException, PixooError) as e:
+            if not gone:                      # once, not every time it's tried
+                print("the Pixoo isn't answering: %r" % e, file=sys.stderr)
+            gone, alone = True, None          # it's lost its picture
+            note_health("pixoo", False, "Not answering")
+            time.sleep(PIXOO_RETRY)
+        except Exception:
+            # One screen that can't be drawn costs its turn, not the board.
+            print("skipped %s:" % (step[0] if step else "a turn"), file=sys.stderr)
+            traceback.print_exc()
+            time.sleep(5)
 
 
 def main():

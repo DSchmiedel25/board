@@ -674,7 +674,7 @@ def fetch_jellyfin():
     cnts = jellyfin.counts(JELLYFIN_URL, JELLYFIN_KEY)
     jf = jellyfin.build(sess, cnts, user=JELLYFIN_USER)
     jf["art"] = (jellyfin.poster(JELLYFIN_URL, JELLYFIN_KEY, jf["art_id"],
-                                 clear=50, left=2)
+                                 whole=True)
                  if jf.get("art_id") else None)
     return jf
 

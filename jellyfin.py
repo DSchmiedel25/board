@@ -69,9 +69,8 @@ def counts(base, key, now=None):
         return cached          # last good numbers beat zeros
 
 
-def lay_out(src, size=64, clear=None, left=None):
-    """See poster(). left puts the picture at that edge, no wider than 37, with
-    room for words beside it."""
+def lay_out(src, size=64, clear=None):
+    """See poster()."""
     from PIL import Image, ImageEnhance, ImageFilter, ImageOps
     clear = size if clear is None else clear
     back = ImageOps.fit(src, (size, size), Image.LANCZOS)
@@ -80,14 +79,23 @@ def lay_out(src, size=64, clear=None, left=None):
     back = ImageEnhance.Color(back).enhance(1.35)
 
     front = src.copy()
-    front.thumbnail((size if left is None else 37, clear), Image.LANCZOS)
-    back.paste(front, ((size - front.width) // 2 if left is None else left,
+    front.thumbnail((size, clear), Image.LANCZOS)
+    back.paste(front, ((size - front.width) // 2,
                        (clear - front.height) // 2))
-    back.info["art"] = front.width        # so words can start after it
     return back
 
 
-def poster(base, key, item_id, size=64, clear=None, left=None):
+def cover(src, size=64):
+    """All of it, just big enough to fill the screen, so one side runs past the
+    edge. The Pixoo glides along that side."""
+    from PIL import Image, ImageOps
+    k = size / min(src.size)
+    # Nothing longer than two and a half screens. That's a banner, not a poster.
+    w, h = (min(round(n * k), size * 5 // 2) for n in src.size)
+    return ImageOps.fit(src, (max(size, w), max(size, h)), Image.LANCZOS)
+
+
+def poster(base, key, item_id, size=64, clear=None, whole=False):
     """The whole poster, fitted, on a blurred fill of itself.
 
     Asking Jellyfin for a square crop of a 2:3 poster throws away the top and
@@ -100,6 +108,8 @@ def poster(base, key, item_id, size=64, clear=None, left=None):
     into that band so its own title block isn't hidden under ours, while the
     blurred fill still runs the full panel.
 
+    whole gives cover() instead.
+
     Cached on item id: the same poster stays up for a whole dwell, and
     Jellyfin re-encodes the image on every request.
     """
@@ -108,7 +118,7 @@ def poster(base, key, item_id, size=64, clear=None, left=None):
     if not item_id:
         return None
     cid, cimg = _art_cache
-    if cid == (item_id, size, clear, left):
+    if cid == (item_id, size, clear, whole):
         return cimg
 
     try:
@@ -118,11 +128,12 @@ def poster(base, key, item_id, size=64, clear=None, left=None):
         raw = _get(base, key,
                    "/Items/%s/Images/Primary?maxWidth=300&quality=92"
                    % item_id, raw=True)
-        img = lay_out(Image.open(io.BytesIO(raw)).convert("RGB"), size, clear, left)
+        src = Image.open(io.BytesIO(raw)).convert("RGB")
+        img = cover(src, size) if whole else lay_out(src, size, clear)
     except Exception:
         img = None
 
-    _art_cache = ((item_id, size, clear, left), img)
+    _art_cache = ((item_id, size, clear, whole), img)
     return img
 
 

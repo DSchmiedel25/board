@@ -464,29 +464,28 @@ def services(b, dirt, bath, wx, phase=0):
     return img
 
 
+GLIDE_MS, GLIDE_HOLD = 150, 14            # a frame, and how many it rests at each end
+
+
+def glide(art):
+    """A picture that fills the screen, moving along whichever side is too long
+    for it and back, so all of it gets seen."""
+    art = art.convert("RGB")
+    far = max(art.size) - 64
+    at = lambda n: art.crop((n, 0, n + 64, 64) if art.width > 64 else (0, n, 64, n + 64))
+    if far < 1:
+        return art
+    steps = min(16, far)
+    stops = [round(far * k / steps) for k in range(steps + 1)]
+    return [at(n) for n in [0] * GLIDE_HOLD + stops[1:-1] + [far] * GLIDE_HOLD + stops[-2:0:-1]], GLIDE_MS
+
+
 def jellyfin(b, dirt, bath, wx, phase=0):
-    """The whole poster with nothing over it. Words go beside and under it."""
+    """The poster, filling the screen, with nothing on it. The sign has the
+    words. They're only here for something with no poster."""
     art, name = bath.get("art"), str(bath.get("title") or "Jellyfin")
     if art is not None:
-        img = art.convert("RGB").resize((64, 64)).copy()
-        x = art.info.get("art", 33) + 6
-        img.paste(blend(img.resize((1, 1)).getpixel((0, 0)), (6, 8, 18), .75), (0, 50, 64, 64))
-        beside, y = str(bath.get("sub") or ""), 10
-        if m := re.match(r"(S\d+)(E\d+)", beside):          # S2 over E4, as large as they go
-            for part in m.groups():
-                heading(img, x, y, part, 63 - x)
-                y += 12
-        elif beside:
-            heading(img, x, y, beside, 63 - x)
-        if bath.get("paused"):
-            with Shapes(img) as s:
-                for at in (x + 1, x + 7):
-                    s.pill(at, 36, at + 3, 46, WHITE, 0)
-        slide(img, name, 3, 61, 59, 10, WHITE, phase, True)
-        if bath.get("pct") is not None:
-            with Shapes(img) as s:
-                s.bar(3, 61, 62.6, bath["pct"] / 100, DIM if bath.get("paused") else WHITE, 1.4, (255, 255, 255, 60))
-        return img
+        return glide(art)
     img = back("purple")
     with Shapes(img) as s:
         s.dot(32, 21, 13, (*PURPLE, 60))
@@ -1124,6 +1123,8 @@ SCREENS = {
 
 def slides(name, bath, wx):
     """Seconds a too-long line takes to go by once, or 0."""
+    if name == "jellyfin" and bath.get("art") is not None:
+        return 0
     if name == "jellyfin":
         w, room = wide(str(bath.get("title") or ""), 10, True), 58
     elif name == "nascar":

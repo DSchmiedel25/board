@@ -92,7 +92,7 @@ def _screens(look):
         bath = board.fetch_jellyfin()
         on = bool(bath.get("playing"))
         return draw("jellyfin", b=bath if on else {**board.DEMO_JF, "title": "Movie title", "sub": "2024", "user": "",
-                                                    "art": jellyfin.lay_out(jellyfin.example(), clear=50, left=2)}), not on
+                                                    "art": jellyfin.cover(jellyfin.example())}), not on
 
     def photo():
         shots = board.photo_list() or board.photo_list(("mine", "guests"))      # a picture to go by, even if they're off

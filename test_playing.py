@@ -91,7 +91,7 @@ class Playing(unittest.TestCase):
         url = "http://127.0.0.1:%d" % srv.server_port
         with patch.multiple(board, JELLYFIN_URL=url, JELLYFIN_KEY="secret", JELLYFIN_USER=None), patch.object(board, "HEALTH", {}):
             got = board.fetch_jellyfin()
-            self.assertEqual((got["playing"], got["title"], got["art"].size), (True, "Heat", (64, 64)))
+            self.assertEqual((got["playing"], got["title"], got["art"].size), (True, "Heat", (64, 96)))
             self.assertTrue(board.HEALTH["jellyfin"]["ok"])
             with patch.object(board, "JELLYFIN_KEY", "old"):
                 self.assertFalse(board.fetch_jellyfin()["playing"])
@@ -101,20 +101,26 @@ class Playing(unittest.TestCase):
         jellyfin.sessions("http://127.0.0.1:9", "k")
         self.assertEqual(jellyfin.trouble, "No answer")
 
-    def test_whole_poster(self):
-        for size, wide in (((300, 450), 33), ((400, 400), 37), ((640, 360), 37)):
-            img = jellyfin.lay_out(Image.new("RGB", size, (0, 200, 0)), clear=50, left=2)
-            self.assertEqual(img.info["art"], wide)
+    def test_poster_fills_the_screen(self):
+        for size, far in (((300, 450), 32), ((400, 400), 0), ((640, 360), 50), ((100, 900), 96), ((30, 45), 32)):
+            src = Image.new("RGB", size, (0, 200, 0))
+            ImageDraw.Draw(src).rectangle([0, 0, size[0], size[1] // 6] if size[1] >= size[0] else [0, 0, size[0] // 6, size[1]], fill=(200, 0, 0))
+            img = jellyfin.cover(src)
+            self.assertEqual((min(img.size), max(img.size) - 64), (64, far), size)
             shown = pixoomodern.jellyfin(board, {}, {"art": img, "title": "A very long title indeed", "sub": "S2E4", "pct": 5}, {})
-            high = round(wide * size[1] / size[0]) if wide == 37 else 50
-            top = (50 - high) // 2
-            for x in (2, 1 + wide):
-                for y in (top + 1, top + high - 2):
-                    self.assertEqual(shown.getpixel((x, y)), (0, 200, 0), (size, x, y))    # nothing over it
-        for sub in ("S12E10", "2024", "Pilot, part one", ""):
-            for bath in ({"paused": True}, {"pct": 0}, {"pct": 100}, {"art": None}):
-                got = pixoomodern.jellyfin(board, {}, {"art": img, "title": "Heat", "sub": sub, **bath}, {})
-                self.assertEqual(got.size, (64, 64))
+            frames, ms = shown if isinstance(shown, tuple) else ([shown], 0)
+            self.assertLessEqual(len(frames), 60)                                     # what the Pixoo holds
+            self.assertLess(len(frames) * ms, 10000)                                  # there and back within its time up
+            self.assertEqual({f.size for f in frames}, {(64, 64)})
+            self.assertEqual(bool(far), len(frames) > 1)
+            if far:                                                                   # from one end to the other
+                self.assertEqual(frames[0].tobytes(), img.crop((0, 0, 64, 64)).tobytes())
+                w, h = img.size
+                self.assertIn(img.crop((w - 64, h - 64, w, h)).tobytes(), {f.tobytes() for f in frames})
+        self.assertEqual(pixoomodern.slides("jellyfin", {"art": img, "title": "W" * 40}, {}), 0)
+        for sub in ("S12E10", "2024", "Pilot, part one", ""):                         # no poster: words instead
+            for bath in ({"paused": True}, {"pct": 0}, {"pct": 100}):
+                self.assertEqual(pixoomodern.jellyfin(board, {}, {"art": None, "title": "Heat", "sub": sub, **bath}, {}).size, (64, 64))
 
 
 if __name__ == "__main__":

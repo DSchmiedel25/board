@@ -1,5 +1,5 @@
 [Unit]
-Description=Copy the board's settings and pictures to the Mac mini
+Description=Back up the board's settings and pictures
 After=network-online.target remote-fs.target
 
 [Service]

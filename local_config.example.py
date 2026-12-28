@@ -50,3 +50,7 @@ SIGN_ADDR = ""
 
 # Stock movers on that sign. A free key from financialmodelingprep.com.
 STOCKS_KEY = ""
+
+# Where the nightly backup goes: another computer's own drive, over SSH
+# ("name@computer.local"), or a drive plugged in here ("/mnt/stick").
+BACKUP_TO = ""

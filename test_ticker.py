@@ -768,7 +768,9 @@ class Messages(Guests):
             key, parts, _ = d.pick(self.NOON + dt.timedelta(seconds=t), [("white", "x")], [],
                                    signpage.messages(signpage.load()), conf)
             if key[0] == "message":
-                seen.setdefault(parts[-1][1].strip(), []).append(t)
+                for _, text in parts:
+                    if text.strip() in ("ONE", "TWO", "THREE"):
+                        seen.setdefault(text.strip(), []).append(t)
         self.assertEqual(sorted(seen), ["ONE", "THREE", "TWO"])
         for text, mins in (("TWO", 5), ("THREE", 30), ("ONE", 60)):
             self.assertTrue(0 <= mins * 60 - seen[text][-1] < 200 or 0 < seen[text][-1] - mins * 60 < 40, text)
@@ -786,6 +788,47 @@ class Messages(Guests):
         self.assertEqual(up(), [])
         with patch.object(signpage, "MAX_MESSAGES", 2):
             self.assertEqual([bool(signpage.post(t, "red", 5, "Al")) for t in "ABC"], [False, False, True])
+
+    def test_one_persons_go_by_together(self):
+        ts = self.NOON.timestamp()
+        say = lambda text, at, who="Sam", **kw: {"text": text, "color": "white", "sent": ts + at, "until": ts + 7200, "from": who, "who": who.upper(), **kw}
+        words = lambda run: "".join(t for _, t in ticker.run_parts(run))
+        with patch.object(ticker, "sent_at", lambda m: "%d PM" % (m["sent"] - ts)):
+            both = [say("HI", 0), say("ON MY WAY", 5, color="red")]
+            self.assertEqual(words(both), "SAM: 0 PM HI    5 PM ON MY WAY    ")
+            self.assertEqual([c for c, _ in ticker.run_parts(both)], [ticker.VIOLET, ticker.VIOLET, "white", "white", "red"])
+            self.assertEqual(words(both[:1]), "SAM: HI    ")                                    # one alone is as it was
+            self.assertIsInstance(ticker.run_parts([{**m, "dim": True} for m in both]), signlink.Dim)
+            # A new one shows alone and at once. From then on they go together, and other people have theirs.
+            conf, d, got = self.conf(msg_for=30, msg_gap=30), ticker.Director(), []
+            for t in range(0, 900, 10):
+                live = [say("HI", 0), say("LATER", 55), say("YO", 60, "Jo"), say("MINE", 61, ""), say("TOO", 62, "")]
+                key, parts, _ = d.pick(self.NOON + dt.timedelta(seconds=t), [("white", "x")], [], live, conf)
+                if not got or got[-1][0] != key:
+                    got.append((key, "".join(x for _, x in parts).strip()))
+            got = [w for k, w in got if k[0] == "message"]
+            i = got.index("SAM: LATER")
+            self.assertEqual(got[:i], ["SAM: HI"] * i)
+            self.assertIn("SAM: 0 PM HI    55 PM LATER", got[i + 1:])
+            self.assertEqual(set(got[i + 1:]), {"JO: YO", ": MINE".strip(": "), "TOO", "SAM: 0 PM HI    55 PM LATER"})
+        # More than one scroll holds is split over turns, with none left out or cut short.
+        many = [say("MESSAGE NUMBER %d IS HERE" % i, i) for i in range(20)]
+        d, seen = ticker.Director(), set()
+        d.said = {("Sam", m["sent"]): 1 for m in many}
+        for t in range(100, 6000, 10):
+            key, parts, _ = d.pick(self.NOON + dt.timedelta(seconds=t), [("white", "x")], [], many, conf)
+            if key[0] == "message":
+                self.assertLessEqual(len(signlink.compose(parts)), signlink.MAX_SHAPES)
+                self.assertGreater(len(key[1][1]), 1)
+                self.assertEqual(list(key[1][1]), sorted(key[1][1]))
+                seen |= set(key[1][1])
+        self.assertEqual(len(seen), 20)
+
+    def test_when_it_was_sent(self):
+        now = dt.datetime.now().replace(hour=18, minute=42).astimezone()
+        self.assertEqual(ticker.sent_at({"sent": now.timestamp()}), "6:42 PM")
+        before = now - dt.timedelta(days=2)
+        self.assertEqual(ticker.sent_at({"sent": before.timestamp()}), before.strftime("%a").upper() + " 6:42 PM")
 
     def test_erased_but_never_cut_off(self):
         conf = self.conf(msg_for=30, msg_gap=20)

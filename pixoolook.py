@@ -43,7 +43,7 @@ def _alert(now):
     for name, parts, _ in ticker.all_cards({}, None, ticker._file("alerts.json"), now):
         card = ticker.base(name)
         if card in ticker.together.ALERTS:
-            n = ticker.Now([], [], None, {}, ticker.settings(None), {"card": card, "parts": parts}, [])
+            n = ticker.Now([], [], {}, ticker.settings(None), {"card": card, "parts": parts}, [])
             words = ticker.companion(("show", card, 1), n, now.timestamp())["words"].get(card)
             if words:
                 return words[:1]

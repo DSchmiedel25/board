@@ -272,7 +272,7 @@ The usual ones, from the top of `ticker.py`. Any can be changed under Colors on 
 | Icy blue | Freezing and below |
 | Pink | Counting down to something |
 | Teal | Pi-hole |
-| Violet | Who a message is from |
+| Violet | Who a message is from, and when |
 
 Now playing uses the poster's colors, and a holiday its own. Racing is only on the Pixoo.
 
@@ -328,6 +328,9 @@ To put up your own text, stop the service, then
 `python3 signlink.py "red:HELLO" "white: DAVE  "`.
 
 #### Letting someone send messages from anywhere
+
+A new message goes up by itself, right away. After that, everything one guest has up scrolls by together,
+oldest first, each with the time it was sent.
 
 `guest.py` is a separate page that can only post a short message or a 64x64 photo for the Pixoo. It listens on
 this machine alone; Tailscale Funnel gives it a public address. **Never point

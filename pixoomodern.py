@@ -822,7 +822,8 @@ def spread(text, ink, top, room, sizes, ground):
 
 
 def message(b, said):
-    """Somebody's message in the color they picked, under their name."""
+    """Somebody's message in the color they picked, under their name. With
+    several from one person, the time each was sent goes beside it."""
     who, ink = " ".join(str(said.get("who") or "").split()), signlink.rgb_of(said.get("color") or "white")
     ink = blend(ink, WHITE, .3 if ink[2] > 150 and max(ink[:2]) < 120 else 0)         # blue is hard to read on dark
     name = nice(who)
@@ -834,7 +835,13 @@ def message(b, said):
         if who:
             with Shapes(img) as s:
                 s.pill(0, 0, 64, 12, (*blend((10, 12, 22), ink, .3), 255), 0)
-            write(img, 32, 9, fit(name, 62, 10, True), 10, WHITE, True, "m")
+            at = str(said.get("at") or "").split(" ")[-1]
+            if at:
+                room = 60 - wide(at, 10)
+                write(img, 2, 9, fit(name, room - 3, 10, True), 10, WHITE, True)
+                write(img, 62, 9, at, 10, SOFT, False, "r")
+            else:
+                write(img, 32, 9, fit(name, 62, 10, True), 10, WHITE, True, "m")
         return img
     top = 15 if who else 2
     return spread(said.get("text"), ink, top, 63 - top, (18, 14, 12, 10, 6), ground)

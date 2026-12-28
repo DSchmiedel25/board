@@ -51,14 +51,14 @@ def _alert(now):
 
 
 def said(sign, now):
-    """The newest message that's up, as the Pixoo gets it, or None."""
+    """The newest message that's up, with any others from the same person, or []."""
     import signpage
-    up = [m for m in signpage.messages(sign) if m["until"] > now]
-    m = max(up, key=lambda m: m["sent"]) if up else None
-    return m and {"text": m["text"], "color": m["color"], "who": m.get("from", "")}
+    import ticker
+    up = sorted((m for m in signpage.messages(sign) if m["until"] > now), key=lambda m: -m["sent"])
+    return ticker.one_run([m for m in up if m.get("from", "") == up[0].get("from", "")])
 
 
-HELLO = {"text": "HELLO!", "color": "cyan", "who": "Guest"}
+HELLO = {"text": "HELLO!", "color": "cyan", "from": "Guest"}
 
 
 def _screens(look):
@@ -67,6 +67,7 @@ def _screens(look):
     import pixoohome
     import pixoomodern
     import signpage
+    import ticker
     home, now = board.DATA_DIR, dt.datetime.now().astimezone()
     doc = _state(home)
     dirt = {**(doc.get("dirt") or {})}
@@ -121,7 +122,7 @@ def _screens(look):
         "power": lambda: pick(pixoohome.power_now(home, now), "power", lambda: pixoomodern.power(board, risk, now)),
         "alert": lambda: (board.alert_picture(words or ["WINTER STORM WATCH TO %s 8PM" % (
             now + dt.timedelta(days=1)).strftime("%a").upper()]), not words),
-        "message": lambda: (board.message_picture(mine or HELLO), not mine),
+        "message": lambda: (board.message_picture(ticker.on_pixoo(mine or [HELLO])[0]), not mine),
     }
 
 

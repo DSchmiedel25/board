@@ -165,9 +165,8 @@ class Together(unittest.TestCase):
             got = ticker.companion(("message", (m["from"], (m["sent"],)), ts, True), n, ts)
             self.assertEqual((got["cards"], got["match"]), (["message"], {"message": ["message", 30]}))
             self.assertEqual(got["words"], {"message": [{"text": m["text"], "color": "red", "who": m["from"]}]})
-        got = ticker.companion(("message", ("Sam", (ts, ts + 1)), ts, True), n, ts)["words"]["message"]        # one screen each
-        self.assertEqual([(w["text"], w["who"], w["at"]) for w in got], [("HI", "Sam", "12:00"), ("YO", "Sam", "12:00")]
-                         if ticker.sent_at(msgs[0]) == "12:00 PM" else [("HI", "Sam", "MON 12:00"), ("YO", "Sam", "MON 12:00")])
+        got = ticker.companion(("message", ("Sam", (ts, ts + 1)), ts, True), n, ts)["words"]["message"]        # one list
+        self.assertEqual(got, [{"who": "Sam", "list": [{"text": "HI", "color": "red", "at": "12:00"}, {"text": "YO", "color": "red", "at": "12:00"}]}])
         # Switched to photos on the Match tab, it leaves the Pixoo alone.
         picked = ticker.settings({"settings": {"match": {"message": ["", 30], "now": ["message", 30]}}})["match"]
         self.assertEqual((picked["message"], picked["now"]), (["", 30], ["weather", 30]))
@@ -182,8 +181,6 @@ class Together(unittest.TestCase):
                 img = pixoomodern.message(board, {"text": text, "color": "blue", "who": who})
                 pages = img[0] if isinstance(img, tuple) else [img]
                 self.assertTrue(1 <= len(pages) <= 8)
-                timed = pixoomodern.message(board, {"text": text, "color": "blue", "who": who, "at": "12:48"})
-                pages = [*pages, *(timed[0] if isinstance(timed, tuple) else [timed])]
                 for page in pages:                                  # nothing runs off an edge
                     self.assertEqual(page.size, (64, 64))
                     down = 14 if who else 0
@@ -196,6 +193,26 @@ class Together(unittest.TestCase):
         for size in (6, 10, 12, 14, 18):
             have = pixoomodern.pixootype._face(pixoomodern.face(size, True))
             self.assertEqual([c for c in GLYPHS if c not in have], [])
+
+    def test_a_list_of_messages(self):
+        import pixoomodern
+        from signemoji import EMOJI
+        say = lambda *texts: {"who": "Sam", "list": [{"text": t, "color": "red", "at": "12:48"} for t in texts]}
+        pages = lambda said: (lambda got: got[0] if isinstance(got, tuple) else [got])(pixoomodern.message(board, said))
+        self.assertEqual(len(pages(say("HI", "YO"))), 1)
+        ground = lambda: pixoomodern.Image.new("RGB", (64, 64))
+        long = say("LEAVING WORK NOW", "WANT TACOS?", "HOME SOON \u2764", "OPEN THE DOOR", "PLEASE")
+        frames, ms = pixoomodern._listed(long, ground)
+        self.assertTrue(10000 <= len(frames) * ms <= 15000)
+        # The first is there to begin with, and the last at the end.
+        self.assertNotEqual(frames[0].tobytes(), frames[-1].tobytes())
+        for texts in (("W" * 90, "HI"), ("".join(EMOJI), "I <3 U"), ("GOOD NIGHT " * 8,) * 6, ("HI",) * 40, ("\u2764",) * 5):
+            got = pages(say(*texts))
+            self.assertLessEqual(len(got), 60)
+            for page in got if len(got) < 4 else [f for f, after in zip(got, got[1:]) if f.tobytes() == after.tobytes()]:     # at rest
+                self.assertEqual(page.size, (64, 64))
+                for x, y in [(x, y) for x in (0, 63) for y in range(14, 64)] + [(x, 63) for x in range(64)]:
+                    self.assertLess(max(page.getpixel((x, y))), 130, (texts, x, y))
 
     def test_a_screen_for_each_alert(self):
         with tempfile.TemporaryDirectory() as d:

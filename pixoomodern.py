@@ -779,12 +779,31 @@ def _wrap(text, size, room):
     return [(line, ends(line)) for line in lines if line], neat
 
 
+# How far down to the next line, and how tall a capital is.
+STEP, CAP = {18: 21, 14: 16, 12: 13, 10: 11, 6: 8}, {18: 19, 14: 14, 12: 11, 10: 8, 6: 6}
+
+
+def _tall(line, size, step=STEP):
+    return max(18, step[size]) if any(p in EMOJI for p, _ in line) else step[size]
+
+
+def _line(img, line, left, y, high, size, ink, first=None):
+    """One of _wrap's lines. first is another color for its first piece."""
+    for i, (piece, x) in enumerate(line):
+        if piece in EMOJI:
+            for dx, column in enumerate(signlink.typeset([("white", piece)])[:16]):
+                for dy, dot in enumerate(column):
+                    if any(dot) and 0 <= left + x + dx < 64 and 0 <= y + 1 + dy < 64:
+                        img.putpixel((left + x + dx, y + 1 + dy), tuple(dot))
+        else:
+            write(img, left + x, y + (high + CAP[size]) // 2, piece, size, first if first and not i else ink, True)
+
+
 def spread(text, ink, top, room, sizes, ground):
     """Words as large as fits between top and top + room, or a few pages if
     there are a lot. ground() draws what's behind them."""
-    # How far down to the next line, and how tall a capital is.
-    step, cap = {18: 21, 14: 16, 12: 13, 10: 11, 6: 8}, {18: 19, 14: 14, 12: 11, 10: 8, 6: 6}
-    high = lambda line, size: max(18, step[size]) if any(p in EMOJI for p, _ in line[0]) else step[size]
+    step = {**STEP}
+    high = lambda line, size: _tall(line[0], size, step)
     text = " ".join(str(text or "").split())
     for size in sizes:
         lines, neat = _wrap(text, size, 60)
@@ -807,25 +826,63 @@ def spread(text, ink, top, room, sizes, ground):
         img = ground()
         y = top + (room - sum(high(x, size) for x in page)) // 2
         for line, w in page:
-            h, left = high((line, w), size), 32 - w // 2
-            for piece, x in line:
-                if piece in EMOJI:
-                    for dx, column in enumerate(signlink.typeset([("white", piece)])[:16]):
-                        for dy, dot in enumerate(column):
-                            if any(dot) and 0 <= left + x + dx < 64 and 0 <= y + 1 + dy < 64:
-                                img.putpixel((left + x + dx, y + 1 + dy), tuple(dot))
-                else:
-                    write(img, left + x, y + (h + cap[size]) // 2, piece, size, ink, True)
+            h = high((line, w), size)
+            _line(img, line, 32 - w // 2, y, h, size, ink)
             y += h
         out.append(img)
     return out[0] if len(out) == 1 else (out[:8], 4000)
 
 
+def _ink(color):
+    ink = signlink.rgb_of(color or "white")
+    return blend(ink, WHITE, .3 if ink[2] > 150 and max(ink[:2]) < 120 else 0)         # blue is hard to read on dark
+
+
+def _listed(said, ground):
+    """Several from one person, oldest first, each after the time it was sent.
+    A list too long for the screen slides up to bring in the next."""
+    top, room, gap = 14, 49, 3
+    for size in (12, 10, 6, 10):
+        lines, spans, y, neat = [], [], 0, True               # [(line, y, height, color, whether it begins one)]
+        for m in said["list"]:
+            wrapped, fits = _wrap("%s %s" % (m["at"], m["text"]), size, 60)
+            neat, began = neat and fits, y
+            for n, (line, _) in enumerate(wrapped):
+                lines.append((line, y, _tall(line, size), _ink(m.get("color")), not n))
+                y += _tall(line, size)
+            spans.append((began, y))
+            y += gap
+        if neat and y - gap <= room:
+            break
+
+    def at(offset, moving=False):
+        """Lines cut off by an edge are only for while it's moving."""
+        img = ground()
+        head = img.crop((0, 0, 64, 12))
+        for line, y, high, ink, new in lines:
+            if -high < y - offset < room if moving else 0 <= y - offset <= room - high:
+                _line(img, line, 2, top + y - offset, high, size, ink, SOFT if new else None)
+        img.paste(head, (0, 0))
+        return img
+    if spans[-1][1] <= room:
+        return at(-((room - spans[-1][1]) // 2))
+    # Where it stops: with the next one all in view, and a whole line at the top.
+    stops, tops = [0], [y for _, y, _, _, _ in lines]
+    for began, end in spans:
+        while end - stops[-1] > room:
+            want = end - room if end - began <= room else max(began, stops[-1] + room - 2 * STEP[size])
+            stops.append(min((t for t in tops if t >= min(want, end - room) and t > stops[-1]), default=end - room))
+    frames, stay = [], max(1, 60 // len(stops) - 3)
+    for was, stop in zip([None] + stops, stops):
+        frames += [at(round(was + (stop - was) * k / 4), True) for k in (1, 2, 3)] if was is not None and stay > 1 else []
+        frames += [at(stop)] * stay
+    return frames[-60:], 250
+
+
 def message(b, said):
-    """Somebody's message in the color they picked, under their name. With
-    several from one person, the time each was sent goes beside it."""
-    who, ink = " ".join(str(said.get("who") or "").split()), signlink.rgb_of(said.get("color") or "white")
-    ink = blend(ink, WHITE, .3 if ink[2] > 150 and max(ink[:2]) < 120 else 0)         # blue is hard to read on dark
+    """Somebody's message in the color they picked, under their name, or a
+    list of them if they've sent several."""
+    who, ink = " ".join(str(said.get("who") or "").split()), _ink(said.get("color"))
     name = nice(who)
     if wide(name, 10, True) > 62:                             # too long, so just the first
         name = name.split(" ")[0]
@@ -835,14 +892,10 @@ def message(b, said):
         if who:
             with Shapes(img) as s:
                 s.pill(0, 0, 64, 12, (*blend((10, 12, 22), ink, .3), 255), 0)
-            at = str(said.get("at") or "").split(" ")[-1]
-            if at:
-                room = 60 - wide(at, 10)
-                write(img, 2, 9, fit(name, room - 3, 10, True), 10, WHITE, True)
-                write(img, 62, 9, at, 10, SOFT, False, "r")
-            else:
-                write(img, 32, 9, fit(name, 62, 10, True), 10, WHITE, True, "m")
+            write(img, 32, 9, fit(name, 62, 10, True), 10, WHITE, True, "m")
         return img
+    if said.get("list"):
+        return _listed(said, ground)
     top = 15 if who else 2
     return spread(said.get("text"), ink, top, 63 - top, (18, 14, 12, 10, 6), ground)
 

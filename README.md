@@ -330,7 +330,7 @@ To put up your own text, stop the service, then
 #### Letting someone send messages from anywhere
 
 A new message goes up by itself, right away. After that, everything one guest has up scrolls by together,
-oldest first, each with the time it was sent.
+oldest first, each with the time it was sent. The Pixoo lists them under the name, sliding up if they don't all fit.
 
 `guest.py` is a separate page that can only post a short message or a 64x64 photo for the Pixoo. It listens on
 this machine alone; Tailscale Funnel gives it a public address. **Never point

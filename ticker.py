@@ -992,6 +992,14 @@ def run_parts(messages):
     return dim(parts) if messages[0].get("dim") else parts
 
 
+def on_pixoo(messages):
+    """What the Pixoo shows for a run: [one screen], a list if there are several."""
+    if len(messages) < 2:
+        return [{"text": m["text"], "color": m["color"], "who": m.get("from", "")} for m in messages]
+    return [{"who": messages[0]["from"], "list": [
+        {"text": m["text"], "color": m["color"], "at": sent_at(m).split(" ")[-2]} for m in messages]}]
+
+
 def one_run(messages):
     """As many of someone's messages as one scroll holds, oldest first. The
     earlier in the list, the surer to be in it. My own go one at a time."""
@@ -1079,9 +1087,7 @@ def companion(pick, n, ts):
     if kind == "message":
         cards = ["message"]
         who, sent = pick[1]
-        words["message"] = [{"text": m["text"], "color": m["color"], "who": who,
-                             **({"at": sent_at(m).rpartition(" ")[0]} if len(sent) > 1 else {})}
-                            for m in signpage.messages(n.sign) if m.get("from", "") == who and m["sent"] in sent]
+        words["message"] = on_pixoo([m for m in signpage.messages(n.sign) if m.get("from", "") == who and m["sent"] in sent])
     timer = next(iter(signtimer.live(n.sign, ts)), None)
     # The Pixoo counts the last seconds itself, whether or not the sign joins in.
     at = signholiday.midnight(dt.datetime.fromtimestamp(ts).astimezone()) if n.conf["pixoo_days"]["newyear"] else None

@@ -36,6 +36,7 @@ except ImportError:
 # the Pixoo rotation this file otherwise manages, and keeping the editor's
 # markup out of here stops one page's bug from taking the other down.
 import backon
+import backup
 import guestphotos
 import layout as _layout
 import modules
@@ -534,15 +535,17 @@ def _hrow(ok, name, value):
 
 
 def pi_rows():
-    """How the Pi is, from the board's last look."""
+    """How the Pi is, from the board's last look, and its backup."""
     import signhome
+    ok, said = backup.says()
+    kept = _hrow({None: "", True: "ok", False: "bad"}[ok], "Backup", said)
     try:
         with open(os.path.join(DATA_DIR, "state.json")) as f:
             s = json.load(f).get("sysnet") or {}
     except (OSError, ValueError, AttributeError):
         s = {}
     if not s.get("temp_c") and not s.get("disks"):
-        return '<p class="hint">Nothing yet. The board checks every few minutes.</p>'
+        return kept + '<p class="hint">Nothing else yet. The board checks every few minutes.</p>'
     bad = {kind for kind, _ in signhome.troubles(s)}
     out = ""
     if s.get("temp_c"):
@@ -560,7 +563,7 @@ def pi_rows():
         out += _hrow("ok", "Memory", "%d%% used" % s["mem"]["pct"])
     if ((s.get("net") or {}).get("wan") or {}).get("loss") is not None:
         out += _hrow("bad" if "internet" in bad else "ok", "Internet", "Down" if "internet" in bad else "Up")
-    return out
+    return out + kept
 
 
 def well(rows):

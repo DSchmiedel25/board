@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy the board's settings and pictures to the Mac mini
+After=network-online.target remote-fs.target
+
+[Service]
+Type=oneshot
+User=jellyfin
+WorkingDirectory=/home/jellyfin/board
+ExecStart=/usr/bin/python3 /home/jellyfin/board/backup.py
+TimeoutStartSec=1800
+Nice=10

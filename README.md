@@ -156,7 +156,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signpower.py` | Estimates the risk of a power outage from the weather |
 | `pixoohome.py` | What the Pixoo's house screens show |
 | `together.py` | Lets the Pixoo match whatever the sign is showing |
-| `backup.py` | The nightly copy to the Mac mini, and putting it back |
+| `backup.py` | The nightly copy to another computer, and putting it back |
 | `safefile.py` | Saves settings so a power cut can't wipe them |
 | `signstocks.py` | The day's biggest stock movers |
 | `fetch.py` | Pulls RSS feeds and NWS alerts past CORS |
@@ -249,17 +249,21 @@ module, not the drawing code.
 
 ### Backup
 
-`backup.py` copies the settings, guest links and pictures to a `Board backup` folder on the Mac mini
-every night at 3:40, through the drive the Pi already has mounted (`BACKUP_TO` in `config.py`). The settings
-page says when it last worked, under Pi health. `setup.sh` installs it, or by hand:
+Every night at 3:40, `backup.py` copies the settings, guest links and pictures to another computer's own
+drive (a `board-backup` folder in that account), over SSH. The settings page says when it last worked,
+under Pi health. `setup.sh` installs the schedule. To say where it goes, once:
 
 ```bash
-sudo cp backup.service backup.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now backup.timer
+ssh-keygen -t ed25519 -N "" -f ~/.ssh/board_backup
+ssh-copy-id -i ~/.ssh/board_backup.pub name@computer.local       # asks for that computer's password
+echo 'BACKUP_TO = "name@computer.local"' >> local_config.py
 python3 backup.py                        # do one now
 ```
 
-After a dead card: set the Pi up as above, connect the drive again, then
+On a Mac, that needs Remote Login switched on under Sharing. A path like `/mnt/stick` works too, for a drive
+plugged in here.
+
+After a dead card: set the Pi up as above, do those steps again, but instead of the last one:
 
 ```bash
 python3 backup.py --list

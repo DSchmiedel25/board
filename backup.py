@@ -6,11 +6,12 @@ backup.py — a nightly copy of what can't be downloaded again.
     python3 backup.py --restore     # put the newest back, on a fresh card
     python3 backup.py --restore 2026-12-28
 
-It goes in a folder on the Mac mini's drive, which the Pi already has connected
-for Jellyfin. Settings are one small file a night: two weeks of those, and the
-first of each month for a year. Pictures are one copy, and one that's been
-deleted here goes from there a month later. Guests' photos only go if they were
-kept, since the rest are promised to be gone in a day.
+It's put together in a folder here, then sent to BACKUP_TO, set in
+local_config.py: another computer to reach over SSH ("name@computer.local"), or
+a drive plugged in here ("/mnt/stick"). Settings are one small file a night: two
+weeks of those, and the first of each month for a year. Pictures are one copy,
+and one that's been deleted here goes from there a month later. Guests' photos
+only go if they were kept, since the rest are promised to be gone in a day.
 
 The settings file holds keys and guest links, so that folder is private.
 """
@@ -31,7 +32,8 @@ from config import BACKUP_TO, DATA_DIR
 HERE = os.path.dirname(os.path.abspath(__file__))
 USER_HOME, UNITS = os.path.expanduser("~"), "/etc/systemd/system"
 STATUS = os.path.join(DATA_DIR, "backup.json")
-FOLDER = "Board backup"
+FOLDER = "board-backup"
+STAGE = os.path.join(USER_HOME, "." + FOLDER)      # where it's put together
 NIGHTS, MONTHS, GONE_FOR = 14, 12, 30          # GONE_FOR is days
 LATE = 3 * 86400                               # this long without one is worth saying
 BOARD = ("local_config.py", "guests.json")
@@ -44,24 +46,61 @@ class Trouble(Exception):
 
 # ---------------------------------------------------------------- where
 
+SSH = "ssh -i %s/.ssh/board_backup -o BatchMode=yes -o ConnectTimeout=20" % USER_HOME
+
+
+def _call(*words):
+    """Run it, or raise Trouble saying why in plain words."""
+    try:
+        got = subprocess.run(words, capture_output=True, text=True, timeout=1500)
+    except subprocess.TimeoutExpired:
+        raise Trouble("The other end was too slow") from None
+    except OSError:
+        raise Trouble("%s isn't installed on the Pi" % words[0]) from None
+    if got.returncode:
+        print(got.stderr.strip()[-600:], file=sys.stderr)
+        raise Trouble("It didn't accept the Pi's key" if "ermission denied (" in got.stderr else
+                      "The Pi doesn't know that computer yet" if "ost key verification" in got.stderr else
+                      "The drive is full" if "No space left" in got.stderr else
+                      "Can't reach the computer it goes to" if got.returncode == 255 or "onnection" in got.stderr
+                      or "resolve hostname" in got.stderr else "The copy didn't go through")
+
+
+def _there():
+    """Where it's sent, as rsync wants it, once it's there to be sent to."""
+    if BACKUP_TO.startswith("/"):
+        if not os.path.ismount(BACKUP_TO):     # or it would only fill the Pi's own card
+            raise Trouble("The backup drive isn't connected")
+        at = os.path.join(BACKUP_TO, FOLDER)
+        os.makedirs(at, exist_ok=True)
+        return at + "/"
+    _call(*SSH.split(), BACKUP_TO, "mkdir -p -m 700 " + FOLDER)
+    return "%s:%s/" % (BACKUP_TO, FOLDER)
+
+
 def folder():
-    """The backup folder, on the first drive that's connected and will take it."""
-    why = "No drive is connected to back up to"
-    for drive in BACKUP_TO:
-        try:
-            os.listdir(drive)                  # wakes one that connects when it's asked for
-            if not os.path.ismount(drive):     # or it would fill the Pi's own card
-                continue
-            at = os.path.join(drive, FOLDER)
-            os.makedirs(at, exist_ok=True)
-            with open(os.path.join(at, ".ignore"), "w"):       # so Jellyfin doesn't look in it
-                pass
-            return at
-        except OSError as e:
-            print("%s: %s" % (drive, e), file=sys.stderr)
-            if os.path.ismount(drive):
-                why = "The drive won't let the Pi save to it"
-    raise Trouble(why)
+    """(the folder here, where it goes). A new card has nothing here, so it
+    first gets what's there. Sending makes the two the same, and an empty one
+    must never be what's sent."""
+    if not BACKUP_TO:
+        raise Trouble("Not set up")
+    there = _there()
+    os.makedirs(STAGE, mode=0o700, exist_ok=True)
+    known = os.path.join(STAGE, "goes-to")
+    try:
+        with open(known) as f:
+            same = f.read() == there
+    except OSError:
+        same = False
+    if not same:
+        _call("rsync", "-rt", "-e", SSH, "--exclude=goes-to", there, STAGE + "/")
+        with open(known, "w") as f:
+            f.write(there)
+    return STAGE, there
+
+
+def send(there):
+    _call("rsync", "-rt", "--delete", "-e", SSH, "--exclude=goes-to", "--exclude=*.part", STAGE + "/", there)
 
 
 # ---------------------------------------------------------------- settings
@@ -162,6 +201,21 @@ def pictures():
     return out
 
 
+def _keep(path, there):
+    """The same file under a second name takes no room. Lists get rewritten, so
+    those are copied."""
+    for old in (there + ".part", there):
+        if os.path.exists(old):
+            os.remove(old)
+    try:
+        if path.endswith(".json"):
+            raise OSError
+        os.link(path, there)
+    except OSError:
+        shutil.copy2(path, there + ".part")
+        os.replace(there + ".part", there)
+
+
 def save_pictures(at, today):
     """Copy what's new. Returns how many there are."""
     home, listing = os.path.join(at, "pictures"), os.path.join(at, "pictures.json")
@@ -181,8 +235,7 @@ def save_pictures(at, today):
             if not os.path.exists(path):
                 continue                       # deleted while this was running
             os.makedirs(os.path.dirname(there), exist_ok=True)
-            shutil.copyfile(path, there + ".part")
-            os.replace(there + ".part", there)
+            _keep(path, there)
         seen[name] = {"is": now, "day": str(today)}
     for name, was in list(seen.items()):
         if (today - dt.date.fromisoformat(was["day"])).days > GONE_FOR:
@@ -208,7 +261,7 @@ def status():
 def says(now=None):
     """(fine or not, or None if it's never run, what to say) for the settings page."""
     got, now = status(), now or time.time()
-    if not got:
+    if not got or not BACKUP_TO:
         return None, "Not set up"
     good = got.get("good")
     if got.get("why"):
@@ -223,14 +276,15 @@ def run(now=None):
     now = now or time.time()
     today, why, said = dt.date.fromtimestamp(now), "", ""
     try:
-        at = folder()
+        at, there = folder()
         files, shots = save_settings(at, today), save_pictures(at, today)
-        said = "Backed up %d settings files and %d pictures to %s" % (files, shots, at)
+        send(there)
+        said = "Backed up %d settings files and %d pictures to %s" % (files, shots, there)
     except Trouble as e:
         why = str(e)
     except OSError as e:
         print("backup: %r" % e, file=sys.stderr)
-        why = "The drive is full" if e.errno == 28 else "The drive stopped answering"
+        why = "The Pi's card is full" if e.errno == 28 else "The Pi couldn't put it together"
     safefile.write(STATUS, {"at": now, "why": why, "good": status().get("good") if why else now})
     return not why, why or said
 
@@ -240,7 +294,8 @@ def run(now=None):
 def restore(day=None):
     """Put one night's settings, and the pictures, back where they go. Anything
     already there is kept beside it, ending in .before."""
-    at = folder()
+    at, there = folder()
+    _call("rsync", "-rt", "-e", SSH, "--exclude=goes-to", there, at + "/")        # what's there is what counts
     have = dict(nights(at))
     if not have or day and dt.date.fromisoformat(day) not in have:
         raise Trouble("There's no backup from %s" % day if day else "There's no backup there yet")
@@ -276,7 +331,7 @@ def restore(day=None):
 def main(args):
     try:
         if args[:1] == ["--list"]:
-            print("\n".join(str(day) for day, _ in nights(folder())) or "Nothing yet")
+            print("\n".join(str(day) for day, _ in nights(folder()[0])) or "Nothing yet")
         elif args[:1] == ["--restore"]:
             print(restore(*args[1:2]))
             print("Now run: sudo systemctl restart pixoo control ticker guest")

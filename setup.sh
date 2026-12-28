@@ -104,19 +104,20 @@ EOF
 sudo systemctl daemon-reload
 sudo systemctl enable --now control >/dev/null
 
-# ---------------------------------------------------------------- the LED sign, and the guest page
+# ---------------------------------------------------------------- the LED sign, guest page and nightly backup
 #
 # The files in the repo name one machine's user and folder, so they're filled in
 # with this one's. The sign waits until SIGN_ADDR is set. The guest page is only
 # reachable from outside once Tailscale Funnel points at it (see README.md).
 
-for unit in ticker guest; do
+for unit in ticker guest backup; do
   say "Installing $unit.service"
   sed -e "s|^User=.*|User=$USER_NAME|" -e "s|/home/jellyfin/board|$REPO|g" "$REPO/$unit.service" \
     | sudo tee "/etc/systemd/system/$unit.service" >/dev/null
 done
+sudo cp "$REPO/backup.timer" /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now ticker guest >/dev/null
+sudo systemctl enable --now ticker guest backup.timer >/dev/null
 
 # ---------------------------------------------------------------- kiosk
 

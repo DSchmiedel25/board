@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up the board every night
+
+[Timer]
+OnCalendar=*-*-* 03:40
+# If the Pi was off at the time, do it once it's back.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

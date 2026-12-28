@@ -126,6 +126,10 @@ SYS_WAN_HOST = "1.1.1.1"
 SYS_TAILSCALE = True                  # read `tailscale status` if installed
 SYS_NET_EVERY = 60                    # seconds between pings
 
+# Where backup.py keeps its nightly copy: the first of these that's connected.
+# Both are the Mac mini's. One that isn't a connected drive is passed over.
+BACKUP_TO = ["/mnt/media", "/mnt/media2"]
+
 # Bluetooth LED sign driven by ticker.py. Blank SIGN_ADDR leaves it off.
 SIGN_ADDR = ""
 SIGN_SPEED = 50                       # scroll speed, 0-100

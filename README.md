@@ -156,6 +156,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `signpower.py` | Estimates the risk of a power outage from the weather |
 | `pixoohome.py` | What the Pixoo's house screens show |
 | `together.py` | Lets the Pixoo match whatever the sign is showing |
+| `backup.py` | The nightly copy to the Mac mini, and putting it back |
 | `safefile.py` | Saves settings so a power cut can't wipe them |
 | `signstocks.py` | The day's biggest stock movers |
 | `fetch.py` | Pulls RSS feeds and NWS alerts past CORS |
@@ -245,6 +246,29 @@ module, not the drawing code.
 - If the Pixoo is unplugged, the board waits for it and carries on when it's back.
 - The settings page only answers to this machine's IP address, `.local` or Tailscale
   name. Any other name gets a 403, so another website can't pass itself off as it.
+
+### Backup
+
+`backup.py` copies the settings, guest links and pictures to a `Board backup` folder on the Mac mini
+every night at 3:40, through the drive the Pi already has mounted (`BACKUP_TO` in `config.py`). The settings
+page says when it last worked, under Pi health. `setup.sh` installs it, or by hand:
+
+```bash
+sudo cp backup.service backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now backup.timer
+python3 backup.py                        # do one now
+```
+
+After a dead card: set the Pi up as above, connect the drive again, then
+
+```bash
+python3 backup.py --list
+python3 backup.py --restore              # or --restore 2026-12-28
+sudo systemctl restart pixoo control ticker guest
+```
+
+The settings file has keys and guest links in it, so don't share that folder. Copies of the services
+and the cron jobs are in it too, under `system/`, for reference. Jellyfin and Uptime Kuma aren't included.
 
 ### Colors on the sign
 

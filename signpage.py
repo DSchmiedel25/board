@@ -687,14 +687,18 @@ OWNER_SCRIPT = r"""
     }); });
   // Tabs. Stays on the one last used.
   const tabs = [...document.querySelectorAll("[role=tab]")];
+  const roomy = matchMedia("(min-width:1000px)");      // as in the styles
+  let at = "now";
   function tab(name, keep){ name = {sign: "modules", pixoo: "modules", match: "modules", message: "send", photos: "send", more: "settings"}[name] || name;      // what they used to be
     if (!tabs.some(t => t.dataset.tab === name)) name = "now";
+    at = name; if (roomy.matches && name === "now") name = "modules";      // Now is always there, down the side
     tabs.forEach(t => { const me = t.dataset.tab === name; t.setAttribute("aria-selected", me); t.tabIndex = me ? 0 : -1; });
-    document.querySelectorAll(".tp").forEach(p => p.hidden = p.id !== "p_" + name && p.dataset.with !== name);
+    document.querySelectorAll(".tp").forEach(p => p.hidden = p.id !== "p_" + name && p.dataset.with !== name && !(roomy.matches && p.id === "p_now"));
     if (keep){ scrollTo(0, 0); try { localStorage.setItem("tab", name); } catch (e) {} } look(); looks(); nowUp(); mirror(); }
   tabs.forEach((t, i) => { t.addEventListener("click", () => tab(t.dataset.tab, true));
     t.addEventListener("keydown", e => { const d = {ArrowRight: 1, ArrowLeft: -1}[e.key]; if (!d) return;
-      const to = tabs[(i + d + tabs.length) % tabs.length]; to.focus(); tab(to.dataset.tab, true); }); });
+      const seen = tabs.filter(t => t.offsetWidth), to = seen[(seen.indexOf(t) + d + seen.length) % seen.length]; to.focus(); tab(to.dataset.tab, true); }); });
+  roomy.addEventListener("change", () => tab(at));
   let was = ""; try { was = localStorage.getItem("tab"); } catch (e) {}
   document.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => { tab(b.dataset.go, true);
     const box = document.getElementById(b.dataset.open); if (box){ box.open = true; box.scrollIntoView({block: "start"}); scrollBy(0, -12); } }));
@@ -928,7 +932,37 @@ fieldset+.hint{margin-top:12px}
 .acts{display:flex;gap:8px;margin-top:12px}.acts>button,.acts>a.btn{flex:1}
 .ok{color:#7ddc78;background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
 .err{color:var(--red);background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:16px}
-{{PIXOOCSS}}</style></head><body data-pps="{{PPS}}">
+{{PIXOOCSS}}
+.big{display:none}
+/* With room for it, Now stays down the side and the other tabs open beside it. */
+@media (min-width:1000px){
+body{max-width:none;padding:0 0 48px;font-size:16px}
+h1{position:fixed;left:24px;top:0;z-index:7;margin:0;line-height:64px}
+.tabs{top:0;bottom:auto;height:64px;justify-content:flex-start;align-items:center;gap:8px;padding:0 24px 0 448px;border-top:0;border-bottom:1px solid var(--rail)}
+.tabs button{flex:none;width:auto;min-width:120px;min-height:44px}#tab_now{display:none}
+main{margin-left:424px;padding:88px 24px 0;max-width:1560px}
+#p_now{position:fixed;left:0;top:64px;bottom:0;width:424px;overflow-y:auto;padding:24px 12px 24px 24px;scrollbar-width:thin;scrollbar-color:var(--rail) transparent}
+#p_now section{padding:14px 16px;margin-bottom:12px}
+body>.err,body>.ok{margin:88px 24px -72px 448px}
+#saved{bottom:24px}.big{display:inline}
+section,details{scroll-margin-top:76px}
+.whole{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:24px;align-items:center}.whole h2{grid-column:1/-1}.whole .hint{margin:0}
+#mods{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:16px}.order .mod{margin:0;padding:6px 16px 16px}
+#mods:has([aria-expanded=true],details[open]){align-items:start}
+#mods.sorting{display:block;max-width:560px}.order.sorting .mod{padding:2px 12px;margin-bottom:6px}
+.two{grid-template-columns:minmax(0,1fr) 120px}.side img{width:120px;height:120px}
+#p_send{display:grid;grid-template-columns:repeat(auto-fit,minmax(400px,1fr));gap:0 16px;align-items:start}
+#p_settings,[data-with=settings]{max-width:720px}
+#p_send form>button:not(.quiet),.list form>button:not(.quiet){width:auto;min-width:200px}
+.gal{grid-template-columns:repeat(auto-fill,minmax(88px,1fr))}
+}
+@media (hover:hover){
+button:not(:disabled):hover,a.btn:hover,.filebtn:hover,.chips label:hover span,select:hover{filter:brightness(1.15)}
+.pic:hover canvas,.pic:hover img,.shot img:hover{outline:2px solid var(--sodium);outline-offset:1px}
+.tabs button[aria-selected=false]:hover,summary:hover{color:var(--dust)}
+}
+.dropping::after{content:"Drop to add it";position:fixed;inset:12px;z-index:9;display:grid;place-items:center;font-size:28px;font-weight:700;border:3px dashed var(--sodium);border-radius:20px;background:rgba(16,15,13,.88);pointer-events:none}
+</style></head><body data-pps="{{PPS}}">
 <h1>Displays</h1>
 {{ERR}}
 <main>
@@ -949,7 +983,7 @@ fieldset+.hint{margin-top:12px}
 <div class="own-time"><input type="number" id="tmin" min="1" max="600" inputmode="numeric" placeholder="Other minutes" aria-label="Other minutes"><button type="button" id="tgo">Start</button></div>
 </details></section></div>
 <div class="tp" id="p_send" role="tabpanel" aria-labelledby="tab_send" hidden>
-<section id="s_message"><h2>Message</h2>{{NOW}}
+<div><section id="s_message"><h2>Message</h2>{{NOW}}
 <form method="post" action="/sign" data-preview="/sign/preview">
 <input type="hidden" name="do" value="message">
 <label class="f" for="text">Text</label>
@@ -958,8 +992,8 @@ fieldset+.hint{margin-top:12px}
 <fieldset><legend>Erase it after</legend><div class="chips">{{STAY}}</div></fieldset>
 {{PREVIEW}}<button>Send to sign</button></form></section>
 <section id="s_photos"><h2>Photos</h2>
-<p class="hint">For the Pixoo and the wall board. Tap one to show it now.</p>{{PHOTOS}}</section>
-<section><h2>Photos and clips from guests</h2>
+<p class="hint">For the Pixoo and the wall board. Tap one to show it now.<span class="big"> You can drag photos and videos onto this page to add them.</span></p>{{PHOTOS}}</section></div>
+<div><section><h2>Photos and clips from guests</h2>
 <p class="hint">Deleted after 24 hours unless you keep them.</p>{{GUESTSHOTS}}</section>
 <section><details id="d_guests"><summary><h2>Guest links</h2></summary>
 <p class="hint">Lets someone send messages, photos and short videos from anywhere, and nothing else. Anyone who has the link can use it.</p>{{GUESTS}}
@@ -967,7 +1001,7 @@ fieldset+.hint{margin-top:12px}
 <input type="hidden" name="do" value="guest">
 <label class="f" for="guest">Their name</label>
 <input type="text" id="guest" name="name" maxlength="30" autocomplete="off" required>
-<button>Make a link</button></form></details></section></div>
+<button>Make a link</button></form></details></section></div></div>
 <div class="tp" data-with="settings" hidden>
 <h3 class="grp">What they show</h3>
 <section class="list"><details id="d_chores"><summary><h2>Reminders</h2></summary>{{CHORES}}

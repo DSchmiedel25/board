@@ -509,6 +509,13 @@ photoEditor({
   },
   done: () => location.reload()
 });
+// Drag photos anywhere onto the page.
+{ const files = e => e.dataTransfer && [...e.dataTransfer.types].includes("Files"), over = on => document.body.classList.toggle("dropping", on);
+  addEventListener("dragover", e => { if (files(e)){ e.preventDefault(); over(true); } });
+  addEventListener("dragleave", e => { if (!e.relatedTarget) over(false); });
+  addEventListener("drop", e => { if (!files(e)) return; e.preventDefault(); over(false);
+    const pick = document.getElementById("pick"); if (!e.dataTransfer.files.length) return;
+    document.getElementById("tab_send").click(); pick.files = e.dataTransfer.files; pick.dispatchEvent(new Event("change")); }); }
 """
 
 PHOTOS = """<form method="post" enctype="multipart/form-data" action="/upload">

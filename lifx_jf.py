@@ -2,16 +2,11 @@
 """
 lifx_jf.py — drive a LIFX bulb from whatever Jellyfin is playing.
 
-Pulls the poster for the current item, finds its most vibrant colour, and
-fades the bulb to it. When playback stops, the bulb goes back to exactly the
-colour it was before we touched it.
-
-Two rules keep this from being annoying:
-
-  * If the bulb is off when playback starts, it stays off. A media server
-    should not turn on a lamp.
-  * Whatever the bulb was set to is captured on takeover and restored on
-    release, so changing it by hand between films isn't overwritten.
+Lights the lamp in the poster's main color, the same one the sign uses, and
+keeps it dim: LIFX_BRIGHT percent, or LIFX_PAUSED while it's paused. It comes on
+when something starts (unless LIFX_AUTO_POWER is off) and goes off after, with
+its old color put back for next time. Switched off by hand partway through, it
+stays off.
 
   python3 lifx_jf.py --probe     list bulbs and their MACs
   python3 lifx_jf.py --once      apply once and exit
@@ -22,6 +17,7 @@ import argparse
 import colorsys
 import json
 import os
+import signal
 import sys
 import time
 
@@ -29,7 +25,7 @@ from lifxlan import LifxLAN, Light
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from config import (JELLYFIN_URL, JELLYFIN_KEY, LIFX_IP,   # noqa: E402
-                    LIFX_USER, LIFX_DEVICE, LIFX_AUTO_POWER)
+                    LIFX_USER, LIFX_DEVICE, LIFX_AUTO_POWER, LIFX_BRIGHT, LIFX_PAUSED)
 import jellyfin                                            # noqa: E402
 
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".lifx.json")
@@ -37,9 +33,7 @@ CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".lifx.json")
 POLL          = 4          # seconds between session checks
 FADE_MS       = 1800       # transition into a new colour
 RESTORE_MS    = 1200
-MIN_SAT       = 0.35       # push washed-out posters up to at least this
-MAX_BRIGHT    = 0.55       # a lamp at full tilt beside a TV is unpleasant
-PAUSE_BRIGHT  = 0.25       # dip while paused
+MIN_SAT       = 0.85       # this dim, a paler color only looks white
 KELVIN        = 3500
 
 
@@ -72,43 +66,13 @@ def find_bulb(ip=LIFX_IP, tries=6):
 
 # ---------------------------------------------------------------- colour
 
-def vibrant(img, boost=True):
-    """Pick a colour worth looking at, not the average of the poster.
-
-    Averaging a film poster reliably produces brown. Quantising and then
-    scoring buckets by saturation against how much of the frame they cover
-    finds the colour a person would name if you asked them about the poster.
-    """
-    small = img.convert("RGB").resize((48, 48))
-    pal = small.quantize(colors=8, method=2).convert("RGB")
-    counts = {}
-    for px in pal.getdata():
-        counts[px] = counts.get(px, 0) + 1
-    total = sum(counts.values())
-
-    best, best_score = None, -1.0
-    for (r, g, b), n in counts.items():
-        h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
-        share = n / total
-        if v < 0.12:
-            continue                       # near-black carries no hue
-        # weight saturation heavily, but not so heavily that a stray three
-        # pixels of neon beats the colour the poster is actually made of
-        score = (s ** 1.5) * (0.35 + share) * (0.4 + v)
-        if score > best_score:
-            best, best_score = (h, s, v), score
-
-    if best is None:
-        return 0.08, 0.0, 0.5              # nothing usable — warm white
-    h, s, v = best
-    if boost:
-        s = max(s, MIN_SAT)
-        v = min(max(v, 0.35), MAX_BRIGHT)
-    return h, s, v
-
-
-def hsbk(h, s, v, kelvin=KELVIN):
-    return [int(h * 65535), int(s * 65535), int(v * 65535), kelvin]
+def look(inks, percent):
+    """What to set the lamp to, from jellyfin.inks(). Warm white for a black and
+    white poster, or one that hasn't come."""
+    r, g, b = (int((inks or {}).get("title", "#ffffff")[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    h, s, _ = colorsys.rgb_to_hsv(r, g, b)
+    s = max(s, MIN_SAT) if s else 0
+    return [round(h * 65535), round(s * 65535), round(max(1, min(100, percent)) / 100 * 65535), KELVIN]
 
 
 # ---------------------------------------------------------------- state
@@ -117,12 +81,9 @@ class Follower:
     def __init__(self, bulb):
         self.bulb = bulb
         self.saved = None          # colour + power before we took over
-        self.current_art = None
-        self.was_playing = False   # so auto-on fires on the edge, not every tick
-
-    def _capture(self):
-        if self.saved is None:
-            self.saved = (self.bulb.get_color(), self.bulb.get_power())
+        self.shown = None
+        self.was_playing = False
+        self.turn_on = False       # only as something starts, so a hand on the switch wins
 
     def release(self):
         if self.saved is None:
@@ -140,46 +101,34 @@ class Follower:
                 self.bulb.set_power(power)
         except Exception as e:
             print(f"restore failed: {e}", file=sys.stderr)
-        self.saved = None
-        self.current_art = None
+        self.saved = self.shown = None
         print("released")
 
     def apply(self, jf):
-        playing = jf["playing"]
-        starting = playing and not self.was_playing
-        self.was_playing = playing
-
-        if not playing:
+        if not jf["playing"]:
+            self.was_playing = self.turn_on = False
             self.release()
             return
+        if not self.was_playing:
+            self.was_playing, self.turn_on = True, LIFX_AUTO_POWER
 
-        if self.saved is None and not self.bulb.get_power():
-            if not (LIFX_AUTO_POWER and starting):
-                # Either auto-power is off, or the bulb was switched off by
-                # hand part-way through. Switching it back on every four
-                # seconds would be a tug of war, so only the transition into
-                # playback is allowed to turn it on.
+        want = look(jellyfin.inks(JELLYFIN_URL, JELLYFIN_KEY, jf.get("art_id")),
+                    LIFX_PAUSED if jf["paused"] else LIFX_BRIGHT)
+        if self.saved is None:
+            power = self.bulb.get_power()
+            if not power and not self.turn_on:
                 return
-            self._capture()
+            self.saved = (self.bulb.get_color(), power)
+        if self.turn_on and not self.saved[1]:
+            # The color first, while it's dark, or it comes on as bright as it was last left.
+            self.bulb.set_color(want, duration=0)
             self.bulb.set_power(True, duration=FADE_MS)
-
-        art_id = jf.get("art_id")
-        if art_id and art_id != self.current_art:
-            img = jellyfin.poster(JELLYFIN_URL, JELLYFIN_KEY, art_id, size=128)
-            if img is None:
-                return
-            self._capture()
-            h, s, v = vibrant(img)
-            self.hsv = (h, s, v)
-            self.current_art = art_id
-            self.bulb.set_color(hsbk(h, s, v), duration=FADE_MS)
-            print(f"{jf['title']}: h={h:.2f} s={s:.2f} v={v:.2f}")
-
-        # dip while paused, come back when it resumes
-        if self.saved is not None and hasattr(self, "hsv"):
-            h, s, v = self.hsv
-            want = PAUSE_BRIGHT if jf["paused"] else v
-            self.bulb.set_color(hsbk(h, s, want), duration=700)
+        else:
+            self.bulb.set_color(want, duration=FADE_MS if want != self.shown else 0)
+        self.turn_on = False
+        if want != self.shown:
+            print("%s: %d%%" % (jf["title"], round(want[2] / 655.35)))
+        self.shown = want
 
 
 # ---------------------------------------------------------------- main
@@ -213,6 +162,7 @@ def main():
         return
 
     if args.loop:
+        signal.signal(signal.SIGTERM, signal.default_int_handler)     # a restart puts the lamp back too
         try:
             while True:
                 try:

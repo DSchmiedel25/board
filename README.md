@@ -128,7 +128,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `pixoomodern.py` | Draws every Pixoo screen |
 | `pixootype.py` | The Pixoo's lettering |
 | `sysnet.py` | Pi health and network health; run standalone to inspect |
-| `lifx_jf.py` | Drives a LIFX bulb from Jellyfin now-playing art |
+| `lifx_jf.py` | Lights a LIFX lamp in the poster's color, dimly, while Jellyfin plays |
 | `ticker.py` | Clock and info ticker on the Bluetooth LED sign |
 | `signlink.py` / `signfont.py` | Talks to the sign; also puts any text on it |
 | `signpage.py` | The panel's `/sign` page: everything the sign can be told |

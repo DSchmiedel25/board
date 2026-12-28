@@ -670,6 +670,7 @@ def fetch_jellyfin():
         return {"playing": False, "status": "UNKNOWN"}
     import jellyfin
     sess = jellyfin.sessions(JELLYFIN_URL, JELLYFIN_KEY)
+    note_health("jellyfin", not jellyfin.trouble, jellyfin.trouble)
     cnts = jellyfin.counts(JELLYFIN_URL, JELLYFIN_KEY)
     jf = jellyfin.build(sess, cnts, user=JELLYFIN_USER)
     jf["art"] = (jellyfin.poster(JELLYFIN_URL, JELLYFIN_KEY, jf["art_id"],

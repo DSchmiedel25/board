@@ -25,13 +25,15 @@ COUNTS_TTL = 300          # seconds; a library scan is the only thing that moves
 
 _counts_cache = ({}, 0.0)
 _art_cache = (None, None)  # (item_id, PIL image)
+trouble = ""               # why the last look at what's playing failed, for the settings page
 
 
 # ---------------------------------------------------------------- transport
 
 def _get(base, key, path, raw=False):
     r = requests.get(base.rstrip("/") + path,
-                     headers={"X-Emby-Token": key},
+                     # Jellyfin 12 turned the older X-Emby-Token off. This works on 10 too.
+                     headers={"Authorization": 'MediaBrowser Token="%s"' % key},
                      timeout=TIMEOUT)
     r.raise_for_status()
     return r.content if raw else r.json()
@@ -39,12 +41,18 @@ def _get(base, key, path, raw=False):
 
 def sessions(base, key):
     """Every failure here is a blank screen, not a crash — the board is
-    allowed to be wrong for five seconds, never allowed to stop."""
+    allowed to be wrong for five seconds, never allowed to stop. trouble says why."""
+    global trouble
     try:
         d = _get(base, key, "/Sessions")
+        trouble = ""
         return d if isinstance(d, list) else []
+    except requests.HTTPError as e:
+        code = e.response.status_code
+        trouble = "Key not accepted" if code in (401, 403) else "Starting up" if code == 503 else "Error %d" % code
     except Exception:
-        return []
+        trouble = "No answer"
+    return []
 
 
 def counts(base, key, now=None):

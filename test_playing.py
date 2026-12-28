@@ -65,6 +65,42 @@ class Playing(unittest.TestCase):
                 ticker, "JELLYFIN_USER", None), patch.object(jellyfin, "_get", return_value=jpeg(art((0, 0, 0), (200, 0, 0)))):
             self.assertEqual(ticker.with_jellyfin({})["jellyfin"]["inks"]["title"][:3], "#ff")
 
+    def test_signs_in_the_way_jellyfin_12_wants(self):
+        import http.server
+        import json
+        import threading
+
+        class Twelve(http.server.BaseHTTPRequestHandler):
+            """Turns away the older ways of sending a key."""
+            def do_GET(self):
+                ok = self.headers.get("Authorization") == 'MediaBrowser Token="secret"'
+                body = b"" if not ok else jpeg(art((0, 0, 0), (200, 0, 0))) if "/Images/" in self.path else json.dumps(
+                    [{"NowPlayingItem": {"Name": "Heat", "Id": "x", "Type": "Movie"}, "UserName": "d"}] if self.path == "/Sessions"
+                    else {"MovieCount": 5}).encode()
+                self.send_response(200 if ok else 401)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Twelve)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        url = "http://127.0.0.1:%d" % srv.server_port
+        with patch.multiple(board, JELLYFIN_URL=url, JELLYFIN_KEY="secret", JELLYFIN_USER=None), patch.object(board, "HEALTH", {}):
+            got = board.fetch_jellyfin()
+            self.assertEqual((got["playing"], got["title"], got["art"].size), (True, "Heat", (64, 64)))
+            self.assertTrue(board.HEALTH["jellyfin"]["ok"])
+            with patch.object(board, "JELLYFIN_KEY", "old"):
+                self.assertFalse(board.fetch_jellyfin()["playing"])
+            self.assertEqual((board.HEALTH["jellyfin"]["ok"], board.HEALTH["jellyfin"]["error"]), (False, "Key not accepted"))
+        with patch.multiple(ticker, JELLYFIN_URL=url, JELLYFIN_KEY="secret", JELLYFIN_USER=None):
+            self.assertEqual(ticker.with_jellyfin({})["jellyfin"]["inks"]["title"][:3], "#ff")
+        jellyfin.sessions("http://127.0.0.1:9", "k")
+        self.assertEqual(jellyfin.trouble, "No answer")
+
     def test_whole_poster(self):
         for size, wide in (((300, 450), 33), ((400, 400), 37), ((640, 360), 37)):
             img = jellyfin.lay_out(Image.new("RGB", size, (0, 200, 0)), clear=50, left=2)

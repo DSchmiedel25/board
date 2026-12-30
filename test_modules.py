@@ -61,7 +61,8 @@ class Modules(unittest.TestCase):
         import datetime as dt
         for card, parts in (("watch", [("yellow", "WINTER STORM WATCH    ")]), ("soon", [("white", "RAIN IN 20 MIN    ")])):
             with patch.object(ticker, "all_cards", lambda *a, **k: [(card, parts, None)]):
-                self.assertEqual(pixoolook._alert(dt.datetime.now().astimezone()), [" ".join(parts[0][1].split())])
+                self.assertEqual(pixoolook._alert(dt.datetime.now().astimezone()), [" ".join(parts[0][1].split())] if card == "watch" else [
+                    {"scene": "storm", "word": "RAIN", "mins": 20}])
 
     def test_colors_are_in_view(self):
         """Under each of the sign's pictures, not in what opens under the name."""
@@ -91,7 +92,7 @@ class Modules(unittest.TestCase):
         self.assertEqual(len(modules.in_order(cards + ["pihole"], [])), len(modules.MODULES))
 
     def test_pictures(self):
-        every = set(control.KEYS) | {"alert", "message", "poster"}
+        every = set(control.KEYS) | set(together.SAYS)
         got = json.loads(control.pixoo_looks())
         self.assertEqual(set(got), every)
         self.assertTrue(got["weather"]["sample"] and got["services"]["sample"] and got["message"]["sample"])

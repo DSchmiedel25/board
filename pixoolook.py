@@ -100,6 +100,14 @@ def _screens(look):
         new = movies.posters(ticker.home_now(now)["new"])
         return (board.poster_picture(new[0]) if new else jellyfin.cover(jellyfin.example()).crop((0, 16, 64, 80))), not new
 
+    def scene(card):
+        """The picture that goes with a card, from what the sign has for it, or an example."""
+        n = ticker.Now([], [], {}, ticker.settings(None), {"parts": []})
+        if card == "snap":
+            new = board.guestphotos.paths(now.timestamp())
+            return (board.open_photo(new[-1]) if new else pixoomodern.empty("Guest photo", "", "purple")), not new
+        return board.scene_picture(ticker.scene(card, n, now.timestamp())[0]), True
+
     def photo():
         shots = board.photo_list() or board.photo_list(("mine", "guests"))      # a picture to go by, even if they're off
         if shots:                                 # the newest
@@ -126,8 +134,9 @@ def _screens(look):
         "holiday": lambda: pick(pixoohome.holiday_now(home, dt.datetime.now()), "holiday", lambda: pixoomodern.holiday(
             board, ("christmas", ("red", "green"), "tree", "MERRY CHRISTMAS"))),
         "power": lambda: pick(pixoohome.power_now(home, now), "power", lambda: pixoomodern.power(board, risk, now)),
-        "alert": lambda: (board.alert_picture(words or ["WINTER STORM WATCH TO %s 8PM" % (
+        "alert": lambda: (board.scene_picture(words[0]) if words and isinstance(words[0], dict) and "scene" in words[0] else board.alert_picture(words or ["WINTER STORM WATCH TO %s 8PM" % (
             now + dt.timedelta(days=1)).strftime("%a").upper()]), not words),
+        **{card: lambda card=card: scene(card) for card in ticker.together.SCENES},
         "message": lambda: (board.message_picture(ticker.on_pixoo(mine or [HELLO])[0]), not mine),
     }
 

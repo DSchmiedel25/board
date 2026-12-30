@@ -11,12 +11,15 @@ import html
 
 import together
 
-# (key, name, the sign's cards, the Pixoo's screen). "alert", "message" and
-# "poster" are screens made of the sign's own words, so their switch is what the Pixoo does
-# when those cards come up. "" means there's nothing for the Pixoo to show.
+# (key, name, the sign's cards, the Pixoo's screen). "alert", "poster" and
+# the like, in together.SAYS, are screens made of the sign's own words, so their
+# switch is what the Pixoo does when those cards come up. "" means there's nothing for the Pixoo to show.
 MODULES = [
     ("weather", "Weather", ("now", "weather", "weather 2", "freeze"), "weather"),
     ("alerts", "Weather alerts", together.ALERTS, "alert"),
+    ("air", "Air quality", ("air",), "air"),
+    ("sky", "Look up tonight", ("sky",), "sky"),
+    ("sunset", "Golden hour", ("sunset",), "sunset"),
     ("power", "Power outage risk", ("power",), "power"),
     ("playing", "Now playing on Jellyfin", ("playing", "paused"), "jellyfin"),
     ("movies", "New movies", ("new",), "poster"),
@@ -29,6 +32,8 @@ MODULES = [
     ("dirt", "Dirt tracks", (), "flag"),
     ("holiday", "Holidays", ("holiday",), "holiday"),
     ("photo", "Photos", (), "photo"),
+    ("snap", "Guest photo arrives", ("snap",), "snap"),
+    ("update", "Updates available", ("update",), "update"),
     ("stocks", "Biggest stock movers", ("stocks",), ""),
     ("pihole", "Pi-hole", ("pihole",), "pihole"),
     ("bathroom", "BathroomReport", ("bathroom",), "bathroom"),

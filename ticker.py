@@ -30,10 +30,12 @@ import threading
 import time
 
 import backon
+import guestphotos
 import jellyfin
 import movies
 import needed
 import safefile
+import signair
 import signholiday
 import signhome
 import signlink
@@ -46,7 +48,10 @@ import signsplit
 import signstocks
 import signtimer
 import signweather
+import skywatch
+import sundown
 import together
+import updates
 from sundown import is_dark
 from config import (DATA_DIR, JELLYFIN_KEY, JELLYFIN_URL, JELLYFIN_USER, LAT, LON, NIGHT_END, NIGHT_START, SIGN_ADDR,
                     SIGN_BRIGHTNESS, SIGN_CARD_EVERY, SIGN_DOTS_A_SECOND, SIGN_NIGHT_BRIGHTNESS,
@@ -58,7 +63,7 @@ FORECAST_URL = (
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
     "precipitation_probability_max"
     "&minutely_15=precipitation,weather_code&forecast_minutely_15=12"
-    "&hourly=temperature_2m&forecast_hours=20"
+    "&hourly=temperature_2m,cloud_cover&forecast_hours=20"
     "&temperature_unit=fahrenheit&timezone=auto&forecast_days=7"
 )
 # What could bring power lines down, and the last day's rain. On its own, so a
@@ -72,9 +77,12 @@ OUTLOOK_URL = (
 )
 
 TICK = 10                             # seconds between looks
-URGENT = ("warning", "outage", "power", "pi", "chore", "soon", "watch", "holiday", "playing", "new")     # worst first
+SUNSET_FOR = 60                       # seconds of golden hour. It's a short one
+SNAP_FOR = 180                        # how long a guest's photo is just in
+URGENT = ("warning", "outage", "air", "power", "pi", "sunset", "snap", "sky", "chore", "soon", "watch", "holiday", "playing", "new",
+          "update")                   # worst first, and what's only there for a moment before what can wait
 BACK_FOR = 120                        # seconds to say something is back up
-DAYTIME = ("soon", "chore", "pi", "holiday", "power", "new")       # these can wait for morning
+DAYTIME = ("soon", "chore", "pi", "holiday", "power", "new", "air", "snap", "update")       # these can wait for morning
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
 DIM = 5                               # % brightness and under: small red letters
 SEND_TIME = 3                         # seconds before the sign starts showing it
@@ -115,6 +123,9 @@ SLOTS = {
     "playing.sub": ("Episode or year", None),
     "paused.label": ("Intermission", None), "paused.left": ("Time left", "white"),
     "new.label": ("Label", VIOLET), "new.title": ("Titles", "white"),
+    "sky.label": ("What", None), "sky.text": ("When, or where", "white"), "air.text": ("Number", None),
+    "snap.label": ("Words", "white"), "snap.name": ("Name", VIOLET),
+    "update.label": ("Label", "yellow"), "update.name": ("Name", "white"),
     "stocks.label": ("Label", "white"), "stocks.up": ("Up", "green"),
     "stocks.down": ("Down", "red"),
     "countdown.days": ("Number", PINK), "countdown.name": ("Name", "white"),
@@ -404,6 +415,19 @@ def soon_parts(forecast, now, ink=INK):
     return signrain.soon_parts(*got, ink("soon.text", usual))
 
 
+def sunset_parts():
+    """A minute of amber giving way to indigo, in eight steps."""
+    stops = [signlink.rgb_of(c) for c in ("#ffc040", "#ff7a18", "#e0305a", "#7a28a0", "#281478")]
+
+    def at(x):
+        x = max(0, min(len(stops) - 1.001, x))
+        a, b, t = stops[int(x)], stops[int(x) + 1], x % 1
+        return tuple(round(p + (q - p) * t) for p, q in zip(a, b))
+    # The dark comes up from the right, and the last of the light goes on the left.
+    frames = [[[at(col / 95 * 1.6 + f * .4 - (15 - y) / 15 * .35 + .2) for y in range(16)] for col in range(signlink.WIDTH)] for f in range(8)]
+    return signlink.Picture([("#ff7a18", "SUNSET    ")], frames[0], frames, SUNSET_FOR * 1000 // 8, always=True)
+
+
 def freeze_parts(forecast, now, ink=INK):
     low = signrain.freezing(forecast, now)
     return [] if low is None else signrain.freeze_parts(low, ink("freeze.text"))
@@ -441,6 +465,9 @@ CARDS = [
     ("freeze", "Freeze tonight", True),
     ("warning", "Weather warnings", True),
     ("watch", "Watches and advisories", True),
+    ("air", "Air quality", True),
+    ("sky", "Look up tonight", True),
+    ("sunset", "Golden hour", True),
     ("power", "Power outage risk", True),
     ("playing", "Now playing on Jellyfin", True),
     ("paused", "Intermission", True),
@@ -453,6 +480,8 @@ CARDS = [
     ("chore", "Reminders", True),
     ("pi", "Pi needs attention", True),
     ("holiday", "Holiday greeting", True),
+    ("snap", "Guest photo arrives", True),
+    ("update", "Updates available", True),
 ]
 
 
@@ -502,7 +531,7 @@ def settings(sign):
             "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60, "test": 180, "clock": 60,
                      "roulette": movies.PICKS * movies.EACH * movies.ROUNDS},
             "pps": pps, "scrolls": number("scrolls", 2, 1, 4),
-            "guests": bool(s.get("guests", True)), 
+            "guests": bool(s.get("guests", True)), "lamp": bool(s.get("lamp", True)),
             "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
             "animate": bool(s.get("animate", False)),
             "pixoo": s["pixoo"] if s.get("pixoo") in dict(together.MODES) else "photos",
@@ -557,6 +586,11 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, home=None):
          (state.get("jellyfin") or {}).get("title")),
         ("paused", movies.paused_parts(state.get("jellyfin"), ink), None),
         ("new", movies.new_parts(home.get("new"), ink), home.get("new") and home["new"][0]["id"]),
+        ("air", signair.parts(home.get("air"), ink), signair.level(home.get("air"))),
+        ("sky", skywatch.parts(home.get("sky"), ink), home.get("sky") and (home["sky"]["kind"], home["sky"]["at"])),
+        ("sunset", sunset_parts() if home.get("sunset") and not playing_parts(state.get("jellyfin")) else [], home.get("sunset")),
+        ("snap", signhome.snap_parts(home.get("snap"), ink), home.get("snap") and home["snap"]["names"][-1]),
+        ("update", updates.parts(home.get("updates"), ink), str(home.get("updates"))),
         ("weather", week[0], None),
         ("weather 2", week[1], None),
         ("stocks", signstocks.parts(
@@ -633,6 +667,8 @@ def samples(now, ink=INK):
         "playing": playing_parts({"playing": True, "title": "Movie title", "sub": "2024", "inks": jellyfin.colors_of(jellyfin.example())}, ink),
         "paused": movies.paused_parts({"rest": 1, "left": 48, "inks": jellyfin.colors_of(jellyfin.example())}, ink),
         "new": movies.new_parts([{"title": "Movie title", "year": 2026}], ink),
+        "air": signair.parts(125, ink), "sky": skywatch.parts({**skywatch.EXAMPLE, "at": now.timestamp() + 600}, ink), "sunset": sunset_parts(),
+        "snap": signhome.snap_parts({"who": "GUEST", "names": ["x"]}, ink), "update": updates.parts([{"name": "Jellyfin", "v": "13.0"}], ink),
         "stocks": signstocks.parts({"at": now.timestamp(), "up": [["ABC", 9.4], ["XYZ", 7.1]],
                                     "down": [["DEF", -8.2], ["QRS", -6.5]]}, now, GAP,
                                    tuple(ink("stocks." + k) for k in ("label", "up", "down"))),
@@ -845,7 +881,8 @@ def _save(name, doc):
 class Now:
     """Everything the loop needs for one decision."""
 
-    def __init__(self, clock, deck, sign, conf, show, alerts=None, new=()):
+    def __init__(self, clock, deck, sign, conf, show, alerts=None, new=(), home=None, soon=None):
+        self.home, self.soon = home or {}, soon       # what's behind the cards the Pixoo draws its own way
         self.new = new                    # movies
         self.alerts = deck if alerts is None else alerts         # as they are before any share a screen
         self.clock, self.deck = clock, deck
@@ -872,6 +909,8 @@ class Sources:
         self.forecast_try = None
         self.stocks = signstocks.Movers(STOCKS_KEY, saved.get("stocks"))
         self.library, self.rest = movies.Library(DATA_DIR, JELLYFIN_URL, JELLYFIN_KEY), jellyfin.Rest()
+        self.watch, self.air = skywatch.Watch(DATA_DIR), signair.Air()
+        self.releases = updates.Releases(DATA_DIR, {"Jellyfin": jellyfin_version} if JELLYFIN_KEY else {})
         self.fetch_at = self.stocks_job = None
         self.down, self.back, self.back_at = [], [], 0
         self.outlook, self.outlook_at, self.outlook_try, self.danger = None, 0, None, None
@@ -905,6 +944,24 @@ class Sources:
             self.down = down
         if not services or ts - self.back_at > BACK_FOR:
             self.back = []
+
+    def _around(self, on, now):
+        """What's outside and what's new, each only if its card is on."""
+        ts, out = now.timestamp(), {}
+        if on["sky"]:
+            self.watch.look(ts)
+            out["sky"] = self.watch.up(self.forecast, now)
+        if on["air"]:
+            out["air"] = self.air.now(_web, ts)
+        if on["update"]:
+            self.releases.look(ts)
+            out["updates"] = self.releases.news(ts)
+        if on["sunset"]:
+            down = sundown.sets(now)
+            out["sunset"] = down if down and 0 <= ts - down < SUNSET_FOR + TICK else None
+        if on["snap"]:
+            out["snap"] = snapped(now)
+        return out
 
     def look(self, now):
         clock, news = time.monotonic(), False
@@ -946,7 +1003,7 @@ class Sources:
             threading.Thread(target=_fetch, daemon=True).start()
         args = (state, self.forecast, alerts, now)
         self._outlook(alerts, now)
-        kw = {"sign": sign, "stocks": self.stocks.data, "home": home_now(now, self.library)}
+        kw = {"sign": sign, "stocks": self.stocks.data, "home": {**home_now(now, self.library), **self._around(conf["cards"], now)}}
         show = sign.get("show")
         if show and 0 <= now.timestamp() - show["at"] < 600:
             real = {c[0]: c[1] for c in reversed(all_cards(*args, **kw))}
@@ -963,7 +1020,25 @@ class Sources:
         else:
             show = None
         return Now(face(state, now, Ink(conf["colors"]), signholiday.today(now, conf["sign_days"])), cards(*args, conf=conf, **kw), sign, conf, show,
-                   [c for c in all_cards(*args, **kw) if base(c[0]) in together.ALERTS], kw["home"]["new"])
+                   [c for c in all_cards(*args, **kw) if base(c[0]) in together.ALERTS], kw["home"]["new"],
+                   kw["home"], signrain.coming(self.forecast, now, sky))
+
+
+def jellyfin_version():
+    """The one that's running here."""
+    return jellyfin._get(JELLYFIN_URL, JELLYFIN_KEY, "/System/Info/Public")["Version"]
+
+
+def snapped(now):
+    """{"who", "names", "clip"} for photos a guest has just had put up, or None."""
+    ts, saved = now.timestamp(), _file("screens.json") or {}
+    if not together.whose(saved, ts)["guests"]:
+        return None
+    new = [n for n in guestphotos.listing(guestphotos.SHOWN, ts) if 0 <= ts - int(n[:13]) / 1000 < SNAP_FOR]
+    if not new:
+        return None
+    who = guestphotos.about(guestphotos.SHOWN, new[-1])[0]
+    return {"who": who, "names": [n for n in new if guestphotos.about(guestphotos.SHOWN, n)[0] == who][-3:]}
 
 
 def with_jellyfin(state):
@@ -1126,6 +1201,10 @@ def companion(pick, n, ts):
     if "roulette" in cards:
         picks = n.sign["roulette"]["picks"]
         words["roulette"] = movies.posters([picks[pick[2][1] % len(picks)]])
+    for card in cards:
+        said = scene(card, n, ts)
+        if said:
+            words[card] = said
     timer = next(iter(signtimer.live(n.sign, ts)), None)
     # The Pixoo counts the last seconds itself, whether or not the sign joins in.
     at = signholiday.midnight(dt.datetime.fromtimestamp(ts).astimezone()) if n.conf["pixoo_days"]["newyear"] else None
@@ -1137,6 +1216,54 @@ def companion(pick, n, ts):
             "match": {c: n.conf["match"][c] for c in cards if c in n.conf["match"]},
             "solo": together.solo(n.conf), "also": [[c, n.conf["match"][c][1], w] for c, w in also.items()], "words": words,
             "timer": timer and {k: timer.get(k) for k in ("name", "secs", "ends")}, "party": bool(at)}
+
+
+def scene(card, n, ts):
+    """[what the Pixoo needs to draw the picture that goes with a card], or
+    None. One that's up by hand with nothing behind it gets an example."""
+    home, soon = n.home, n.soon
+    if card == "soon":
+        soon = soon or (n.show and ("RAIN", 20))
+        return [{"scene": "storm", "word": soon[0], "mins": soon[1]}] if soon else None
+    if card == "sky":
+        got = home.get("sky") or {**skywatch.EXAMPLE, "at": ts + 600}
+        top, low = skywatch.lines(got)
+        words = {"iss": (top.replace(" AT", ""), got.get("from", "").capitalize()), "meteors": ("Meteors", low.capitalize()),
+                 "aurora": ("Aurora?", low.capitalize()), "eclipse": ("Eclipse", low.replace("AT", "at"))}[got["kind"]]
+        return [{"scene": got["kind"], "top": words[0], "low": words[1], **{k: got[k] for k in ("from", "to", "total") if k in got}}]
+    if card == "air":
+        aqi = home["air"] if signair.level(home.get("air")) else 125
+        return [{"scene": "air", "aqi": aqi, "word": signair.level(aqi)[0]}]
+    if card == "update":
+        return [{"scene": "update", "new": home.get("updates") or [{"name": "Jellyfin", "v": "13.0"}]}]
+    if card == "sunset":
+        return [{"scene": "sunset"}]
+    if card == "snap":
+        return [{"photo": name} for name in (home.get("snap") or {}).get("names") or []] or None
+    return None
+
+
+CUE = "lampcue.json"
+CUES = {"soon": 300, "snap": 120, "sunset": 90}        # seconds the lamp joins in for
+
+
+def cue(pick, n, ts):
+    """{"color", "until"} for the lamp as one of those goes up, or None."""
+    if pick[0] not in ("news", "show") or not n.conf["lamp"] or base(pick[1]) not in CUES:
+        return None
+    card = base(pick[1])
+    color = {"soon": "#1440ff", "sunset": "#ff7a18"}.get(card)
+    if card == "snap":
+        names = (n.home.get("snap") or {}).get("names")
+        if not names:
+            return None
+        try:
+            from PIL import Image
+            with Image.open(guestphotos.path(guestphotos.SHOWN, names[-1])) as img:
+                color = jellyfin.colors_of(img.convert("RGB"))["title"]
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+    return {"color": color, "until": ts + CUES[card]}
 
 
 def only_degrees(key, sent):
@@ -1183,7 +1310,7 @@ def wait_for_time(at="/run/systemd/timesync", longest=180):
 def loop():
     wait_for_time()
     sources, director, sent, lit = Sources(), Director(), None, None
-    told, told_at = None, 0
+    told, told_at, cued = None, 0, None
     while True:
         rest = None
         try:
@@ -1195,6 +1322,10 @@ def loop():
             if tell != told or time.time() - told_at >= together.BEAT:
                 told, told_at = tell, time.time()     # before the sign, which takes a while
                 _save(together.FILE, {"at": told_at, **tell})
+            if pick != cued:
+                cued, lamp = pick, cue(pick, n, time.time())
+                if lamp:
+                    _save(CUE, lamp)
             level = level_at(n.conf, now)
             if pick[0] == "party" and level:
                 level = max(level, n.conf["day"])

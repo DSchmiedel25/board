@@ -23,7 +23,7 @@ import signholiday
 import signhome
 import signpower
 import together
-from config import DATA_DIR
+from config import DATA_DIR, LIFX_IP
 from signemoji import EMOJI, PICK
 from signfont import GLYPHS
 
@@ -196,7 +196,7 @@ def _as_form(conf):
     import needed
     on = lambda first, switches: {first + k: "on" for k, v in switches.items() if v}
     out = {**on("c_", conf["cards"]), **on("h_", conf["split"]), **on("y_", conf["holidays"]), **on("f_", conf["festive"]),
-           **on("", {"animate": conf["animate"], "guests": conf["guests"]}), "has_split": "1", "has_days": "1", "has_festive": "1"}
+           **on("", {"animate": conf["animate"], "guests": conf["guests"], "lamp": conf["lamp"]}), "has_split": "1", "has_lamp": "1", "has_days": "1", "has_festive": "1"}
     for first, values in (("t_", conf["secs"]), ("k_", conf["colors"]), ("p_", {k: "pages" if v else "scroll" for k, v in conf["pages"].items()}),
                           ("w_", {k: "always" if k in conf["always"] else "needed" for k in needed.CARDS}),
                           ("b_", {k: r["pick"] for k, r in conf["back"].items()}), ("bt_", {k: r.get("at", "") for k, r in conf["back"].items()}),
@@ -290,6 +290,8 @@ def _handle(form, do):
         if "has_split" in form:
             import signsplit
             new["split"] = {k: "h_" + k in form for k in signsplit.CAN}
+        if "has_lamp" in form:
+            new["lamp"] = "lamp" in form
         if form.get("pixoo"):
             new["pixoo"] = form["pixoo"]
         if "has_days" in form:
@@ -376,6 +378,7 @@ def _handle(form, do):
 
 
 # Under a preview, when the card has nothing real to show.
+FIXED = {"paused": "Stays up until you press play, or for 10 minutes.", "sunset": "Lasts a minute."}
 QUIET = {
     "now": "Example. Waiting for weather from the board.",
     "weather": "Example. The forecast hasn't loaded yet.",
@@ -393,6 +396,11 @@ QUIET = {
     "pihole": "Example. No Pi-hole data.",
     "bathroom": "Example. No BathroomReport numbers yet.",
     "power": "Example. The risk is low right now.",
+    "air": "Example. The air is fine, or hasn't been checked yet.",
+    "sky": "Example. Shows on a clear night with something to see.",
+    "sunset": "Example. Shows for a minute at sunset, unless something's playing.",
+    "snap": "Example. Shows as a guest's photo goes up on the Pixoo.",
+    "update": "Example. Nothing big and new right now.",
     "chore": "Example. Nothing due right now.",
     "pi": "Example. The Pi is fine.",
     "holiday": "Example. Shows on the day.",
@@ -1058,7 +1066,7 @@ button:not(:disabled):hover,a.btn:hover,.filebtn:hover,.chips label:hover span,s
 <canvas width="768" height="128" data-card="split" role="img" aria-label="Split screen preview"></canvas>
 <span class="hint" id="n_split" hidden>Example. Nothing is sharing right now.</span>
 <input type="hidden" name="has_split" value="1">{{SPLIT}}
-<p class="hint">Stocks show just the biggest mover. Two together stay up for the first one's time.</p></details><details id="d_scroll"><summary><h2>Sign scrolling</h2></summary>
+<p class="hint">Stocks show just the biggest mover. Two together stay up for the first one's time.</p></details>{{LAMP}}<details id="d_scroll"><summary><h2>Sign scrolling</h2></summary>
 {{SCROLLS}}
 <p class="hint" id="how">Time your sign once so the scrolls come out right.</p>
 <button type="button" id="timer">Time it</button></details></section></div>
@@ -1219,7 +1227,8 @@ def _settings(d, sides, pixoo_order):
     def goes_with(key):
         """What the Pixoo shows while the sign has this up, and for how long."""
         own = [("alert", "The alert")] if key in together.ALERTS else [("message", "The message")] if key == "message" else [
-            ("poster", "The poster")] if key in together.POSTERS else []
+            ("poster", "The poster")] if key in together.POSTERS else [
+            (key, "The photo" if key == "snap" else "A picture to match")] if key in together.SCENES else []
         name = {**words, "message": "messages"}[key]
         return ('<div class="pair2"><span>Meanwhile, the Pixoo shows</span><div><select name="m_%s" aria-label="What the Pixoo shows with %s">%s</select>'
                 '<select name="ms_%s" aria-label="How long, for %s">%s</select></div></div>') % (
@@ -1230,8 +1239,8 @@ def _settings(d, sides, pixoo_order):
         """Everything about one of the sign's cards."""
         inside = (backon.line(key, words[key] + " on the sign", "c_" + key, conf["cards"][key], conf["back"].get(key))
             + needed.choice(key, needed.CARDS, conf["always"])
-            + ('<p class="hint">Stays up until you press play, or for 10 minutes.</p><input type="hidden" name="t_paused" value="%d">' % conf["secs"][key]
-               if key == "paused" else slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10))
+            + ('<p class="hint">%s</p><input type="hidden" name="t_%s" value="%d">' % (FIXED[key], key, conf["secs"][key])
+               if key in FIXED else slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10))
             + '<p class="hint" id="l_%s" hidden></p>' % key
             + (select("p_" + key, "Long text", (("scroll", "Scrolls"), ("pages", "Pages")),
                       "pages" if conf["pages"][key] else "scroll") if key in conf["pages"] else "")
@@ -1287,6 +1296,9 @@ def _settings(d, sides, pixoo_order):
             ("HOLIDAYS", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="y_%s"%s></label>' % (
                 h[1], h[0], " checked" if conf["holidays"][h[0]] else "") for h in signholiday.HOLIDAYS)),
             ("PPS", "%g" % conf["pps"]),
+            ("LAMP", '<details id="d_lamp"><summary><h2>Lamp</h2></summary><input type="hidden" name="has_lamp" value="1"><label class="tog"><span>Joins in with the displays'
+             '<small>If it\'s on, it changes color for a moment when a storm is coming, at sunset, and when a guest sends a photo.</small></span>'
+             '<input type="checkbox" name="lamp"%s></label></details>' % (" checked" if conf["lamp"] else "") if LIFX_IP else ""),
             ("SCROLLS", slider("scrolls", "Times through, at least", conf["scrolls"], 1, 4, " ")), ("SPLIT", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="h_%s"%s></label>' % (
                 dict((k, words) for k, words, _ in ticker.CARDS)[k], k, " checked" if on else "")
                 for k, on in conf["split"].items())))

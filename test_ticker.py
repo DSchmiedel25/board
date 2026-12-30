@@ -175,7 +175,7 @@ class Cards(Base):
         got = cards("Winter Storm Watch", "Flood Watch", "Wind Advisory", "High Wind Warning")
         self.assertEqual(text(got["warning"][0]), "HIGH WIND WARNING    ")
         self.assertEqual([k for k in got if k.startswith("watch")], ["watch 1", "watch 2", "watch 3"])
-        self.assertIsNone(got["watch 1"][1])                      # doesn't interrupt
+        self.assertEqual(got["watch 1"][1], "WINTER STORM WATCH")
         self.assertEqual(ticker.label(("card", "watch 2")), "Watches and advisories")
         for big in ("Flash Flood Warning", "Extreme Fire Danger", "Civil Emergency Message"):
             self.assertIn("warning", cards(big))
@@ -429,8 +429,7 @@ class Settings(Base):
         self.assertEqual(ticker.settings(None)["scrolls"], 2)
         d = ticker.Director()
         d.pick(self.NOON, [("white", "x")], [("outage", long, ("a",))], conf=conf)
-        self.assertGreaterEqual((d.until - self.NOON).total_seconds(),
-                                2 * signlink.travel(long) / 10)
+        self.assertGreaterEqual(d.spell[1] - self.NOON.timestamp(), 2 * signlink.travel(long) / 10)
 
     def test_on_and_off(self):
         d, clock = ticker.Director(), [("white", "12:00")]
@@ -1306,24 +1305,24 @@ class Moving(Base):
         card = lambda n, news: (n, [("red", n)], news)
         for hour in (12, 2):                                      # the same by night
             d, t0 = ticker.Director(), dt.datetime(2026, 12, 24, hour).astimezone()
-            conf = ticker.settings({"settings": {"secs": {k: 60 for k, _, _ in ticker.CARDS}}})
+            conf = ticker.settings({"settings": {"secs": {k: 60 for k, _, _ in ticker.CARDS}, "hold": {k: 60 for k in ticker.HOLD}}})
 
             def at(s, *deck):
                 key, _, _ = d.pick(t0 + dt.timedelta(seconds=s), [("white", "x")], list(deck), conf=conf)
                 return key[1] if key[0] == "news" else key[0]
             warn, film = card("warning", ("HIGH WIND WARNING",)), card("playing", "HEAT")
-            watch, down = card("watch 1", "FLOOD WATCH"), card("outage", ("PLEX",))
+            watch, down = card("watch 1", "FLOOD WATCH"), card("outage", (False, "PLEX"))
             at(0)
             self.assertEqual(at(10, warn), "warning")
             self.assertEqual(at(20, warn, film), "warning")       # used to be the film
             self.assertEqual(at(60, warn, film), "warning")
             self.assertEqual(at(80, warn, film), "playing")       # then it gets its turn
-            self.assertEqual(at(90, warn, film, watch), "watch 1")
-            self.assertEqual(at(100, warn, film, watch, down), "outage")
-            self.assertEqual(at(160, warn, film, watch, down), "watch 1")
-            self.assertEqual(at(170, warn, film, watch, card("outage", ("PLEX", "KUMA"))), "outage")
-            self.assertEqual(at(175, warn, film), "playing")      # what ended isn't shown late
-            self.assertEqual(at(180, warn, film), "warning" if hour == 12 else "playing")   # it's been two minutes
+            self.assertEqual(at(90, warn, film, watch), "warning+watch 1")            # together, worst first
+            self.assertEqual(at(100, warn, film, watch, down), "warning+outage+watch 1")
+            self.assertEqual(at(160, warn, film, watch, down), "playing")
+            self.assertEqual(at(170, warn, film, watch, card("outage", (False, "PLEX", "KUMA"))),
+                             "warning+outage+watch 1" if hour == 12 else "warning+outage")     # the watch had its go
+            self.assertEqual(at(180, warn, film), "warning")      # what ended isn't there
 
     def test_every_card_gets_a_turn(self):
         d, noon = ticker.Director(), dt.datetime(2026, 12, 21, 12).astimezone()

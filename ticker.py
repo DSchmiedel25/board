@@ -83,10 +83,11 @@ URGENT = ("warning", "outage", "air", "power", "pi", "sunset", "snap", "sky", "s
           "update")                   # worst first, and what's only there for a moment before what can wait
 BACK_FOR = 120                        # seconds to say something is back up
 DAYTIME = ("soon", "chore", "pi", "holiday", "power", "new", "air", "snap", "update")       # these can wait for morning
-# While one of these lasts it breaks through again whenever it has been out of
-# sight this many minutes, whatever else is going on.
+# The alerts. While one lasts it breaks through again after this many minutes,
+# whatever else is going on, and stays up for HOLD seconds each time.
 AGAIN = {"warning": 2, **dict.fromkeys(("soon", "watch", "power", "snow", "outage"), 5), **dict.fromkeys(("freeze", "air", "pi"), 15)}
 AGAIN_AT_NIGHT = {"warning": 10}
+HOLD = {k: 600 if k == "warning" else 300 for k in AGAIN}
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
 DIM = 5                               # % brightness and under: small red letters
 SEND_TIME = 3                         # seconds before the sign starts showing it
@@ -407,7 +408,7 @@ def watch_parts(name, ends, now, ink=INK, starts=None):
 
 def watch_cards(doc, now, ink=INK):
     got = [a for a in _alerts(doc, now) if _minor(a[0])][:3]
-    return [("watch %d" % (i + 1), watch_parts(n, ends, now, ink, starts), None)
+    return [("watch %d" % (i + 1), watch_parts(n, ends, now, ink, starts), str(n))
             for i, (n, starts, ends) in enumerate(got)]
 
 
@@ -510,6 +511,39 @@ def least(parts, conf, still=False):
     return math.ceil((once * conf["scrolls"] + SEND_TIME) / TICK) * TICK if once else 0
 
 
+def is_alert(name, news):
+    """Whether a card is one, rather than saying all's well."""
+    return any(base(k) in AGAIN for k in name.split("+")) and news != () and not (
+        name == "outage" and news and news[0] is True)
+
+
+def kinds_of(name, news):
+    """{(kind, news)} for each alert on a card, two if it's shared."""
+    each = news if "+" in name and isinstance(news, tuple) else [news] * 2
+    return {(base(k), n) for k, n in zip(name.split("+"), each) if base(k) in AGAIN}
+
+
+def urgency(name):
+    return min(URGENT.index(k) if k in URGENT else len(URGENT) for k in map(base, name.split("+")))
+
+
+def together_now(up):
+    """[(names, parts)]: every alert in one scroll, or more if they won't fit.
+    One by itself keeps its picture."""
+    def joined(cards):
+        if len(cards) == 1:
+            return cards[0][1]
+        parts = [(color, text) for _, parts, _ in cards for color, text in [*parts[:-1], (parts[-1][0], parts[-1][1].rstrip() + GAP)]]
+        return dim(parts) if isinstance(cards[0][1], signlink.Dim) else parts
+    runs = []
+    for card in up:
+        if runs and len(signlink.compose(joined(runs[-1] + [card]))) <= signlink.MAX_SHAPES:
+            runs[-1].append(card)
+        else:
+            runs.append([card])
+    return [("+".join(name for name, _, _ in cards), joined(cards)) for cards in runs]
+
+
 def base(name):
     """"countdown 2" -> "countdown" and "weather+watch 1" -> "weather", but "weather 2" is a card of its own."""
     name = name.split("+")[0]             # two sharing go by the first
@@ -547,6 +581,8 @@ def settings(sign):
             "clock": number("clock", wait, 10, 900),
             "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60, "test": 180, "clock": 60,
                      "roulette": movies.PICKS * movies.EACH * movies.ROUNDS},
+            "hold": {k: max(60, min(900, int(v))) if isinstance(v := (s.get("hold") if isinstance(s.get("hold"), dict) else {}).get(k), (int, float)) else usual
+                     for k, usual in HOLD.items()},
             "pps": pps, "scrolls": number("scrolls", 2, 1, 4),
             "guests": bool(s.get("guests", True)), "lamp": bool(s.get("lamp", True)),
             "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
@@ -717,7 +753,12 @@ class Director:
         self.clock_at = None          # when the clock last came back
         self.news, self.until = None, None
         self.waiting = {}             # card name -> news held up by something worse
-        self.last = {}                # card name -> when it was last up, or turned up
+        self.told = set()             # {(kind, news)} of the alerts there were last time
+        self.spell, self.eased = None, None   # (since, until) alerts are up, or when they last came down
+        self.tonight = set()          # those getting their one go at night
+        self.leg, self.leg_at = 0, None       # which run of alerts is up, and since when
+        self.alert_on = None          # since when nothing has come between them
+        self.between = False          # whether a message has
         self.said = {}                # message -> when it last went up
         self.saying, self.quiet = None, 0     # (sender, when each was sent) up now, or when one last was
         self.resting = None           # since when there's been an intermission
@@ -730,28 +771,56 @@ class Director:
         return (ts - began < max(conf["secs"][base(name)], least(parts, conf)) - 1
                 and name in {c[0] for c in deck})
 
-    def _again(self, ts, deck, night):
-        """What matters and hasn't been up for a while goes back in line. Short
-        of a severe one, it lets a message finish."""
-        self.last = {name: self.last.get(name, ts) for name, _, _ in deck}
-        for name, parts, news in deck:
-            every = AGAIN_AT_NIGHT if night else AGAIN
-            gaps = [every[k] for k in map(base, name.split("+")) if k in every]
-            if not gaps or news == () or name == "outage" and news and news[0] is True:      # all's well
-                continue
-            if self.saying and base(name) != "warning":
-                continue
-            if ts - self.last[name] >= min(gaps) * 60:
-                self.waiting.setdefault(name, parts)
+    def _alerts(self, ts, held, night, conf, first_look):
+        """The alerts to have up now, worst first, or []. They go up together
+        when one is new, stay a good while, and come back for as long as they
+        last. At night that's only for severe weather; others get the one go."""
+        kinds = {name: kinds_of(name, news) for name, _, news in held}
+        now_on = set().union(*kinds.values())
+        fresh, self.told = now_on - self.told, now_on
+        if night:
+            fresh = {(k, n) for k, n in fresh if k in ("warning", "outage") or not first_look and (
+                k not in DAYTIME + ("freeze",) or k == "soon" and n in ("SNOW", "ICE"))}
+        if self.spell and ts >= self.spell[1]:
+            self.spell, self.eased, self.tonight = None, ts, set()
+        self.tonight = (self.tonight | fresh) & now_on
+        up = [c for c in held if not night or any(t in self.tonight or t[0] == "warning" for t in kinds[c[0]])]
+        if not up:
+            self.spell, self.eased = None, self.eased or ts if held else None
+            return []
+        self.eased = self.eased or ts
+        if fresh:
+            began, until = self.spell or (ts, 0)
+            self.spell = began, max(until, ts + max(conf["hold"][k] for k, _ in fresh))
+        elif not self.spell:
+            every, on = AGAIN_AT_NIGHT if night else AGAIN, {k for c in up for k, _ in kinds[c[0]]}
+            if ts - self.eased < 60 * min(every[k] for k in on if k in every) or self.saying and "warning" not in on:
+                return []                 # not yet, or a message is still going by
+            self.spell = ts, ts + max(conf["hold"][k] for k in on)
+        return up
 
-    def _next_news(self, now, present, conf):
+    def _alert_turn(self, ts, up, conf):
+        """The same as pick, for alerts: all in one scroll, or as many as fit
+        taking turns."""
+        runs = together_now(up)
+        if self.leg_at is None or ts - self.leg_at >= max(60, least(runs[self.leg % len(runs)][1], conf)) - 1 and len(runs) > 1:
+            self.leg, self.leg_at = self.leg + (self.leg_at is not None), ts
+        name, parts = runs[self.leg % len(runs)]
+        return ("news", name, (self.spell[0], self.leg), tuple(t for _, t in parts)), parts, False
+
+    def _next_news(self, now, present, conf, below=None):
         """Put up the worst of what's new. Something worse cuts in; the rest
-        wait, and what was cut short gets its time afterwards."""
-        rank = lambda name: URGENT.index(base(name)) if base(name) in URGENT else len(URGENT)
+        wait, and what was cut short gets its time afterwards. While alerts are
+        up, only what's worse than below."""
+        rank = urgency
+        if below is not None and self.until and now < self.until and rank(self.news[0]) >= below:
+            self.waiting.setdefault(*self.news)
+            self.until = None
         self.waiting = {n: p for n, p in self.waiting.items() if n in present}
-        if not self.waiting:
+        ready = [n for n in self.waiting if below is None or rank(n) < below]
+        if not ready:
             return
-        name = min(self.waiting, key=rank)
+        name = min(ready, key=rank)
         if self.until and now < self.until and self.news[0] in present:
             if self.news[0] in self.waiting:
                 name = min(name, self.news[0], key=rank)     # it changed: show it as it is now
@@ -764,7 +833,7 @@ class Director:
         self.until = now + dt.timedelta(seconds=max(
             NEWS_LEAST, conf["secs"].get(base(name), 60), least(parts, conf)))
 
-    def _message_turn(self, messages, ts, conf, deck):
+    def _message_turn(self, messages, ts, conf, deck, just_new=False):
         """The message that's up now, or None. A new one shows at once, at any
         hour, since someone is waiting to see it, though what's already up gets
         its full scrolls first. After that they take turns, one every so often,
@@ -782,6 +851,8 @@ class Director:
                 return run                # finishes, even if its time runs out
             self.saying, self.quiet = None, ts
         self.saying = None
+        if not new and just_new:
+            return None
         if not new:
             if ts - self.quiet < conf["msg_gap"] - 1 or self._card_busy(ts, conf, deck):
                 return None
@@ -808,38 +879,57 @@ class Director:
             if self.back != back["at"]:
                 self.back, self.quiet = back["at"], now.timestamp()
                 self.card = self.saying = self.news = self.until = None
-                self.waiting, self.last = {}, {}
+                self.waiting = {}
+                self.spell, self.eased, self.told = None, now.timestamp(), None
 
-        first_look = not self.seen
+        first_look, ts = not self.seen, now.timestamp()
+        held = sorted((c for c in deck if is_alert(c[0], c[2])), key=lambda c: urgency(c[0]))
+        if self.told is None:             # the clock was asked for, so none of these is new
+            self.told = set().union(*(kinds_of(name, news) for name, _, news in held))
+        alerts = self._alerts(ts, held, night, conf, first_look)
+        if not alerts:
+            self.leg, self.leg_at, self.alert_on = 0, None, None
         once = lambda name: base(name) in needed.ONCE and base(name) not in conf.get("always", [])
         for name, parts, news in deck:
             if news is None or self.seen.get(name) == news:
+                continue
+            if is_alert(name, news):
+                self.seen[name] = news
                 continue
             if base(name) in DAYTIME and night and not (name == "soon" and news in ("SNOW", "ICE")):
                 if not once(name):        # else it's still to come in the morning
                     self.seen[name] = news
                 continue
             self.seen[name] = news
-            if name == "outage" or not first_look:
+            if not first_look:
                 self.waiting[name] = parts
         present = {name for name, _, _ in deck}
-        self._again(now.timestamp(), deck, night)
-        self._next_news(now, present, conf)
+        self._next_news(now, present, conf, urgency(alerts[0][0]) if alerts else None)
         # Forget what ended, so it counts as news if it comes back.
         self.seen = {k: v for k, v in self.seen.items() if k in present or k == ""}
         self.seen[""] = True
 
         if show and 0 <= now.timestamp() - show["at"] < max(
                 conf["secs"][show["card"]], least(show["parts"], conf)):
-            self.card, self.clock_at = None, now.timestamp()          # asked for
+            self.card, self.clock_at, self.alert_on = None, ts, None          # asked for
             return ("show", show["card"], (show["at"], show["step"]) if "step" in show else show["at"]), show["parts"], False
 
         if self.until and now < self.until and self.news[0] in present:
-            self.card, self.clock_at = None, now.timestamp()
-            self.last[self.news[0]] = now.timestamp()
+            self.card, self.clock_at, self.alert_on = None, ts, None
             return ("news", self.news[0], self.until), self.news[1], False
 
-        ts = now.timestamp()
+        if alerts:
+            self.card, self.clock_at = None, ts
+            got = self._alert_turn(ts, alerts, conf)
+            self.alert_on = self.alert_on or ts
+            # Somebody's new message doesn't wait for all of it.
+            run = (self.between or ts - self.alert_on >= max(NEWS_LEAST, min(60, least(got[1], conf))) - 1) and self._message_turn(
+                messages, ts, conf, deck, True)
+            self.between = bool(run)
+            if not run:
+                return got
+            self.alert_on = None
+            return ("message", self.saying, self.said[self.saying[0], run[0]["sent"]]), run_parts(run), True
         if back and ts - back["at"] < conf["secs"]["clock"] and not any(
                 m["sent"] > back["at"] and not m.get("wait") for m in messages):
             self.clock_at = ts
@@ -857,11 +947,10 @@ class Director:
             return ("card", "paused", self.resting), rest, False
         if night:                         # only what somebody is watching
             deck = [c for c in deck if c[0] == "playing"]
-        deck = [c for c in deck if not once(c[0])]
+        deck = [c for c in deck if c not in held and not once(c[0])]
         if self.card:
             name, parts, began = self.card
             if self._card_busy(ts, conf, deck):
-                self.last[name] = ts
                 return ("card", name, began), parts, False
             self.card, self.clock_at = None, ts
         if self.clock_at is None:
@@ -883,7 +972,6 @@ class Director:
             self.place = place(card)
         self.turn += 1
         self.card = (card[0], card[1], ts)
-        self.last[card[0]] = ts
         return ("card", card[0], ts), card[1], False
 
 
@@ -1221,7 +1309,7 @@ def companion(pick, n, ts):
     kind, cards, names, key = pick[0], [], [], repr(pick[:3])
     if kind in ("card", "news", "show"):
         names = pick[1].split("+")
-        cards = [base(name) for name in names]
+        cards = list(dict.fromkeys(base(name) for name in names))
     words = {}                            # what each alert card up there says in full
     said = {name: parts for name, parts, _ in n.alerts}
     if kind == "show" and n.show:         # one picked by hand may be an example
@@ -1255,6 +1343,7 @@ def companion(pick, n, ts):
         timer = {"name": str(at.year), "secs": signholiday.LAST, "ends": at.timestamp()}
         key = "party"
     return {"mode": n.conf["pixoo"], "off": kind == "off", "cards": cards, "id": key,
+            "hold": kind == "news" and any(c in AGAIN for c in cards),
             "break": any(c[0] == "paused" for c in n.deck) and n.conf["match"]["paused"][0] == "jellyfin",
             "match": {c: n.conf["match"][c] for c in cards if c in n.conf["match"]},
             "solo": together.solo(n.conf), "also": [[c, n.conf["match"][c][1], w] for c, w in also.items()], "words": words,
@@ -1295,9 +1384,9 @@ CUES = {"soon": 300, "snap": 120, "sunset": 90}        # seconds the lamp joins 
 
 def cue(pick, n, ts):
     """{"color", "until"} for the lamp as one of those goes up, or None."""
-    if pick[0] not in ("news", "show") or not n.conf["lamp"] or base(pick[1]) not in CUES:
+    card = next((k for k in map(base, str(pick[1]).split("+")) if k in CUES), None) if pick[0] in ("news", "show") else None
+    if not card or not n.conf["lamp"]:
         return None
-    card = base(pick[1])
     color = {"soon": "#1440ff", "sunset": "#ff7a18"}.get(card)
     if card == "snap":
         names = (n.home.get("snap") or {}).get("names")
@@ -1356,7 +1445,7 @@ def wait_for_time(at="/run/systemd/timesync", longest=180):
 def loop():
     wait_for_time()
     sources, director, sent, lit = Sources(), Director(), None, None
-    told, told_at, cued = None, 0, None
+    told, told_at, cued, rained = None, 0, None, 0
     while True:
         rest = None
         try:
@@ -1370,8 +1459,10 @@ def loop():
                 _save(together.FILE, {"at": told_at, **tell})
             if pick != cued:
                 cued, lamp = pick, cue(pick, n, time.time())
-                if lamp:
+                rain = lamp and lamp["until"] - time.time() > CUES["snap"]
+                if lamp and not (rain and time.time() - rained < 3600):        # that alert keeps coming back
                     _save(CUE, lamp)
+                    rained = time.time() if rain else rained
             level = level_at(n.conf, now)
             if pick[0] == "party" and level:
                 level = max(level, n.conf["day"])

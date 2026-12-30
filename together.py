@@ -140,9 +140,10 @@ class Partner:
                 pass
         return self.doc
 
-    def _match(self, ts, can):
-        """(rank, steps, id) for something not matched yet, or None."""
-        doc = self.look(ts) or {}
+    def _match(self, ts, can, again=False):
+        """(rank, steps, id) for something not matched yet, or None. again is
+        for alerts, which go round for as long as the sign has them up."""
+        doc, been = self.look(ts) or {}, []
         for card in doc.get("cards") or []:
             rank = RANK.get(card, MATCH)
             name, secs = (doc.get("match") or {}).get(card) or ("", 0)
@@ -155,11 +156,13 @@ class Partner:
             key = "%s %s" % (card, doc.get("id"))
             if steps and key not in self.had:
                 return rank, steps, key, words
+            if steps and again and doc.get("hold"):
+                been.append((self.had[key], (rank, steps, key, words)))
         for card, secs, words in doc.get("also") or []:
             key, rank = "also %s %s" % (card, words), RANK.get(card, MATCH)
             if words and (key not in self.had or ts - self.had[key] >= ALSO):
                 return rank, [("alert", max(10, secs // len(words)), rank) for _ in words], key, words
-        return None
+        return min(been, key=lambda b: b[0])[1] if been else None
 
     def timer(self, ts):
         return (self.look(ts) or {}).get("timer")
@@ -178,6 +181,8 @@ class Partner:
         got = self._match(ts, can)
         if self.timer(ts) and worst >= TIMER and not (got and got[0] < TIMER):
             return [("timer", 0, TIMER)]
+        if not got and worst == FILL:
+            got = self._match(ts, can, True)
         if not got or got[0] > worst:
             return []
         self.had = {k: t for k, t in self.had.items() if ts - t < 3600}

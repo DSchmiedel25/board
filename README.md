@@ -59,6 +59,7 @@ sudo systemctl restart pixoo control ticker guest
 | `PIXOO_IP` | Divoom app → your device → settings |
 | `SIGN_ADDR` | The LED sign's Bluetooth address. Blank leaves it off. |
 | `JELLYFIN_KEY` | Jellyfin → Dashboard → API Keys. Blank drops what's playing. |
+| `GRIDWATCH_URL`, `GRIDWATCH_TOKEN` | Optional. GridWatch's address, like `http://192.168.1.50:8080`, and what `sudo gridwatch led-token` prints there. Blank leaves it out. |
 | `PIHOLE_HOST` | Optional. Address of the Pi-hole box. Blank drops the screen from the rotation. No credential needed on v6 with no web password set. |
 
 Give the Pixoo a DHCP reservation in your router so its IP doesn't move.
@@ -126,6 +127,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `movies.py` | Intermissions, movies new to the library, and picking one to watch |
 | `skywatch.py` | Space station passes, meteor showers, aurora and lunar eclipses, when the sky's clear |
 | `signair.py` | Air quality, when it's bad |
+| `signbattery.py` | The backup battery when it's low and Starlink when it's down, from GridWatch on another Pi |
 | `updates.py` | Big new versions of Jellyfin, Home Assistant, Pi-hole and Uptime Kuma |
 | `pixooscenes.py` | Moving pictures for the Pixoo: a storm, a sunset, the night sky |
 | `kuma.py` | Uptime Kuma service health |

@@ -131,6 +131,11 @@ SYS_NET_EVERY = 60                    # seconds between pings
 # Where backup.py sends its nightly copy. Blank for no backup. See README.md.
 BACKUP_TO = ""
 
+# GridWatch, on the Pi that watches the backup battery and Starlink. Blank
+# leaves it out. The token comes from "sudo gridwatch led-token" over there.
+GRIDWATCH_URL = ""                    # "http://192.168.1.xxx:8080"
+GRIDWATCH_TOKEN = ""
+
 # Bluetooth LED sign driven by ticker.py. Blank SIGN_ADDR leaves it off.
 SIGN_ADDR = ""
 SIGN_SPEED = 50                       # scroll speed, 0-100

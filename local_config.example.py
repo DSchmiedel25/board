@@ -47,6 +47,11 @@ LIFX_IP = ""
 # LIFX_BRIGHT = 5
 # LIFX_PAUSED = 5
 
+# GridWatch, if you run it: the backup battery when it's low, and Starlink when
+# it's down. Run "sudo gridwatch led-token" on its Pi for the token.
+GRIDWATCH_URL = ""               # "http://192.168.1.xxx:8080"
+GRIDWATCH_TOKEN = ""
+
 # Bluetooth LED sign, if you run ticker.py. Find the address with:
 #   bluetoothctl --timeout 30 scan on >/dev/null; bluetoothctl devices | grep SpotLED
 SIGN_ADDR = ""

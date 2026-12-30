@@ -94,6 +94,12 @@ def _screens(look):
         return draw("jellyfin", b=bath if on else {**board.DEMO_JF, "title": "Movie title", "sub": "2024", "user": "",
                                                     "art": jellyfin.cover(jellyfin.example())}), not on
 
+    def newest():
+        import jellyfin
+        import movies
+        new = movies.posters(ticker.home_now(now)["new"])
+        return (board.poster_picture(new[0]) if new else jellyfin.cover(jellyfin.example()).crop((0, 16, 64, 80))), not new
+
     def photo():
         shots = board.photo_list() or board.photo_list(("mine", "guests"))      # a picture to go by, even if they're off
         if shots:                                 # the newest
@@ -105,7 +111,7 @@ def _screens(look):
     risk = {"level": 1, "start": now + dt.timedelta(hours=9), "end": now + dt.timedelta(hours=20), "why": ["wind"], "gust": 50}
     words, mine = _alert(now), said(signpage.load(), now.timestamp())
     return {
-        "weather": weather, "jellyfin": playing, "photo": photo,
+        "weather": weather, "jellyfin": playing, "photo": photo, "poster": newest,
         "flag": lambda: pick(dirt.get("rows"), "flag", lambda: draw("flag", {**board.DEMO_DIRT, "status": "OK", "rows": [
             {**r, "date": now.date().isoformat()} for r in board.DEMO_DIRT["rows"]]})),
         "nascar": lambda: pick(nc.get("rows"), "nascar", lambda: draw("nascar", w=race())),

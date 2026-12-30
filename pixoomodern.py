@@ -15,7 +15,7 @@ import math
 import random
 import re
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 import pixoohome
 import pixooterm
@@ -480,10 +480,36 @@ def glide(art):
     return [at(n) for n in [0] * GLIDE_HOLD + stops[1:-1] + [far] * GLIDE_HOLD + stops[-2:0:-1]], GLIDE_MS
 
 
+def intermission(art, left):
+    """Its poster gone dark behind a pause sign, with how long is left."""
+    if art is None:
+        img = back("purple").copy()
+    else:
+        art = art.convert("RGB")
+        x, y = (art.width - 64) // 2, (art.height - 64) // 2
+        img = art.crop((x, y, x + 64, y + 64)).filter(ImageFilter.GaussianBlur(1.2))
+        img = Image.blend(img, Image.new("RGB", (64, 64), (6, 6, 14)), .66)
+    y = 26 if left else 32
+    with Shapes(img) as s:
+        s.ring(32, y, 17, 2, WHITE)
+        s.pill(25, y - 8, 30, y + 8, WHITE, 1.4)
+        s.pill(34, y - 8, 39, y + 8, WHITE, 1.4)
+    if left:
+        write(img, 32, 57, "%d min left" % left if left < 100 else "%dh %dm left" % divmod(left, 60), 10, WHITE, True, "m")
+    return img
+
+
+def poster(art, title):
+    """A movie's poster, or its name if it hasn't one."""
+    return glide(art) if art is not None else spread(str(title).upper(), WHITE, 2, 61, (14, 12, 10, 6), lambda: back("purple").copy())
+
+
 def jellyfin(b, dirt, bath, wx, phase=0):
     """The poster, filling the screen, with nothing on it. The sign has the
     words. They're only here for something with no poster."""
     art, name = bath.get("art"), str(bath.get("title") or "Jellyfin")
+    if bath.get("rest"):
+        return intermission(art, bath.get("left"))
     if art is not None:
         return glide(art)
     img = back("purple")
@@ -1119,7 +1145,7 @@ SCREENS = {
 
 def slides(name, bath, wx):
     """Seconds a too-long line takes to go by once, or 0."""
-    if name == "jellyfin" and bath.get("art") is not None:
+    if name == "jellyfin" and (bath.get("art") is not None or bath.get("rest")):
         return 0
     if name == "jellyfin":
         w, room = wide(str(bath.get("title") or ""), 10, True), 58

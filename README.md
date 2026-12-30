@@ -123,6 +123,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `dirtcheck.py` | Reads DirtCheck's events + status into flag state and track rows |
 | `nascar.py` | Next race per series |
 | `jellyfin.py` | Now-playing state and artwork |
+| `movies.py` | Intermissions, movies new to the library, and picking one to watch |
 | `kuma.py` | Uptime Kuma service health |
 | `pihole.py` | Pi-hole v6/v5 stats |
 | `pixoomodern.py` | Draws every Pixoo screen |
@@ -289,7 +290,7 @@ The usual ones, from the top of `ticker.py`. Any can be changed under Colors on 
 | Icy blue | Freezing and below |
 | Pink | Counting down to something |
 | Teal | Pi-hole |
-| Violet | Who a message is from, and when |
+| Violet | Who a message is from, and when, and what's new in the library |
 
 Now playing uses the poster's colors, and a holiday its own. Racing is only on the Pixoo.
 
@@ -326,6 +327,14 @@ with the weather outside, taking turns with whichever cards are switched on.
 Both displays are set at `:8081`, in tabs (Now, Modules, Send, Settings), or on a computer with Now always open down the side: on and off, timers, messages, day and night
 brightness, which cards show and how often, countdowns and guest links. Each
 card has a live preview and a "Show it now" button.
+
+Pausing a movie for more than about 10 seconds makes it an intermission: how long is left on the sign, a
+pause sign on the Pixoo, and warm white on the lamp. It ends with the pause, or after 10 minutes on the displays.
+
+A movie new to Jellyfin pops up once by day, then takes its turn for 24 hours. More than three at once are
+only counted. The first look just learns what's there, in `library.json`.
+
+"Pick a movie" on the Now tab finds three unwatched ones that fit, and takes both displays through them for two minutes.
 
 Stock movers need a free key from financialmodelingprep.com, in
 `local_config.py` as `STOCKS_KEY`.

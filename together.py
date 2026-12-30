@@ -36,19 +36,20 @@ SCREENS = [
 ]
 WHOSE = [("mine", "My photos and clips"), ("guests", "Guest photos and clips")]      # each can be left out of Photos
 STARTS_OFF = {"pihole"}               # until somebody switches them on
-RANK = {"warning": WARNING, "outage": OUTAGE}
+RANK = {"warning": WARNING, "outage": OUTAGE, "paused": OUTAGE, "roulette": OUTAGE}      # those two, somebody's waiting on
 # Sign card -> [Pixoo screen, seconds] until the owner picks others. "" means
 # no match, so photos. "alert" is what the sign is saying, large, and "message"
 # is what somebody sent, with their name.
 USUAL = {"warning": ["alert", 60], "outage": ["services", 30],
          "soon": ["alert", 30], "watch": ["alert", 30], "now": ["weather", 20],
          "weather": ["weather", 20], "weather 2": ["weather", 20], "freeze": ["weather", 20],
-         "playing": ["jellyfin", 20],
+         "playing": ["jellyfin", 20], "paused": ["jellyfin", 30], "new": ["poster", 30], "roulette": ["poster", 30],
          "chore": ["agenda", 30], "pi": ["pi", 30], "holiday": ["holiday", 30],
          "power": ["power", 30], "pihole": ["pihole", 20], "bathroom": ["bathroom", 20],
          "message": ["message", 30]}
 ALERTS = ("warning", "watch", "soon")
-SAYS = ("alert", "message")           # screens made of the sign's own words
+POSTERS = ("new", "roulette")         # and "poster" is the movies the sign is naming
+SAYS = ("alert", "message", "poster")           # screens made of the sign's own words
 SECONDS = (10, 20, 30, 45, 60, 90, 120)
 ALSO = 600                            # and an alert that's only for the Pixoo, this often
 
@@ -60,7 +61,7 @@ def match(saved, card):
     if not (isinstance(got, list) and len(got) == 2 and isinstance(got[0], str)):
         return usual
     known = {k for k, _, _ in SCREENS if k != "photo"} | {""} | (
-        {"alert"} if card in ALERTS else {"message"} if card == "message" else set())
+        {"alert"} if card in ALERTS else {"message"} if card == "message" else {"poster"} if card in POSTERS else set())
     return [got[0] if got[0] in known else usual[0], got[1] if got[1] in SECONDS else usual[1]]
 
 
@@ -164,6 +165,8 @@ class Partner:
         if rank > TIMER and self.timer(ts):
             return True
         got = self._match(ts, can)
+        if got and got[2].startswith("roulette "):            # the next pick takes over from the last
+            return rank >= OUTAGE
         return bool(got and got[0] < min(rank, TIMER))
 
     def take(self, ts, can, worst=FILL):

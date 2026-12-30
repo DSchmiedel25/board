@@ -385,6 +385,8 @@ QUIET = {
     "warning": "Example. No weather warnings right now.",
     "watch": "Example. No watches or advisories right now.",
     "playing": "Example. Nothing is playing.",
+    "paused": "Example. Nothing is paused.",
+    "new": "Example. No movies added in the last day.",
     "stocks": "Example. No stock data yet.",
     "countdown": "Example. No countdowns yet.",
     "outage": "Example. Everything is up.",
@@ -404,6 +406,8 @@ def cards_now():
     now = dt.datetime.now().astimezone()
     sign, data = load(), ticker._file("signdata.json") or {}
     state = ticker.with_jellyfin(ticker._file("state.json") or {})
+    if (state.get("jellyfin") or {}).get("paused"):
+        state["jellyfin"]["rest"] = 1
     conf = ticker.settings(sign)
     animate, ink = conf["animate"], ticker.Ink(conf["colors"])
     real = {}
@@ -717,6 +721,25 @@ OWNER_SCRIPT = r"""
     if (on === "both") onPixoo(d, sign ? "On the Pixoo now, and the sign in about 15 seconds" : "On the Pixoo only. " + why); }));
   document.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () =>
     send({do: "show", card: b.dataset.show}, "On the sign in about 15 seconds")));
+  // Something to watch.
+  const film = document.getElementById("movies");
+  if (film){ const go = film.querySelector("button"), out = document.getElementById("picks"), {genre, user} = film.elements;
+    const add = (to, value, text) => to.append(new Option(text, value));
+    let have = false;
+    const fill = async () => { if (have) return; have = true;
+      try { const m = await (await fetch("/movies")).json(); if (m.error) throw m;
+        m.genres.forEach(g => add(genre, g, g)); m.users.forEach(u => add(user, u.id, u.name));
+        user.value = m.user; user.closest("label").hidden = m.users.length < 2; } catch (e) { have = false; } };
+    fill(); film.addEventListener("focusin", fill);
+    film.addEventListener("submit", async e => { e.preventDefault(); if (go.disabled) return;
+      const data = new URLSearchParams(new FormData(film)); go.disabled = true; go.textContent = "Picking";
+      try { const m = await (await fetch("/movies", {method: "POST", body: data})).json();
+        if (m.error) tell(m.error); else { tell(m.said); out.replaceChildren(...m.picks.map(p => {
+          const box = document.createElement("div"), title = document.createElement("b"), facts = document.createElement("small");
+          if (p.poster){ const img = new Image(); img.src = p.poster; img.alt = ""; box.append(img); }
+          title.textContent = p.title; facts.textContent = p.facts; box.append(title, facts); return box; })); have = true; } }
+      catch (e) { tell("Can't reach the Pi."); }
+      go.disabled = false; go.textContent = out.children.length ? "Pick 3 more" : "Pick 3"; }); }
   const live = new Sign(document.getElementById("live")), what = document.getElementById("what"),
         list = document.getElementById("timers"), rows = {};
   let ahead = 0;                                     // this phone's clock against the Pi's
@@ -961,6 +984,7 @@ button:not(:disabled):hover,a.btn:hover,.filebtn:hover,.chips label:hover span,s
 .pic:hover canvas,.pic:hover img,.shot img:hover{outline:2px solid var(--sodium);outline-offset:1px}
 .tabs button[aria-selected=false]:hover,summary:hover{color:var(--dust)}
 }
+.picks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.picks:not(:empty){margin-top:18px}.picks img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;margin-bottom:8px}.picks b{display:block;font-size:15px;line-height:1.25;overflow-wrap:anywhere}.picks small{color:var(--slate);font-size:14px}
 .dropping::after{content:"Drop to add it";position:fixed;inset:12px;z-index:9;display:grid;place-items:center;font-size:28px;font-weight:700;border:3px dashed var(--sodium);border-radius:20px;background:rgba(16,15,13,.88);pointer-events:none}
 </style></head><body data-pps="{{PPS}}">
 <h1>Displays</h1>
@@ -975,7 +999,7 @@ button:not(:disabled):hover,a.btn:hover,.filebtn:hover,.chips label:hover span,s
 <div class="pxnow"><img id="mirror" src="/frame.png" alt="What the Pixoo shows now"><div><h2>Pixoo</h2>{{PIN}}</div></div></section>
 <section><h2>Show something now</h2><select id="menu" aria-label="What to show">{{SHOWNOW}}</select>
 <div class="where"><button type="button" data-on="both">Both</button><button type="button" class="quiet" data-on="sign">Sign</button><button type="button" class="quiet" data-on="pixoo">Pixoo</button></div></section>
-<section><h2>Timer</h2><div id="timers"></div>
+{{MOVIES}}<section><h2>Timer</h2><div id="timers"></div>
 <div class="quick five">{{PRESETS}}</div>
 <details id="d_timer"><summary>Name it, or pick another time</summary>
 <label class="f" for="tname">Name (optional)</label>
@@ -1053,6 +1077,15 @@ button:not(:disabled):hover,a.btn:hover,.filebtn:hover,.chips label:hover span,s
 <nav class="tabs" role="tablist" aria-label="Sections"><button type="button" role="tab" id="tab_now" aria-controls="p_now" aria-selected="true" data-tab="now">Now</button><button type="button" role="tab" id="tab_modules" aria-controls="p_modules" aria-selected="false" data-tab="modules">Modules</button><button type="button" role="tab" id="tab_send" aria-controls="p_send" aria-selected="false" data-tab="send">Send</button><button type="button" role="tab" id="tab_settings" aria-controls="p_settings" aria-selected="false" data-tab="settings">Settings</button></nav>
 <p id="saved" role="status"></p>
 <script>{{SCRIPT}}{{OWNER}}{{PIXOOJS}}</script></body></html>"""
+
+MOVIES = """<section id="s_movies"><h2>Pick a movie</h2>
+<p class="hint">Three you haven't watched, here and on the displays.</p>
+<form id="movies"><fieldset><legend>How long have you got?</legend><div class="chips">%s</div></fieldset>
+<label class="pick"><span>Genre</span><select name="genre"><option value="">Any</option></select></label>
+<label class="pick" hidden><span>Unwatched by</span><select name="user"></select></label>
+<button>Pick 3</button></form><div class="picks" id="picks" role="status"></div></section>
+""" % "".join('<label><input type="radio" name="most" value="%d"%s><span>%s</span></label>' % (v, " checked" if not v else "", words)
+              for v, words in ((0, "Any"), (90, "1\u00bd hr"), (120, "2 hr"), (150, "2\u00bd hr")))
 
 SWATCH = {"white": "#fff", "red": "#f00", "orange": "#ff7a1a", "yellow": "#ffd21f",
           "green": "#0f0", "cyan": "#0ff", "blue": "#4a6bff", "purple": "#a64dff"}
@@ -1185,7 +1218,8 @@ def _settings(d, sides, pixoo_order):
 
     def goes_with(key):
         """What the Pixoo shows while the sign has this up, and for how long."""
-        own = [("alert", "The alert")] if key in together.ALERTS else [("message", "The message")] if key == "message" else []
+        own = [("alert", "The alert")] if key in together.ALERTS else [("message", "The message")] if key == "message" else [
+            ("poster", "The poster")] if key in together.POSTERS else []
         name = {**words, "message": "messages"}[key]
         return ('<div class="pair2"><span>Meanwhile, the Pixoo shows</span><div><select name="m_%s" aria-label="What the Pixoo shows with %s">%s</select>'
                 '<select name="ms_%s" aria-label="How long, for %s">%s</select></div></div>') % (
@@ -1196,7 +1230,8 @@ def _settings(d, sides, pixoo_order):
         """Everything about one of the sign's cards."""
         inside = (backon.line(key, words[key] + " on the sign", "c_" + key, conf["cards"][key], conf["back"].get(key))
             + needed.choice(key, needed.CARDS, conf["always"])
-            + slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10)
+            + ('<p class="hint">Stays up until you press play, or for 10 minutes.</p><input type="hidden" name="t_paused" value="%d">' % conf["secs"][key]
+               if key == "paused" else slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10))
             + '<p class="hint" id="l_%s" hidden></p>' % key
             + (select("p_" + key, "Long text", (("scroll", "Scrolls"), ("pages", "Pages")),
                       "pages" if conf["pages"][key] else "scroll") if key in conf["pages"] else "")
@@ -1362,7 +1397,7 @@ def page(err="", note="", pixoo=None):
                 0: "today", 1: "tomorrow"}.get(days, "%d days" % days)),
                 "remove", "Remove", c["name"])
     out = PAGE
-    pixoo = {**dict.fromkeys(("PI", "PIWELL", "DATAWELL", "NEWSHOTS", "GUESTSHOTS", "PIXOOORDER", "PIN", "PHOTOS", "HEALTH",
+    pixoo = {**dict.fromkeys(("PI", "PIWELL", "DATAWELL", "NEWSHOTS", "GUESTSHOTS", "PIXOOORDER", "PIN", "PHOTOS", "HEALTH", "MOVIES",
                               "PIXOOCSS", "PIXOOJS"), ""), **(pixoo or {"BRIGHT": bright()})}
     sides = pixoo.pop("SIDES", {})
     for key, value in (

@@ -45,7 +45,7 @@ NWS_CONTACT = "you@example.com"
 LIFX_IP = ""
 # How bright it gets, in percent: playing, and paused.
 # LIFX_BRIGHT = 5
-# LIFX_PAUSED = 2
+# LIFX_PAUSED = 5
 
 # Bluetooth LED sign, if you run ticker.py. Find the address with:
 #   bluetoothctl --timeout 30 scan on >/dev/null; bluetoothctl devices | grep SpotLED

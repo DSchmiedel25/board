@@ -16,6 +16,7 @@ for that reason — see COUNTS_TTL.
 
 import colorsys
 import io
+import math
 import time
 
 import requests
@@ -30,11 +31,11 @@ trouble = ""               # why the last look at what's playing failed, for the
 
 # ---------------------------------------------------------------- transport
 
-def _get(base, key, path, raw=False):
+def _get(base, key, path, raw=False, wait=TIMEOUT):
     r = requests.get(base.rstrip("/") + path,
                      # Jellyfin 12 turned the older X-Emby-Token off. This works on 10 too.
                      headers={"Authorization": 'MediaBrowser Token="%s"' % key},
-                     timeout=TIMEOUT)
+                     timeout=wait)
     r.raise_for_status()
     return r.content if raw else r.json()
 
@@ -243,6 +244,32 @@ def _pct(sess, item):
     return max(0, min(100, round(pos / total * 100)))
 
 
+def _left(sess, item):
+    """Minutes to go, or None if it doesn't say how long it is."""
+    total = item.get("RunTimeTicks") or 0
+    pos = (sess.get("PlayState") or {}).get("PositionTicks") or 0
+    return max(1, math.ceil((total - pos) / 6e8)) if total else None
+
+
+BREAK, LONGEST = 10, 600              # seconds paused before it's an intermission, and until it's just been left
+
+
+class Rest:
+    """Whether whatever is playing has been paused long enough to call it an
+    intermission. Jellyfin doesn't say since when, so this remembers."""
+
+    def __init__(self):
+        self.what, self.since = None, 0
+
+    def on(self, jf, ts):
+        """When it was paused, or None."""
+        jf = jf or {}
+        what = (jf.get("title"), jf.get("sub")) if jf.get("playing") and jf.get("paused") and jf.get("video", True) else None
+        if what != self.what or ts < self.since:
+            self.what, self.since = what, ts
+        return self.since if what and BREAK <= ts - self.since < LONGEST else None
+
+
 def _one(s):
     """Flatten a single session into the shape the screens read."""
     item = s.get("NowPlayingItem") or {}
@@ -306,8 +333,9 @@ def build(sess_list, count_doc, user=None, device=None):
                   sorted(playing, key=lambda s: (s.get("UserName") or "").lower())]
 
     # With several streams up, show the one furthest from finishing. A show
-    # with four minutes left is the least useful thing to put on a wall.
-    playing.sort(key=lambda s: _pct(s, s["NowPlayingItem"]) or 0)
+    # with four minutes left is the least useful thing to put on a wall, and one
+    # that's paused is less so.
+    playing.sort(key=lambda s: (bool((s.get("PlayState") or {}).get("IsPaused")), _pct(s, s["NowPlayingItem"]) or 0))
     s = playing[0]
     item = s["NowPlayingItem"]
 
@@ -332,6 +360,8 @@ def build(sess_list, count_doc, user=None, device=None):
         "user": s.get("UserName", ""),
         "paused": bool((s.get("PlayState") or {}).get("IsPaused")),
         "pct": _pct(s, item),
+        "left": _left(s, item),
+        "video": item.get("MediaType") != "Audio" and item.get("Type") != "Audio",
         "art_id": art,
         "transcoding": "transcode" in method.lower(),
     })

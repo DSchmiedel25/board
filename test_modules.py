@@ -91,7 +91,7 @@ class Modules(unittest.TestCase):
         self.assertEqual(len(modules.in_order(cards + ["pihole"], [])), len(modules.MODULES))
 
     def test_pictures(self):
-        every = set(control.KEYS) | {"alert", "message"}
+        every = set(control.KEYS) | {"alert", "message", "poster"}
         got = json.loads(control.pixoo_looks())
         self.assertEqual(set(got), every)
         self.assertTrue(got["weather"]["sample"] and got["services"]["sample"] and got["message"]["sample"])

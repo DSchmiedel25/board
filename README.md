@@ -340,6 +340,10 @@ only counted. The first look just learns what's there, in `library.json`.
 
 "Pick a movie" on the Now tab finds three unwatched ones that fit, and takes both displays through them for two minutes.
 
+Snow or ice is on the sign up to 18 hours ahead: a fifth of an inch, any freezing rain, or a 50% chance of a
+couple of hours of it. "Rain or snow soon" takes over for the last hour. Rain waits for morning if it's night;
+snow and ice don't.
+
 "Look up tonight" needs under 45% cloud. The space station counts if it gets 35 degrees up, 12 minutes ahead;
 the rest show from 4 PM on the night. Its orbit is fetched once a day from CelesTrak, the aurora outlook every
 three hours from NOAA, and both are kept in `sky.json`. Everything else is worked out here from `LAT` and `LON`.

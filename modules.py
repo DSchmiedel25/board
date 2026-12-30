@@ -17,6 +17,7 @@ import together
 MODULES = [
     ("weather", "Weather", ("now", "weather", "weather 2", "freeze"), "weather"),
     ("alerts", "Weather alerts", together.ALERTS, "alert"),
+    ("snow", "Snow or ice later", ("snow",), "snow"),
     ("air", "Air quality", ("air",), "air"),
     ("sky", "Look up tonight", ("sky",), "sky"),
     ("sunset", "Golden hour", ("sunset",), "sunset"),

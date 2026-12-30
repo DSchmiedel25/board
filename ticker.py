@@ -83,6 +83,10 @@ URGENT = ("warning", "outage", "air", "power", "pi", "sunset", "snap", "sky", "s
           "update")                   # worst first, and what's only there for a moment before what can wait
 BACK_FOR = 120                        # seconds to say something is back up
 DAYTIME = ("soon", "chore", "pi", "holiday", "power", "new", "air", "snap", "update")       # these can wait for morning
+# While one of these lasts it breaks through again whenever it has been out of
+# sight this many minutes, whatever else is going on.
+AGAIN = {"warning": 2, **dict.fromkeys(("soon", "watch", "power", "snow", "outage"), 5), **dict.fromkeys(("freeze", "air", "pi"), 15)}
+AGAIN_AT_NIGHT = {"warning": 10}
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
 DIM = 5                               # % brightness and under: small red letters
 SEND_TIME = 3                         # seconds before the sign starts showing it
@@ -652,9 +656,9 @@ def halves(state, forecast, alerts, now, sign=None, stocks=None, home=None):
 def cards(*args, conf=None, **kw):
     """The ones that are switched on, two to a screen where they may share."""
     conf = conf or settings(kw.get("sign"))
-    state, now = args[0], args[3]
+    state, week, now = args[0], args[1], args[3]
     deck = [c for c in all_cards(*args, **kw) if conf["cards"].get(base(c[0]), True)
-            and (c[0] in conf.get("always", []) or needed.card(c[0], state, now))]
+            and (base(c[0]) in conf.get("always", []) or needed.card(c[0], state, now, week, kw.get("sign")))]
     share = conf.get("split") or {}
     if not any(share.values()):
         return deck
@@ -713,6 +717,7 @@ class Director:
         self.clock_at = None          # when the clock last came back
         self.news, self.until = None, None
         self.waiting = {}             # card name -> news held up by something worse
+        self.last = {}                # card name -> when it was last up, or turned up
         self.said = {}                # message -> when it last went up
         self.saying, self.quiet = None, 0     # (sender, when each was sent) up now, or when one last was
         self.resting = None           # since when there's been an intermission
@@ -724,6 +729,20 @@ class Director:
         name, parts, began = self.card
         return (ts - began < max(conf["secs"][base(name)], least(parts, conf)) - 1
                 and name in {c[0] for c in deck})
+
+    def _again(self, ts, deck, night):
+        """What matters and hasn't been up for a while goes back in line. Short
+        of a severe one, it lets a message finish."""
+        self.last = {name: self.last.get(name, ts) for name, _, _ in deck}
+        for name, parts, news in deck:
+            every = AGAIN_AT_NIGHT if night else AGAIN
+            gaps = [every[k] for k in map(base, name.split("+")) if k in every]
+            if not gaps or news == () or name == "outage" and news and news[0] is True:      # all's well
+                continue
+            if self.saying and base(name) != "warning":
+                continue
+            if ts - self.last[name] >= min(gaps) * 60:
+                self.waiting.setdefault(name, parts)
 
     def _next_news(self, now, present, conf):
         """Put up the worst of what's new. Something worse cuts in; the rest
@@ -789,18 +808,22 @@ class Director:
             if self.back != back["at"]:
                 self.back, self.quiet = back["at"], now.timestamp()
                 self.card = self.saying = self.news = self.until = None
-                self.waiting = {}
+                self.waiting, self.last = {}, {}
 
         first_look = not self.seen
+        once = lambda name: base(name) in needed.ONCE and base(name) not in conf.get("always", [])
         for name, parts, news in deck:
             if news is None or self.seen.get(name) == news:
                 continue
-            self.seen[name] = news
             if base(name) in DAYTIME and night and not (name == "soon" and news in ("SNOW", "ICE")):
+                if not once(name):        # else it's still to come in the morning
+                    self.seen[name] = news
                 continue
+            self.seen[name] = news
             if name == "outage" or not first_look:
                 self.waiting[name] = parts
         present = {name for name, _, _ in deck}
+        self._again(now.timestamp(), deck, night)
         self._next_news(now, present, conf)
         # Forget what ended, so it counts as news if it comes back.
         self.seen = {k: v for k, v in self.seen.items() if k in present or k == ""}
@@ -813,6 +836,7 @@ class Director:
 
         if self.until and now < self.until and self.news[0] in present:
             self.card, self.clock_at = None, now.timestamp()
+            self.last[self.news[0]] = now.timestamp()
             return ("news", self.news[0], self.until), self.news[1], False
 
         ts = now.timestamp()
@@ -833,9 +857,11 @@ class Director:
             return ("card", "paused", self.resting), rest, False
         if night:                         # only what somebody is watching
             deck = [c for c in deck if c[0] == "playing"]
+        deck = [c for c in deck if not once(c[0])]
         if self.card:
             name, parts, began = self.card
             if self._card_busy(ts, conf, deck):
+                self.last[name] = ts
                 return ("card", name, began), parts, False
             self.card, self.clock_at = None, ts
         if self.clock_at is None:
@@ -857,6 +883,7 @@ class Director:
             self.place = place(card)
         self.turn += 1
         self.card = (card[0], card[1], ts)
+        self.last[card[0]] = ts
         return ("card", card[0], ts), card[1], False
 
 

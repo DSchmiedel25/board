@@ -259,7 +259,9 @@ class Together(unittest.TestCase):
         self.assertEqual(got[got.index("alert") + 1], "photo")
 
     def test_quiet_unless_it_matters(self):
-        self.assertEqual(set(self.names(400, [], always=[])), {"weather", "photo"})
+        self.assertEqual(set(self.names(400, [], always=[])), {"photo"})
+        self.assertEqual(set(self.names(400, [], always=["weather"])), {"weather", "photo"})
+        self.assertEqual(set(self.names(100, [], always=[], photos=[])), {"weather"})   # rather than something old
         got = self.names(120, [(0, {}), (10, {"cards": ["outage"], "id": "2"})], always=[])
         self.assertIn("services", got)                                        # but the sign can still bring it up
 

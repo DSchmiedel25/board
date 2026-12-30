@@ -63,7 +63,7 @@ FORECAST = {"daily": {
     "temperature_2m_max": [31.4, 28.6, 25, 30, 41, 33, 36],
     "temperature_2m_min": [20, 15, -4.2, 18, 33, 27, 29],
     "precipitation_probability_max": [10, 80, 0, 5, 65, 40, 20]}}
-ALL = {**ticker.settings(None), "always": ["pihole"], "cards": {k: True for k, _, _ in ticker.CARDS}}
+ALL = {**ticker.settings(None), "always": [k for k, _, _ in ticker.CARDS], "cards": {k: True for k, _, _ in ticker.CARDS}}
 SHOW = {"playing": True, "paused": False, "title": "Severance", "sub": "S2E4",
         "streams": 2}
 test_quiet.on()
@@ -381,7 +381,7 @@ class Settings(Base):
         self.assertEqual(signlink.rgb_of("#ff69b4"), (255, 105, 180))
 
     def test_switched_off_cards_stay_off(self):
-        on = {"cards": {**{k: False for k, _, _ in ticker.CARDS}, "countdown": True}}
+        on = {"cards": {**{k: False for k, _, _ in ticker.CARDS}, "countdown": True}, "always": ["countdown"]}
         sign = {"countdowns": [{"name": "A", "date": "2027-01-01"}, {"name": "B", "date": "2027-02-01"}]}
         names = [c[0] for c in ticker.cards(state(jellyfin=SHOW), FORECAST, None, NOW,
                                             conf=on, sign=sign)]
@@ -404,7 +404,7 @@ class Settings(Base):
     def test_each_card_has_its_own_time(self):
         on = {k: k in ("weather", "weather 2") for k, _, _ in ticker.CARDS}
         conf = {**ticker.settings({"settings": {"clock": 30, "secs": {"weather": 90, "weather 2": 10}}}),
-                "cards": on}
+                "cards": on, "always": ["weather", "weather 2"]}
         self.assertEqual(self.watch(ticker.Director(), self.NOON, 200, conf),
                          [("clock", 30), ("weather", 90), ("clock", 30), ("weather 2", 10),
                           ("clock", 30), ("weather", 10)])
@@ -1320,9 +1320,10 @@ class Moving(Base):
             self.assertEqual(at(80, warn, film), "playing")       # then it gets its turn
             self.assertEqual(at(90, warn, film, watch), "watch 1")
             self.assertEqual(at(100, warn, film, watch, down), "outage")
-            self.assertEqual(at(170, warn, film, watch, down), "watch 1")
-            self.assertEqual(at(180, warn, film, watch, card("outage", ("PLEX", "KUMA"))), "outage")
-            self.assertEqual(at(190, warn, film), "playing")      # what ended isn't shown late
+            self.assertEqual(at(160, warn, film, watch, down), "watch 1")
+            self.assertEqual(at(170, warn, film, watch, card("outage", ("PLEX", "KUMA"))), "outage")
+            self.assertEqual(at(175, warn, film), "playing")      # what ended isn't shown late
+            self.assertEqual(at(180, warn, film), "warning" if hour == 12 else "playing")   # it's been two minutes
 
     def test_every_card_gets_a_turn(self):
         d, noon = ticker.Director(), dt.datetime(2026, 12, 21, 12).astimezone()

@@ -59,7 +59,7 @@ def storm(said):
                 px.bolt(s, 34, 27, .9, (255, 226, 120))
             s.pill(0, 39, 64, 64, (6, 10, 24, 120), 0)
         name = {"STORMS": "Storms", "SNOW": "Snow", "ICE": "Ice"}.get(said.get("word"), "Rain")
-        frames.append(_words(img, name, "in %d min" % said["mins"] if said.get("mins") else "on the way"))
+        frames.append(_words(img, said.get("top") or name, said.get("low") or ("in %d min" % said["mins"] if said.get("mins") else "on the way")))
     return frames, MS
 
 

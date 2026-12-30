@@ -63,7 +63,7 @@ FORECAST_URL = (
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
     "precipitation_probability_max"
     "&minutely_15=precipitation,weather_code&forecast_minutely_15=12"
-    "&hourly=temperature_2m,cloud_cover&forecast_hours=20"
+    "&hourly=temperature_2m,cloud_cover,snowfall,weather_code,precipitation_probability&forecast_hours=27"
     "&temperature_unit=fahrenheit&timezone=auto&forecast_days=7"
 )
 # What could bring power lines down, and the last day's rain. On its own, so a
@@ -79,7 +79,7 @@ OUTLOOK_URL = (
 TICK = 10                             # seconds between looks
 SUNSET_FOR = 60                       # seconds of golden hour. It's a short one
 SNAP_FOR = 180                        # how long a guest's photo is just in
-URGENT = ("warning", "outage", "air", "power", "pi", "sunset", "snap", "sky", "chore", "soon", "watch", "holiday", "playing", "new",
+URGENT = ("warning", "outage", "air", "power", "pi", "sunset", "snap", "sky", "snow", "chore", "soon", "watch", "holiday", "playing", "new",
           "update")                   # worst first, and what's only there for a moment before what can wait
 BACK_FOR = 120                        # seconds to say something is back up
 DAYTIME = ("soon", "chore", "pi", "holiday", "power", "new", "air", "snap", "update")       # these can wait for morning
@@ -117,7 +117,7 @@ SLOTS = {
     "now.temp": ("Temperature", None), "now.text": ("Feels like, wind", "white"),
     "weather.day": ("Days", "white"), "weather.high": ("Highs", HOT),
     "weather.low": ("Lows", COLD),
-    "soon.text": ("Minutes", None), "freeze.text": ("Low", ICY),
+    "soon.text": ("Minutes", None), "snow.text": ("Words", None), "freeze.text": ("Low", ICY),
     "warning.text": ("Alert", None), "watch.text": ("Words", "yellow"),
     "playing.label": ("Label", None), "playing.title": ("Title", None),
     "playing.sub": ("Episode or year", None),
@@ -415,6 +415,18 @@ def soon_parts(forecast, now, ink=INK):
     return signrain.soon_parts(*got, ink("soon.text", usual))
 
 
+SNOW_EXAMPLE = {"word": "SNOW", "at": dt.datetime(2026, 12, 30, 1), "cm": 4}
+
+
+def snow_parts(forecast, now, ink=INK):
+    """(what it says, what makes it news). Not once it's an hour off: "soon" has it then."""
+    got = None if signrain.coming(forecast, now, sky) else signrain.ahead(forecast, now)
+    if not got:
+        return [], None
+    color = ink("snow.text", ICY if got["word"] == "ICE" else "white")
+    return signrain.ahead_parts(got, color, color), got["word"]
+
+
 def sunset_parts():
     """A minute of amber giving way to indigo, in eight steps."""
     stops = [signlink.rgb_of(c) for c in ("#ffc040", "#ff7a18", "#e0305a", "#7a28a0", "#281478")]
@@ -462,6 +474,7 @@ CARDS = [
     ("weather", "3-day forecast", True),
     ("weather 2", "The 3 days after that", False),
     ("soon", "Rain or snow soon", True),
+    ("snow", "Snow or ice later", True),
     ("freeze", "Freeze tonight", True),
     ("warning", "Weather warnings", True),
     ("watch", "Watches and advisories", True),
@@ -579,7 +592,8 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, home=None):
         ("warning", warn, tuple(a[0] for a in _alerts(alerts, now) if not _minor(a[0]))[:3]),
         *watch_cards(alerts, now, ink),
         ("power", signpower.parts(danger, now, ink), danger and (danger["level"], danger["start"].date().isoformat())),
-        ("soon", soon_parts(forecast, now, ink), "soon"),
+        ("soon", soon_parts(forecast, now, ink), (signrain.coming(forecast, now, sky) or "?")[0]),
+        ("snow", *snow_parts(forecast, now, ink)),
         ("freeze", freeze_parts(forecast, now, ink), None),
         ("now", now_parts(state.get("weather"), now, ink), None),
         ("playing", playing_parts(state.get("jellyfin"), ink),
@@ -661,6 +675,7 @@ def samples(now, ink=INK):
         "now": now_parts({"temp": 34, "feels": 27, "wind": 12, "wind_dir": 225, "code": 73, "high": 38, "low": 21}, now, ink),
         "weather": week[0], "weather 2": week[1] or week[0],
         "soon": signrain.soon_parts("RAIN", 20, ink("soon.text", COLD)),
+        "snow": signrain.ahead_parts(SNOW_EXAMPLE, ink("snow.text", "white"), "white"),
         "freeze": signrain.freeze_parts(28, ink("freeze.text")),
         "watch": watch_parts("WINTER STORM WATCH", now + dt.timedelta(hours=30), now, ink),
         "warning": [(ink("warning.text", "red"), "WINTER STORM WARNING    ")],
@@ -781,7 +796,7 @@ class Director:
             if news is None or self.seen.get(name) == news:
                 continue
             self.seen[name] = news
-            if base(name) in DAYTIME and night:
+            if base(name) in DAYTIME and night and not (name == "soon" and news in ("SNOW", "ICE")):
                 continue
             if name == "outage" or not first_look:
                 self.waiting[name] = parts
@@ -881,7 +896,8 @@ def _save(name, doc):
 class Now:
     """Everything the loop needs for one decision."""
 
-    def __init__(self, clock, deck, sign, conf, show, alerts=None, new=(), home=None, soon=None):
+    def __init__(self, clock, deck, sign, conf, show, alerts=None, new=(), home=None, soon=None, snow=None):
+        self.snow = snow
         self.home, self.soon = home or {}, soon       # what's behind the cards the Pixoo draws its own way
         self.new = new                    # movies
         self.alerts = deck if alerts is None else alerts         # as they are before any share a screen
@@ -1021,7 +1037,7 @@ class Sources:
             show = None
         return Now(face(state, now, Ink(conf["colors"]), signholiday.today(now, conf["sign_days"])), cards(*args, conf=conf, **kw), sign, conf, show,
                    [c for c in all_cards(*args, **kw) if base(c[0]) in together.ALERTS], kw["home"]["new"],
-                   kw["home"], signrain.coming(self.forecast, now, sky))
+                   kw["home"], signrain.coming(self.forecast, now, sky), signrain.ahead(self.forecast, now))
 
 
 def jellyfin_version():
@@ -1225,6 +1241,9 @@ def scene(card, n, ts):
     if card == "soon":
         soon = soon or (n.show and ("RAIN", 20))
         return [{"scene": "storm", "word": soon[0], "mins": soon[1]}] if soon else None
+    if card == "snow":
+        top, low = signrain.ahead_lines(n.snow or SNOW_EXAMPLE)
+        return [{"scene": "storm", "word": (n.snow or SNOW_EXAMPLE)["word"], "top": top.replace(" AT", "").capitalize(), "low": low.capitalize()}]
     if card == "sky":
         got = home.get("sky") or {**skywatch.EXAMPLE, "at": ts + 600}
         top, low = skywatch.lines(got)

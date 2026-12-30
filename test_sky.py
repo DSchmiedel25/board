@@ -19,6 +19,7 @@ import pixooscenes
 import signair
 import signlink
 import signpage
+import signrain
 import skywatch
 import sundown
 import test_quiet
@@ -203,6 +204,65 @@ class Around(unittest.TestCase):
                 got = pixooscenes.draw(said)
                 frames = got[0] if isinstance(got, tuple) else [got]
                 self.assertTrue(len(frames) <= 60 and all(f.size == (64, 64) and f.mode == "RGB" for f in frames), name)
+
+
+class SnowAhead(unittest.TestCase):
+    """The night of Dec 29, 2026: a 50% chance of an inch after 1 AM, and the sign said nothing."""
+
+    NOW = dt.datetime(2026, 12, 29, 17, 20)
+
+    def doc(self, rows, now=None):
+        """rows is {hours from now: (cm, code, chance)}."""
+        top = (now or self.NOW).replace(minute=0)
+        hours = [rows.get(i, (0, 3, 10)) for i in range(27)]
+        return {"hourly": {"time": [(top + dt.timedelta(hours=i)).isoformat(timespec="minutes") for i in range(27)],
+                           **{k: [h[n] for h in hours] for n, k in enumerate(("snowfall", "weather_code", "precipitation_probability"))}}}
+
+    def lines(self, rows, now=None):
+        got = signrain.ahead(self.doc(rows, now), now or self.NOW)
+        return got and signrain.ahead_lines(got)
+
+    def test_that_night(self):
+        night = {h: (.3, 71, 55) for h in range(9, 16)}                       # from 1 AM
+        self.assertEqual(self.lines(night), ("SNOW AT 1 AM", "ABOUT AN INCH"))
+        self.assertEqual(self.lines({9: (.05, 71, 55), 10: (.1, 71, 60)}), ("SNOW AT 1 AM", "UNDER AN INCH"))        # little, but likely
+        self.assertIsNone(self.lines({9: (.05, 71, 30), 10: (.1, 71, 30)}))
+        self.assertIsNone(self.lines({9: (.2, 71, 90)}))                      # one stray flurry
+        self.assertIsNone(self.lines({h: (1, 73, 90) for h in range(21, 26)}))           # tomorrow afternoon can wait
+        self.assertIsNone(self.lines({}))
+
+    def test_the_rest(self):
+        self.assertEqual(self.lines({h: (2, 75, 95) for h in range(3, 12)}), ("SNOW AT 7 PM", "5-9 INCHES"))
+        self.assertEqual(self.lines({6: (0, 66, 40)}), ("ICE AT 10 PM", "SLICK ROADS"))
+        self.assertEqual(self.lines({h: (1, 73, 95) for h in range(1, 6)}), ("MORE SNOW", "1-3 INCHES"))              # it's started
+        self.assertIsNone(self.lines({1: (.6, 73, 95)}))                      # and nearly done
+        # Two spells a long way apart are two.
+        self.assertEqual(self.lines({4: (.6, 71, 80), 5: (.6, 71, 80), 14: (5, 75, 80)}), ("SNOW AT 8 PM", "UNDER AN INCH"))
+        for bad in (None, {}, {"hourly": {}}, {"hourly": {"time": ["2026-12-29T20:00"], "snowfall": [None], "weather_code": [71]}}):
+            self.assertIsNone(signrain.ahead(bad, self.NOW))
+        for cm in (0, 1, 2.5, 5, 40, 100):
+            for word in ("SNOW", "ICE"):
+                for at in (None, dt.datetime(2026, 12, 30, 12)):
+                    parts = signrain.ahead_parts({"word": word, "at": at, "cm": cm}, "white", "white")
+                    self.assertEqual(len(signlink.arrange(parts)[0]), 96)
+
+    def test_it_speaks_up_even_at_night(self):
+        conf = ticker.settings({"settings": {"from": "22:00", "to": "07:00"}})
+        for hour, card, news, want in ((23, "snow", "SNOW", "news"), (2, "soon", "SNOW", "news"), (2, "soon", "ICE", "news"), (2, "soon", "RAIN", "clock"), (18, "soon", "RAIN", "news")):
+            d, now = ticker.Director(), AT(2026, 12, 30, hour)
+            d.pick(now, [("white", "1:00")], [], (), conf, None)
+            got = d.pick(now + dt.timedelta(seconds=10), [("white", "1:00")], [(card, [("white", "X    ")], news)], (), conf, None)
+            self.assertEqual(got[0][0], want, (hour, card, news))
+
+    def test_the_whole_way_through(self):
+        doc = self.doc({h: (.3, 71, 55) for h in range(9, 16)})
+        now = self.NOW.replace(tzinfo=ZONE)
+        deck = {c[0]: c for c in ticker.all_cards({}, doc, None, now)}
+        self.assertEqual((deck["snow"][2], "SNOW AT 1 AM" in deck["snow"][1][0][1]), ("SNOW", True))
+        n = ticker.Now([], [], {}, ticker.settings(None), None, home={}, snow=signrain.ahead(doc, now))
+        said = ticker.companion(("news", "snow", 1), n, now.timestamp())["words"]["snow"][0]
+        self.assertEqual((said["top"], said["low"]), ("Snow 1 am", "About an inch"))
+        self.assertEqual(len(pixooscenes.draw(said)[0]), pixooscenes.FRAMES)
 
 
 class Snap(unittest.TestCase):

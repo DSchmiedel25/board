@@ -384,6 +384,7 @@ QUIET = {
     "weather": "Example. The forecast hasn't loaded yet.",
     "weather 2": "Example. The forecast hasn't loaded yet.",
     "soon": "Example. Nothing starting within the hour.",
+    "snow": "Example. No snow or ice in the next 18 hours.",
     "freeze": "Example. Shows from 2 PM when a mild day turns freezing.",
     "warning": "Example. No weather warnings right now.",
     "watch": "Example. No watches or advisories right now.",

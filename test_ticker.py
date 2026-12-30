@@ -320,7 +320,7 @@ class Settings(Base):
     def test_defaults_and_nonsense(self):
         s = ticker.settings(None)
         self.assertEqual([k for k, on in s["cards"].items() if on],
-                         ["now", "weather", "soon", "freeze", "warning", "watch", "air", "sky", "sunset", "power", "playing", "paused", "new", "stocks", "countdown", "outage",
+                         ["now", "weather", "soon", "snow", "freeze", "warning", "watch", "air", "sky", "sunset", "power", "playing", "paused", "new", "stocks", "countdown", "outage",
                           "bathroom", "chore", "pi", "holiday", "snap", "update"])
         bad = ticker.settings({"settings": {"day": 900, "night": "x", "clock": 0, "cards": None,
                                             "secs": {"now": 9999, "stocks": "x"}}})
@@ -1029,15 +1029,16 @@ class Rain(Base):
         self.assertIsNone(low([45, 30], 52, hour=9))
         self.assertPicture(signrain.freeze_parts(-12, "cyan").columns)
 
-    def test_interrupts_once_but_not_at_night(self):
+    def test_rain_waits_for_morning_and_snow_doesnt(self):
         doc = self.doc([0, 0, 1, 1])
         parts = {n: (p, news) for n, p, news in ticker.cards(state(), doc, None, self.NOON, conf=ALL)}
         self.assertEqual(text(parts["soon"][0]), "SNOW IN 25 MIN    ")
         conf = ticker.settings(None)
-        for hour, want in ((12, "news"), (2, "clock")):
+        self.assertEqual(parts["soon"][1], "SNOW")
+        for hour, word, want in ((12, "SNOW", "news"), (2, "SNOW", "news"), (12, "RAIN", "news"), (2, "RAIN", "clock")):
             d, now = ticker.Director(), self.NOON.replace(hour=hour)
             d.pick(now, [("white", "x")], [], conf=conf)
-            got = d.pick(now, [("white", "x")], [("soon", *parts["soon"])], conf=conf)
+            got = d.pick(now, [("white", "x")], [("soon", parts["soon"][0], word)], conf=conf)
             self.assertEqual(got[0][0], want)
 
 

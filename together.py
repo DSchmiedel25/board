@@ -47,11 +47,11 @@ USUAL = {"warning": ["alert", 60], "outage": ["services", 30],
          "playing": ["jellyfin", 20], "paused": ["jellyfin", 30], "new": ["poster", 30], "roulette": ["poster", 30],
          "chore": ["agenda", 30], "pi": ["pi", 30], "holiday": ["holiday", 30],
          "power": ["power", 30], "pihole": ["pihole", 20], "bathroom": ["bathroom", 20],
-         "sky": ["sky", 60], "sunset": ["sunset", 60], "snap": ["snap", 60], "air": ["air", 30], "update": ["update", 20],
+         "sky": ["sky", 60], "sunset": ["sunset", 60], "snap": ["snap", 60], "snow": ["snow", 30], "air": ["air", 30], "update": ["update", 20],
          "message": ["message", 30]}
 ALERTS = ("warning", "watch", "soon")
 POSTERS = ("new", "roulette")         # and "poster" is the movies the sign is naming
-SCENES = ("sky", "sunset", "snap", "air", "update")            # these each have a picture of their own
+SCENES = ("snow", "sky", "sunset", "snap", "air", "update")            # these each have a picture of their own
 SAYS = ("alert", "message", "poster") + SCENES  # screens made of the sign's own words
 SECONDS = (10, 20, 30, 45, 60, 90, 120)
 ALSO = 600                            # and an alert that's only for the Pixoo, this often

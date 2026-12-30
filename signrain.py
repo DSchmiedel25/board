@@ -1,15 +1,23 @@
 """
-signrain.py — rain or snow about to start, and a freeze on the way, from the
-15-minute part of the Open-Meteo forecast.
+signrain.py — rain or snow about to start, snow or ice later on, and a freeze on
+the way, from the Open-Meteo forecast.
 """
 
 import datetime as dt
+import math
 
 import signlink
 import signsky
 
 SOON = 60                             # minutes ahead worth mentioning
 WET = 0.1                             # mm in 15 minutes; less is a stray drop
+AHEAD = 18                            # hours ahead that snow or ice is worth knowing about
+FLURRY = 0.1                          # cm in an hour; less isn't snow
+ENOUGH = 0.5                          # cm in all, about a fifth of an inch: roads get slick
+LIKELY = 50                           # % chance that makes it worth saying however little it is
+GAP = 3                               # hours it can let up and still be the same snow
+ICY = (56, 57, 66, 67)                # the forecast's numbers for freezing rain and drizzle
+SNOWY = (71, 73, 75, 77, 85, 86)
 FREEZE_FROM = 14                      # 2 PM: "tonight" means something
 MILD = 40                             # a freeze after a day this warm is news
 
@@ -36,6 +44,62 @@ def coming(doc, now, sky):
             _, word, wet = sky(code)
             return (word if wet else "RAIN"), max(5, 5 * round(minutes / 5))
     return None
+
+
+def ahead(doc, now):
+    """Snow or ice on the way, before the sign would say it's about to start:
+    {"word", "at": when it starts, or None if it has, "cm"}, or None. Each row
+    covers the hour before its time."""
+    now = now.replace(tzinfo=None)
+    rows = [r for r in _rows(doc, "hourly", "snowfall", "weather_code") if now < r[0] <= now + dt.timedelta(hours=AHEAD + 8)]
+    chance = dict(_rows(doc, "hourly", "precipitation_probability"))
+    spell = []
+    for when, cm, code in rows:
+        if cm >= FLURRY or code in ICY or code in SNOWY:
+            if spell and when - spell[-1][0] > dt.timedelta(hours=GAP):
+                break
+            spell.append((when, cm, code))
+    if not spell or spell[0][0] - dt.timedelta(hours=1) > now + dt.timedelta(hours=AHEAD):
+        return None
+    cm = sum(r[1] for r in spell)
+    ice = sum(r[2] in ICY for r in spell)
+    sure = len(spell) > 1 and max(chance.get(r[0]) or 0 for r in spell) >= LIKELY
+    if not ice and cm < ENOUGH and not sure:
+        return None
+    at = spell[0][0] - dt.timedelta(hours=1)
+    under_way = at <= now
+    if under_way and cm < 2 * ENOUGH:     # nearly done
+        return None
+    return {"word": "SNOW" if cm >= ENOUGH or not ice else "ICE", "at": None if under_way else at, "cm": cm}
+
+
+def inches(cm):
+    """"1-2 INCHES". A forecast isn't surer than that."""
+    much = cm / 2.54
+    if much < .75:
+        return "UNDER AN INCH"
+    if much < 1.4:
+        return "ABOUT AN INCH"
+    low, high = max(1, int(much * .8)), math.ceil(much * 1.2)
+    return "%d-%d INCHES" % (low, high)
+
+
+def clock(at):
+    return "%d %s" % (at.hour % 12 or 12, "AM" if at.hour < 12 else "PM")
+
+
+def ahead_lines(got):
+    ice = got["word"] == "ICE"
+    top = "%s AT %s" % (got["word"], clock(got["at"])) if got["at"] else "MORE " + got["word"]
+    return top, "SLICK ROADS" if ice else inches(got["cm"])
+
+
+def ahead_parts(got, color, plain):
+    if not got:
+        return []
+    top, low = ahead_lines(got)
+    columns = signsky.small("SNOW") + signlink.blank(4) + signlink.ink(signlink.two_lines(top, low), signlink.rgb_of(color))
+    return signlink.Picture([(color, top + "    "), (plain, low + "    ")], signlink.centered(columns))
 
 
 def freezing(doc, now):

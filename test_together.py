@@ -88,8 +88,9 @@ class Together(unittest.TestCase):
                     patch.object(board, "alert_picture", draw("alert")), \
                     patch.object(board, "message_picture", draw("message")), \
                     patch.object(board, "timer_picture", draw("timer")), \
+                    patch.object(board, "poster_picture", draw("poster")), \
                     patch.object(board, "fetch", lambda: (dirt or {}, {}, wx, {})), \
-                    patch.object(board, "fetch_jellyfin", lambda: bath or {}), \
+                    patch.object(board, "fetch_jellyfin", lambda: {**(bath(clock.now - T0) if callable(bath) else bath or {})}), \
                     patch.object(board, "settings", lambda: cfg), patch.object(board, "mirror"), \
                     patch.object(board, "photo_list", lambda: list(photos)), \
                     patch.object(needed, "screen", needed.screen if always is not None else lambda *a: True), \
@@ -304,7 +305,7 @@ class Together(unittest.TestCase):
         self.assertEqual(say("news", "warning", now)["words"], {"warning": ["HIGH WIND WARNING"]})
         json.dumps(say("news", "warning", now))
         for card in together.USUAL:
-            self.assertIn(card, {"message", *(k for k, _, _ in ticker.CARDS)})
+            self.assertIn(card, {"message", "roulette", *(k for k, _, _ in ticker.CARDS)})
         self.assertEqual(say("news", "warning", now)["match"], {"warning": ["alert", 60]})
         for odd in (None, 5, {"now": "x"}, {"now": ["rm -rf", 3]}, {"now": [None, 20]}, {"now": ["alert", 20]}):
             self.assertEqual(ticker.settings({"settings": {"match": odd}})["match"]["now"], ["weather", 20])
@@ -377,7 +378,7 @@ class Together(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             def say(i, card):
                 with open(os.path.join(d, together.FILE), "w") as f:
-                    json.dump({"at": clock.now, "mode": "mix", "cards": [card], "id": str(i), "words": {card: [{"text": "HI " * 30, "color": "red", "who": "Sam"}] if card == "message" else ["TORNADO WARNING", "FLOOD WATCH THU 1AM"]},
+                    json.dump({"at": clock.now, "mode": "mix", "cards": [card], "id": str(i), "words": {card: [{"text": "HI " * 30, "color": "red", "who": "Sam"}] if card == "message" else [{"id": "", "title": "Heat"}] if card in together.POSTERS else ["TORNADO WARNING", "FLOOD WATCH THU 1AM"]},
                                "timer": {"name": "EGGS", "secs": 60, "ends": T0 + 390} if i > 11 else None,
                                "match": {card: together.USUAL[card]}}, f)
             clock.events = [(T0 + 30 * i, lambda i=i, c=c: say(i, c)) for i, c in enumerate(together.USUAL)]

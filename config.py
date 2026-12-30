@@ -103,7 +103,7 @@ LIFX_USER = None                      # only mirror this Jellyfin user
 LIFX_DEVICE = None                    # bulb label, if more than one answers
 LIFX_AUTO_POWER = True                # turn the bulb on when playback starts
 LIFX_BRIGHT = 5                       # percent, while something plays
-LIFX_PAUSED = 2                       # and while it's paused
+LIFX_PAUSED = 5                       # and in warm white, while it's paused
 
 # Pi-hole. Leave PIHOLE_HOST empty to drop the screen from the rotation.
 # On v6 with no password set, no credential is needed — the API is open.

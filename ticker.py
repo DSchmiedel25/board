@@ -30,6 +30,8 @@ import threading
 import time
 
 import backon
+import jellyfin
+import movies
 import needed
 import safefile
 import signholiday
@@ -70,9 +72,9 @@ OUTLOOK_URL = (
 )
 
 TICK = 10                             # seconds between looks
-URGENT = ("warning", "outage", "power", "pi", "chore", "soon", "watch", "holiday", "playing")     # worst first
+URGENT = ("warning", "outage", "power", "pi", "chore", "soon", "watch", "holiday", "playing", "new")     # worst first
 BACK_FOR = 120                        # seconds to say something is back up
-DAYTIME = ("soon", "chore", "pi", "holiday", "power")       # these can wait for morning
+DAYTIME = ("soon", "chore", "pi", "holiday", "power", "new")       # these can wait for morning
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
 DIM = 5                               # % brightness and under: small red letters
 SEND_TIME = 3                         # seconds before the sign starts showing it
@@ -111,6 +113,8 @@ SLOTS = {
     "warning.text": ("Alert", None), "watch.text": ("Words", "yellow"),
     "playing.label": ("Label", None), "playing.title": ("Title", None),
     "playing.sub": ("Episode or year", None),
+    "paused.label": ("Intermission", None), "paused.left": ("Time left", "white"),
+    "new.label": ("Label", VIOLET), "new.title": ("Titles", "white"),
     "stocks.label": ("Label", "white"), "stocks.up": ("Up", "green"),
     "stocks.down": ("Down", "red"),
     "countdown.days": ("Number", PINK), "countdown.name": ("Name", "white"),
@@ -439,6 +443,8 @@ CARDS = [
     ("watch", "Watches and advisories", True),
     ("power", "Power outage risk", True),
     ("playing", "Now playing on Jellyfin", True),
+    ("paused", "Intermission", True),
+    ("new", "New movies", True),
     ("stocks", "Biggest stock movers", True),
     ("countdown", "Countdowns", True),
     ("outage", "Outages at home", True),
@@ -493,7 +499,8 @@ def settings(sign):
             "pixoo_day": number("pixoo_day", None, 0, 100), "pixoo_night": number("pixoo_night", None, 0, 100),
             "from": hour("from", NIGHT_START), "to": hour("to", NIGHT_END),
             "clock": number("clock", wait, 10, 900),
-            "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60, "test": 180, "clock": 60},
+            "secs": {**{k: seconds(k) for k, _, _ in CARDS}, "stale": 60, "test": 180, "clock": 60,
+                     "roulette": movies.PICKS * movies.EACH * movies.ROUNDS},
             "pps": pps, "scrolls": number("scrolls", 2, 1, 4),
             "guests": bool(s.get("guests", True)), 
             "msg_for": number("msg_for", 120, 10, 300), "msg_gap": number("msg_gap", 60, 10, 1800),
@@ -508,7 +515,7 @@ def settings(sign):
             "sign_days": signholiday.shown(s, "sign"),
             "pixoo_days": signholiday.shown(s, "pixoo"),
             "order": together.in_order(s.get("order"), [k for k, _, _ in CARDS]),
-            "match": {k: together.match(s.get("match"), k) for k in [*(k for k, _, _ in CARDS), "message"]},
+            "match": {k: together.match(s.get("match"), k) for k in [*(k for k, _, _ in CARDS), "message", "roulette"]},
             "colors": Ink(s.get("colors") if isinstance(s.get("colors"), dict) else None).picked}
 
 
@@ -548,6 +555,8 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, home=None):
         ("now", now_parts(state.get("weather"), now, ink), None),
         ("playing", playing_parts(state.get("jellyfin"), ink),
          (state.get("jellyfin") or {}).get("title")),
+        ("paused", movies.paused_parts(state.get("jellyfin"), ink), None),
+        ("new", movies.new_parts(home.get("new"), ink), home.get("new") and home["new"][0]["id"]),
         ("weather", week[0], None),
         ("weather 2", week[1], None),
         ("stocks", signstocks.parts(
@@ -608,7 +617,6 @@ def cards(*args, conf=None, **kw):
 
 def samples(now, ink=INK):
     """Stand-ins for cards with nothing to say, so they can still be previewed."""
-    import jellyfin
     days = [(now + dt.timedelta(days=i + 1)).strftime("%Y-%m-%d") for i in range(7)]
     week = forecast_parts({"daily": {
         "time": days, "weather_code": [2, 61, 73, 0, 95, 3, 2],
@@ -623,6 +631,8 @@ def samples(now, ink=INK):
         "watch": watch_parts("WINTER STORM WATCH", now + dt.timedelta(hours=30), now, ink),
         "warning": [(ink("warning.text", "red"), "WINTER STORM WARNING    ")],
         "playing": playing_parts({"playing": True, "title": "Movie title", "sub": "2024", "inks": jellyfin.colors_of(jellyfin.example())}, ink),
+        "paused": movies.paused_parts({"rest": 1, "left": 48, "inks": jellyfin.colors_of(jellyfin.example())}, ink),
+        "new": movies.new_parts([{"title": "Movie title", "year": 2026}], ink),
         "stocks": signstocks.parts({"at": now.timestamp(), "up": [["ABC", 9.4], ["XYZ", 7.1]],
                                     "down": [["DEF", -8.2], ["QRS", -6.5]]}, now, GAP,
                                    tuple(ink("stocks." + k) for k in ("label", "up", "down"))),
@@ -654,6 +664,7 @@ class Director:
         self.waiting = {}             # card name -> news held up by something worse
         self.said = {}                # message -> when it last went up
         self.saying, self.quiet = None, 0     # (sender, when each was sent) up now, or when one last was
+        self.resting = None           # since when there's been an intermission
         self.back = None              # when "Clock" was last tapped
 
     def _card_busy(self, ts, conf, deck):
@@ -747,7 +758,7 @@ class Director:
         if show and 0 <= now.timestamp() - show["at"] < max(
                 conf["secs"][show["card"]], least(show["parts"], conf)):
             self.card, self.clock_at = None, now.timestamp()          # asked for
-            return ("show", show["card"], show["at"]), show["parts"], False
+            return ("show", show["card"], (show["at"], show["step"]) if "step" in show else show["at"]), show["parts"], False
 
         if self.until and now < self.until and self.news[0] in present:
             self.card, self.clock_at = None, now.timestamp()
@@ -764,6 +775,11 @@ class Director:
             return (("message", self.saying, self.said[self.saying[0], run[0]["sent"]]),
                     run_parts(run), True)
 
+        rest = next((parts for name, parts, _ in deck if name == "paused"), None)
+        self.resting = (self.resting or ts) if rest else None
+        if rest:                          # up for as long as it's paused
+            self.card, self.clock_at = None, ts
+            return ("card", "paused", self.resting), rest, False
         if night:                         # only what somebody is watching
             deck = [c for c in deck if c[0] == "playing"]
         if self.card:
@@ -829,7 +845,8 @@ def _save(name, doc):
 class Now:
     """Everything the loop needs for one decision."""
 
-    def __init__(self, clock, deck, sign, conf, show, alerts=None):
+    def __init__(self, clock, deck, sign, conf, show, alerts=None, new=()):
+        self.new = new                    # movies
         self.alerts = deck if alerts is None else alerts         # as they are before any share a screen
         self.clock, self.deck = clock, deck
         self.sign, self.conf, self.show = sign, conf, show
@@ -854,6 +871,7 @@ class Sources:
         self.forecast, self.forecast_at = saved.get("forecast"), saved.get("forecast_at", 0)
         self.forecast_try = None
         self.stocks = signstocks.Movers(STOCKS_KEY, saved.get("stocks"))
+        self.library, self.rest = movies.Library(DATA_DIR, JELLYFIN_URL, JELLYFIN_KEY), jellyfin.Rest()
         self.fetch_at = self.stocks_job = None
         self.down, self.back, self.back_at = [], [], 0
         self.outlook, self.outlook_at, self.outlook_try, self.danger = None, 0, None, None
@@ -911,8 +929,11 @@ class Sources:
                                     "stocks": self.stocks.data})
 
         state = _file("state.json") or {}
-        if conf["cards"]["playing"]:
+        if conf["cards"]["playing"] or conf["cards"]["paused"]:
             state = with_jellyfin(state)
+            state["jellyfin"] = {**(state.get("jellyfin") or {}), "rest": self.rest.on(state.get("jellyfin"), now.timestamp())}
+        if conf["cards"]["new"]:
+            self.library.look(now.timestamp())
         self._recovered(state.get("services") or {}, now.timestamp())
         if self.back:
             state = {**state, "services": {**state["services"], "back": self.back}}
@@ -925,11 +946,16 @@ class Sources:
             threading.Thread(target=_fetch, daemon=True).start()
         args = (state, self.forecast, alerts, now)
         self._outlook(alerts, now)
-        kw = {"sign": sign, "stocks": self.stocks.data, "home": home_now(now)}
+        kw = {"sign": sign, "stocks": self.stocks.data, "home": home_now(now, self.library)}
         show = sign.get("show")
         if show and 0 <= now.timestamp() - show["at"] < 600:
             real = {c[0]: c[1] for c in reversed(all_cards(*args, **kw))}
             key = show["card"]
+            if key == "roulette":
+                picks = (sign.get("roulette") or {}).get("picks")
+                n = movies.turn(picks, show["at"], now.timestamp())
+                if n is not None:
+                    real[key], show = signpages.turn(movies.pick_parts(picks, n)), {**show, "step": n}
             parts = [("white", "")] if key == "clock" else real.get(key) or real.get(key + " 1") or styled(
                 key, samples(now, Ink(conf["colors"])).get(key), conf) or (
                 SCROLL_TEST if key == "test" else None)
@@ -937,7 +963,7 @@ class Sources:
         else:
             show = None
         return Now(face(state, now, Ink(conf["colors"]), signholiday.today(now, conf["sign_days"])), cards(*args, conf=conf, **kw), sign, conf, show,
-                   [c for c in all_cards(*args, **kw) if base(c[0]) in together.ALERTS])
+                   [c for c in all_cards(*args, **kw) if base(c[0]) in together.ALERTS], kw["home"]["new"])
 
 
 def with_jellyfin(state):
@@ -945,7 +971,6 @@ def with_jellyfin(state):
     this network and answers at once."""
     if not JELLYFIN_KEY:
         return state
-    import jellyfin
     try:
         got = jellyfin.build(jellyfin.sessions(JELLYFIN_URL, JELLYFIN_KEY), None,
                              user=JELLYFIN_USER)
@@ -957,9 +982,10 @@ def with_jellyfin(state):
     return {**state, "jellyfin": got}
 
 
-def home_now(now):
+def home_now(now, library=None):
     """What the cards about the house need that isn't in state.json."""
-    return {"power": _file("power.json")}
+    return {"power": _file("power.json"),
+            "new": (library or movies.Library(DATA_DIR, "", "")).news(now.timestamp())}
 
 
 def face(state, now, ink=INK, holiday=None):
@@ -1095,6 +1121,11 @@ def companion(pick, n, ts):
         cards = ["message"]
         who, sent = pick[1]
         words["message"] = on_pixoo([m for m in signpage.messages(n.sign) if m.get("from", "") == who and m["sent"] in sent])
+    if "new" in cards and n.new:
+        words["new"] = movies.posters(n.new)
+    if "roulette" in cards:
+        picks = n.sign["roulette"]["picks"]
+        words["roulette"] = movies.posters([picks[pick[2][1] % len(picks)]])
     timer = next(iter(signtimer.live(n.sign, ts)), None)
     # The Pixoo counts the last seconds itself, whether or not the sign joins in.
     at = signholiday.midnight(dt.datetime.fromtimestamp(ts).astimezone()) if n.conf["pixoo_days"]["newyear"] else None
@@ -1102,6 +1133,7 @@ def companion(pick, n, ts):
         timer = {"name": str(at.year), "secs": signholiday.LAST, "ends": at.timestamp()}
         key = "party"
     return {"mode": n.conf["pixoo"], "off": kind == "off", "cards": cards, "id": key,
+            "break": any(c[0] == "paused" for c in n.deck) and n.conf["match"]["paused"][0] == "jellyfin",
             "match": {c: n.conf["match"][c] for c in cards if c in n.conf["match"]},
             "solo": together.solo(n.conf), "also": [[c, n.conf["match"][c][1], w] for c, w in also.items()], "words": words,
             "timer": timer and {k: timer.get(k) for k in ("name", "secs", "ends")}, "party": bool(at)}
@@ -1119,7 +1151,7 @@ def label(key):
     """What's on, in words, for the settings page."""
     kind = key[0]
     if kind in ("card", "news", "show"):
-        known = {**{k: words for k, words, _ in CARDS}, "test": "Scroll test",
+        known = {**{k: words for k, words, _ in CARDS}, "test": "Scroll test", "roulette": "Movie picks",
                  "stale": "Board not updating"}
         return " and ".join(dict.fromkeys(known.get(base(n), n) for n in key[1].split("+")))
     if kind == "message":

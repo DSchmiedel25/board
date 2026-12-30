@@ -44,7 +44,7 @@ class Lamp(unittest.TestCase):
     def setUp(self):
         self.inks = RED
         for p in (patch.object(lifx_jf.jellyfin, "inks", lambda *a: self.inks), patch.object(lifx_jf.time, "sleep"),
-                  patch.multiple(lifx_jf, LIFX_BRIGHT=5, LIFX_PAUSED=2, LIFX_AUTO_POWER=True), redirect_stdout(StringIO())):
+                  patch.multiple(lifx_jf, LIFX_BRIGHT=5, LIFX_PAUSED=4, LIFX_AUTO_POWER=True), redirect_stdout(StringIO())):
             p.__enter__()
             self.addCleanup(p.__exit__, None, None, None)
 
@@ -53,9 +53,18 @@ class Lamp(unittest.TestCase):
         lamp = lifx_jf.Follower(bulb)
         for state in (jf(), jf(), jf(paused=True), jf(), jf(art="b")):
             lamp.apply(state)
-        self.assertEqual(set(bulb.lit), {5, 2})                       # never the 92% it was left at
+        self.assertEqual(set(bulb.lit), {5})                       # never the 92% it was left at
         lamp.apply(jf(playing=False))
         self.assertEqual((bulb.power, bulb.color), (0, [1, 2, 60000, 2700]))
+
+    def test_warm_white_for_an_intermission(self):
+        bulb = Bulb()
+        lamp = lifx_jf.Follower(bulb)
+        for at, paused, want in ((0, False, 5), (4, True, 5), (8, True, 5), (16, True, 4), (5000, True, 4), (5004, False, 5)):
+            with patch.object(lifx_jf.time, "time", return_value=1000 + at):
+                lamp.apply(jf(paused=paused))
+            self.assertEqual((round(bulb.color[2] / 655.35), bulb.color[1] == 0), (want, want == 4), at)
+        self.assertEqual(lifx_jf.look(None, 4, lifx_jf.WARM)[3], 2700)
 
     def test_the_posters_color(self):
         self.assertEqual(lifx_jf.look(RED, 5)[0], 0)

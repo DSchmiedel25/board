@@ -27,6 +27,7 @@ from PIL import Image
 
 import backon
 import guestphotos
+import jellyfin
 import needed
 import pixoohome
 import pixoomodern
@@ -501,8 +502,7 @@ def snapshot(dirt, bath, wx, path=None):
         # aspect. Reusing the 64px panel art here meant a 1080p screen was
         # showing a five-times upscale of a thumbnail.
         if bath.get("playing") and bath.get("art_id") and JELLYFIN_KEY:
-            import jellyfin as _jf
-            full = _jf.poster_full(JELLYFIN_URL, JELLYFIN_KEY,
+            full = jellyfin.poster_full(JELLYFIN_URL, JELLYFIN_KEY,
                                    bath["art_id"], width=600)
             if full is not None:
                 full.save(os.path.join(os.path.dirname(path), "poster.jpg"),
@@ -697,7 +697,6 @@ def fetch_jellyfin():
     seconds of someone pressing play rather than at the next remote poll."""
     if not JELLYFIN_KEY:
         return {"playing": False, "status": "UNKNOWN"}
-    import jellyfin
     sess = jellyfin.sessions(JELLYFIN_URL, JELLYFIN_KEY)
     note_health("jellyfin", not jellyfin.trouble, jellyfin.trouble)
     cnts = jellyfin.counts(JELLYFIN_URL, JELLYFIN_KEY)
@@ -922,6 +921,10 @@ def message_picture(said):
     return pixoomodern.message(sys.modules[__name__], said)
 
 
+def poster_picture(movie):
+    return pixoomodern.poster(jellyfin.poster(JELLYFIN_URL, JELLYFIN_KEY, movie.get("id"), whole=True), movie.get("title") or "New movie")
+
+
 def timer_picture(timer, now):
     return pixoomodern.timer(sys.modules[__name__], timer, now)
 
@@ -936,6 +939,7 @@ def run(dev):
     queue, plan, matched, snaps, last_own = [], [], False, 0, ""
     gone = False                          # whether the Pixoo has stopped answering
     asked = shown_at = None               # what's been picked by hand, and which was last shown
+    rest, resting = jellyfin.Rest(), None           # an intermission, and which one is up
 
     def refresh():
         nonlocal dirt, wx, cal, last_fetch, last_state, flag_due
@@ -946,7 +950,7 @@ def run(dev):
 
     def can(name):
         """Whether a screen is switched on and has something to show."""
-        if name in ("alert", "message", "timer"):
+        if name in (*together.SAYS, "timer"):
             return True
         if cfg["screens"] is not None and name not in cfg["screens"]:
             return False
@@ -1008,6 +1012,8 @@ def run(dev):
         if flag_due:
             flag_due = False
             return "flag", 20, together.MATCH
+        if on_break():                    # for as long as it's paused
+            return "jellyfin", 5, together.FILL
         doc, racing = partner.look(now), tracks_live(dirt)
         photo = "photo", dict(rotation(dwell=cfg["dwell"]))["photo"], together.FILL
         if doc and can("photo") and (matched or doc["mode"] == "photos" and not racing):
@@ -1032,15 +1038,27 @@ def run(dev):
             plan = rotation(dwell=cfg["dwell"], order=cfg.get("order"))
         return None
 
+    def on_break():
+        """Whether there's an intermission to show. The sign says, if it's there to."""
+        doc = partner.look(time.time())
+        return bool(bath.get("paused") and can("jellyfin") and (doc.get("break") if doc else bath.get("rest")))
+
     def show(name, dwell, rank):
-        nonlocal race_visits, alone
+        nonlocal race_visits, alone, resting
+        if name == "jellyfin" and on_break():
+            what = bath.get("title"), bath.get("sub"), bath.get("left")
+            if resting != what:           # else leave it up rather than send it again
+                push(dev, SCREENS[name](dirt, {**bath, "rest": 1}, wx, cal), cfg["brightness"])
+                resting = what
+            return nap(min(dwell, 5), together.FILL)
+        resting = None
         if name == "timer":
             return count_down()
         if name == "asked":
             return by_hand(asked, dwell, rank)
         if name in together.SAYS:
-            push(dev, alert_picture(partner.saying[:1]) if name == "alert" else message_picture(partner.saying[0]),
-                 cfg["brightness"])
+            draw = {"alert": lambda said: alert_picture([said]), "message": message_picture, "poster": poster_picture}[name]
+            push(dev, draw(partner.saying[0]), cfg["brightness"])
             del partner.saying[:1]
             return nap(dwell, rank)
         if name == "podium":
@@ -1184,6 +1202,7 @@ def run(dev):
             # Jellyfin is a LAN call, so ask every step rather than on the remote
             # poll. Playback shows up within a few seconds.
             bath = fetch_jellyfin()
+            bath["rest"] = rest.on(bath, time.time())
             step = choose()
             if step:
                 show(*step)
@@ -1196,7 +1215,7 @@ def run(dev):
         except (requests.RequestException, PixooError) as e:
             if not gone:                      # once, not every time it's tried
                 print("the Pixoo isn't answering: %r" % e, file=sys.stderr)
-            gone, alone = True, None          # it's lost its picture
+            gone, alone, resting = True, None, None         # it's lost its picture
             note_health("pixoo", False, "Not answering")
             time.sleep(PIXOO_RETRY)
         except Exception:

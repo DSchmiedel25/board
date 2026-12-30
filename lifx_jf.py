@@ -3,10 +3,10 @@
 lifx_jf.py — drive a LIFX bulb from whatever Jellyfin is playing.
 
 Lights the lamp in the poster's main color, the same one the sign uses, and
-keeps it dim: LIFX_BRIGHT percent, or LIFX_PAUSED while it's paused. It comes on
-when something starts (unless LIFX_AUTO_POWER is off) and goes off after, with
-its old color put back for next time. Switched off by hand partway through, it
-stays off.
+keeps it dim, at LIFX_BRIGHT percent. Paused, it turns warm white at LIFX_PAUSED,
+enough to find the kitchen by. It comes on when something starts (unless
+LIFX_AUTO_POWER is off) and goes off after, with its old color put back for next
+time. Switched off by hand partway through, it stays off.
 
   python3 lifx_jf.py --probe     list bulbs and their MACs
   python3 lifx_jf.py --once      apply once and exit
@@ -35,6 +35,7 @@ FADE_MS       = 1800       # transition into a new colour
 RESTORE_MS    = 1200
 MIN_SAT       = 0.85       # this dim, a paler color only looks white
 KELVIN        = 3500
+WARM          = 2700
 
 
 # ---------------------------------------------------------------- device
@@ -66,13 +67,13 @@ def find_bulb(ip=LIFX_IP, tries=6):
 
 # ---------------------------------------------------------------- colour
 
-def look(inks, percent):
+def look(inks, percent, kelvin=KELVIN):
     """What to set the lamp to, from jellyfin.inks(). Warm white for a black and
     white poster, or one that hasn't come."""
     r, g, b = (int((inks or {}).get("title", "#ffffff")[i:i + 2], 16) / 255 for i in (1, 3, 5))
     h, s, _ = colorsys.rgb_to_hsv(r, g, b)
     s = max(s, MIN_SAT) if s else 0
-    return [round(h * 65535), round(s * 65535), round(max(1, min(100, percent)) / 100 * 65535), KELVIN]
+    return [round(h * 65535), round(s * 65535), round(max(1, min(100, percent)) / 100 * 65535), kelvin]
 
 
 # ---------------------------------------------------------------- state
@@ -83,6 +84,7 @@ class Follower:
         self.saved = None          # colour + power before we took over
         self.shown = None
         self.was_playing = False
+        self.rest = jellyfin.Rest()
         self.turn_on = False       # only as something starts, so a hand on the switch wins
 
     def release(self):
@@ -112,8 +114,11 @@ class Follower:
         if not self.was_playing:
             self.was_playing, self.turn_on = True, LIFX_AUTO_POWER
 
-        want = look(jellyfin.inks(JELLYFIN_URL, JELLYFIN_KEY, jf.get("art_id")),
-                    LIFX_PAUSED if jf["paused"] else LIFX_BRIGHT)
+        self.rest.on(jf, time.time())
+        # Once it's on it stays on, however long the break.
+        resting = self.rest.what and time.time() - self.rest.since >= jellyfin.BREAK
+        want = look(None, LIFX_PAUSED, WARM) if resting else look(
+            jellyfin.inks(JELLYFIN_URL, JELLYFIN_KEY, jf.get("art_id")), LIFX_BRIGHT)
         if self.saved is None:
             power = self.bulb.get_power()
             if not power and not self.turn_on:

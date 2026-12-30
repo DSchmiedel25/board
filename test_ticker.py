@@ -195,7 +195,7 @@ class Cards(Base):
             self.assertEqual(ticker.warmth(temp), want, temp)
         scheme = {"white", "red", "orange", "yellow", "green", ticker.ICY, ticker.COLD, ticker.HOT, ticker.PINK, ticker.TEAL, ticker.VIOLET}
         for name, parts in ticker.samples(NOW).items():
-            if name not in ("playing", "holiday"):                               # the poster's, and the day's
+            if name not in ("playing", "paused", "holiday"):                               # the poster's, and the day's
                 self.assertLessEqual({c for c, _ in parts}, scheme, name)
         self.assertLessEqual({usual for _, usual in ticker.SLOTS.values() if usual}, scheme)
         usual = {k: v for k, (_, v) in ticker.SLOTS.items()}
@@ -318,7 +318,7 @@ class Settings(Base):
     def test_defaults_and_nonsense(self):
         s = ticker.settings(None)
         self.assertEqual([k for k, on in s["cards"].items() if on],
-                         ["now", "weather", "soon", "freeze", "warning", "watch", "power", "playing", "stocks", "countdown", "outage",
+                         ["now", "weather", "soon", "freeze", "warning", "watch", "power", "playing", "paused", "new", "stocks", "countdown", "outage",
                           "bathroom", "chore", "pi", "holiday"])
         bad = ticker.settings({"settings": {"day": 900, "night": "x", "clock": 0, "cards": None,
                                             "secs": {"now": 9999, "stocks": "x"}}})

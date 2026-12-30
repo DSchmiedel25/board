@@ -40,6 +40,7 @@ import backup
 import guestphotos
 import layout as _layout
 import modules
+import movies
 import needed
 import photoedit as _photoedit
 import shownow
@@ -619,7 +620,7 @@ def pixoo_parts():
     return {"SIDES": {**pixoo_sides(cfg), "whose": whose_photos(cfg)}, "PIXOOORDER": ",".join(cfg["order"]),
             "PIN": for_pixoo(_signpage.select("pin", "Hold one screen", [("", "Don't hold")] + [
                 (k, label) for k, label, _ in SCREENS], cfg["pin"] or "")),
-            "BRIGHT": _signpage.bright(cfg["brightness"]),
+            "BRIGHT": _signpage.bright(cfg["brightness"]), "MOVIES": _signpage.MOVIES if _jelly()[1] else "",
             "PHOTOS": PHOTOS + _photoedit.HTML + '<div class="gal">%s</div>' % gallery(),
             "NEWSHOTS": new_shots(),
             "GUESTSHOTS": guest_shots(guestphotos.SHOWN, guestphotos.SAVED) or '<p class="hint">None right now.</p>',
@@ -654,6 +655,60 @@ def show_now(form):
     return ""
 
 
+CHOICES_FOR = 3600                    # seconds the lists of genres and people are good for
+_choices = [None, 0]                  # them, and when they were asked for
+LATELY = 30                           # how many picks it remembers, so "3 more" means it
+
+
+def _jelly():
+    import config
+    return config.JELLYFIN_URL, config.JELLYFIN_KEY
+
+
+def movie_choices():
+    """The genres and people to pick from: {"genres": [...], "users": [{id, name}], "user": id}."""
+    import config
+    if not _choices[0] or not 0 <= time.time() - _choices[1] < CHOICES_FOR:
+        _choices[:] = (movies.genres(*_jelly()), movies.users(*_jelly())), time.time()
+    names, people = _choices[0]
+    want = str(config.JELLYFIN_USER or config.LIFX_USER or "").lower()
+    last = (_signpage.load().get("roulette") or {}).get("user")
+    ids = [i for i, _ in people]
+    return {"genres": names, "users": [{"id": i, "name": n} for i, n in people],
+            "user": last if last in ids else next((i for i, n in people if n.lower() == want), ids[0] if ids else "")}
+
+
+def movie_picks(form):
+    """Pick a few, and put them on the sign and the Pixoo. What the page needs to show them."""
+    may = movie_choices()
+    user = form.get("user") if form.get("user") in [u["id"] for u in may["users"]] else may["user"]
+    genre = form.get("genre", "") if form.get("genre") in may["genres"] else ""
+    most = int(form.get("most", "0")) if form.get("most") in map(str, movies.MINUTES) else 0
+    if not user:
+        return {"error": "Jellyfin has nobody to pick for."}
+    had = [i for i in (_signpage.load().get("roulette") or {}).get("had") or [] if isinstance(i, str)]
+    found = movies.unwatched(*_jelly(), user, genre, most, had)
+    if not found:
+        return {"error": "Nothing unwatched fits that. Try more time or another genre."}
+    picks, out = [], []
+    for item in found:
+        raw, ink = movies.thumb(*_jelly(), item["Id"])
+        p = {"id": item["Id"], "title": _signpage.tidy(str(item.get("Name") or "?"), 60) or "?",
+             "year": item.get("ProductionYear"), "mins": movies.minutes(item), "ink": ink}
+        picks.append(p)
+        h, m = divmod(p["mins"], 60)
+        out.append({"title": str(item.get("Name") or "?"), "facts": ", ".join(x for x in (
+            str(p["year"] or ""), " ".join(t for t in ("%d hr" % h if h else "", "%d min" % m if m else "") if t)) if x),
+                    "poster": "data:image/jpeg;base64," + base64.b64encode(raw).decode() if raw else ""})
+    said = ""
+    with SAVING, _signpage.changing() as d:
+        d["roulette"] = {"picks": picks, "user": user, "had": (had + [p["id"] for p in picks])[-LATELY:]}
+        said = "The sign is off." if d.get("off") else _signpage._cant_show(d)
+        if not said:
+            d["show"] = {"card": "roulette", "at": time.time()}
+    return {"picks": out, "said": "Not on the sign. " + said if said else "On the sign in about 15 seconds"}
+
+
 def pixoo_looks():
     """Every screen's picture, as JSON for the page. None is better than no page."""
     try:
@@ -675,6 +730,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _page(self, note="", err="", code=200):
         self._send(_signpage.page(err, note, pixoo_parts()).encode(), code=code)
+
+    def _movies(self, what, *args):
+        try:
+            got = what(*args)
+        except Exception as e:            # Jellyfin is off, or starting, or says something new
+            print("movies: %r" % e, flush=True)
+            got = {"error": "Jellyfin didn't answer. Try again in a minute."}
+        self._send(json.dumps(got).encode(), "application/json")
 
     def _by_name(self):
         """Whether this came to some other website's address. A page can point
@@ -756,6 +819,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/pixoo/looks":
             self._send(pixoo_looks().encode(), "application/json")
             return
+        if path == "/movies":
+            self._movies(movie_choices)
+            return
         if path == "/sign/now":
             self._send(_signpage.now_up().encode(), "application/json")
             return
@@ -806,6 +872,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/sign")
             self.send_header("Content-Length", "0")
             self.end_headers()
+            return
+
+        if path == "/movies":
+            self._movies(movie_picks, dict(parse_qsl(self.rfile.read(n).decode("utf-8", "replace"))))
             return
 
         if path == "/wall/add":

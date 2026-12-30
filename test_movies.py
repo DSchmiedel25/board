@@ -16,6 +16,7 @@ import pixoomodern
 import signlink
 import signpage
 import test_together as tt
+import test_quiet
 import ticker
 import together
 
@@ -38,6 +39,7 @@ def jpeg():
     out = io.BytesIO()
     jellyfin.example().save(out, "JPEG")
     return out.getvalue()
+test_quiet.on()
 
 
 class Intermission(unittest.TestCase):

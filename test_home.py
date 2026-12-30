@@ -20,12 +20,14 @@ import signlink
 import signpage
 import signpower
 import sysnet
+import test_quiet
 import ticker
 
 NOW = dt.datetime(2026, 12, 23, 16, 20).astimezone()                      # a Wednesday
 INK = ticker.Ink()
 def text(parts):
     return " ".join("".join(t for _, t in parts).split())
+test_quiet.on()
 
 
 class Home(unittest.TestCase):

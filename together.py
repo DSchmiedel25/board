@@ -36,7 +36,8 @@ SCREENS = [
 ]
 WHOSE = [("mine", "My photos and clips"), ("guests", "Guest photos and clips")]      # each can be left out of Photos
 STARTS_OFF = {"pihole"}               # until somebody switches them on
-RANK = {"warning": WARNING, "outage": OUTAGE, "paused": OUTAGE, "roulette": OUTAGE}      # those two, somebody's waiting on
+RANK = {"warning": WARNING, "outage": OUTAGE, "paused": OUTAGE, "roulette": OUTAGE,      # those two, somebody's waiting on
+        "sunset": OUTAGE, "snap": OUTAGE}               # and these are only for a moment
 # Sign card -> [Pixoo screen, seconds] until the owner picks others. "" means
 # no match, so photos. "alert" is what the sign is saying, large, and "message"
 # is what somebody sent, with their name.
@@ -46,10 +47,12 @@ USUAL = {"warning": ["alert", 60], "outage": ["services", 30],
          "playing": ["jellyfin", 20], "paused": ["jellyfin", 30], "new": ["poster", 30], "roulette": ["poster", 30],
          "chore": ["agenda", 30], "pi": ["pi", 30], "holiday": ["holiday", 30],
          "power": ["power", 30], "pihole": ["pihole", 20], "bathroom": ["bathroom", 20],
+         "sky": ["sky", 60], "sunset": ["sunset", 60], "snap": ["snap", 60], "air": ["air", 30], "update": ["update", 20],
          "message": ["message", 30]}
 ALERTS = ("warning", "watch", "soon")
 POSTERS = ("new", "roulette")         # and "poster" is the movies the sign is naming
-SAYS = ("alert", "message", "poster")           # screens made of the sign's own words
+SCENES = ("sky", "sunset", "snap", "air", "update")            # these each have a picture of their own
+SAYS = ("alert", "message", "poster") + SCENES  # screens made of the sign's own words
 SECONDS = (10, 20, 30, 45, 60, 90, 120)
 ALSO = 600                            # and an alert that's only for the Pixoo, this often
 
@@ -61,7 +64,8 @@ def match(saved, card):
     if not (isinstance(got, list) and len(got) == 2 and isinstance(got[0], str)):
         return usual
     known = {k for k, _, _ in SCREENS if k != "photo"} | {""} | (
-        {"alert"} if card in ALERTS else {"message"} if card == "message" else {"poster"} if card in POSTERS else set())
+        {"alert"} if card in ALERTS else {"message"} if card == "message" else {"poster"} if card in POSTERS else
+        {card} if card in SCENES else set())
     return [got[0] if got[0] in known else usual[0], got[1] if got[1] in SECONDS else usual[1]]
 
 

@@ -13,10 +13,12 @@ import board
 import needed
 import control
 import signpage
+import test_quiet
 import ticker
 import together
 
 T0 = 1_800_000_000.0
+test_quiet.on()
 
 
 class Done(BaseException):                # past everything the loop catches
@@ -89,6 +91,7 @@ class Together(unittest.TestCase):
                     patch.object(board, "message_picture", draw("message")), \
                     patch.object(board, "timer_picture", draw("timer")), \
                     patch.object(board, "poster_picture", draw("poster")), \
+                    patch.object(board, "scene_picture", draw("scene")), \
                     patch.object(board, "fetch", lambda: (dirt or {}, {}, wx, {})), \
                     patch.object(board, "fetch_jellyfin", lambda: {**(bath(clock.now - T0) if callable(bath) else bath or {})}), \
                     patch.object(board, "settings", lambda: cfg), patch.object(board, "mirror"), \
@@ -154,7 +157,8 @@ class Together(unittest.TestCase):
                              {"watch": [want[w] for w in words]}, pick)
         # Picked by hand on the page when there isn't one: the example's words.
         n = ticker.Now([], [], {}, conf, {"card": "soon", "parts": ticker.samples(now)["soon"]}, [])
-        self.assertEqual(ticker.companion(("show", "soon", 1), n, now.timestamp())["words"], {"soon": ["RAIN IN 20 MIN"]})
+        self.assertEqual(ticker.companion(("show", "soon", 1), n, now.timestamp())["words"],
+                         {"soon": [{"scene": "storm", "word": "RAIN", "mins": 20}]})
 
     def test_messages_come_with_their_name(self):
         now = dt.datetime(2026, 12, 21, 12).astimezone()

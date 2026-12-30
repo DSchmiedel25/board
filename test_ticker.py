@@ -21,6 +21,7 @@ import signstocks
 import signtimer
 import signweather
 import sundown
+import test_quiet
 import ticker
 
 NOW = dt.datetime(2026, 12, 21, 22, 0).astimezone()
@@ -65,6 +66,7 @@ FORECAST = {"daily": {
 ALL = {**ticker.settings(None), "always": ["pihole"], "cards": {k: True for k, _, _ in ticker.CARDS}}
 SHOW = {"playing": True, "paused": False, "title": "Severance", "sub": "S2E4",
         "streams": 2}
+test_quiet.on()
 
 
 class Base(unittest.TestCase):
@@ -195,13 +197,13 @@ class Cards(Base):
             self.assertEqual(ticker.warmth(temp), want, temp)
         scheme = {"white", "red", "orange", "yellow", "green", ticker.ICY, ticker.COLD, ticker.HOT, ticker.PINK, ticker.TEAL, ticker.VIOLET}
         for name, parts in ticker.samples(NOW).items():
-            if name not in ("playing", "paused", "holiday"):                               # the poster's, and the day's
+            if name not in ("playing", "paused", "holiday", "sunset"):                               # the poster's, and the day's
                 self.assertLessEqual({c for c, _ in parts}, scheme, name)
         self.assertLessEqual({usual for _, usual in ticker.SLOTS.values() if usual}, scheme)
         usual = {k: v for k, (_, v) in ticker.SLOTS.items()}
         for bad in ("red", "orange", "yellow"):                                  # kept for what needs him
             self.assertLessEqual({k.split(".")[0] for k, v in usual.items() if v == bad},
-                                 {"outage", "stocks", "pi", "watch", "chore"})
+                                 {"outage", "stocks", "pi", "watch", "chore", "update"})
 
     def test_missing_everything(self):
         self.assertEqual([c[0] for c in ticker.cards(None, None, None, NOW, conf=ALL)], ["stale"])
@@ -318,8 +320,8 @@ class Settings(Base):
     def test_defaults_and_nonsense(self):
         s = ticker.settings(None)
         self.assertEqual([k for k, on in s["cards"].items() if on],
-                         ["now", "weather", "soon", "freeze", "warning", "watch", "power", "playing", "paused", "new", "stocks", "countdown", "outage",
-                          "bathroom", "chore", "pi", "holiday"])
+                         ["now", "weather", "soon", "freeze", "warning", "watch", "air", "sky", "sunset", "power", "playing", "paused", "new", "stocks", "countdown", "outage",
+                          "bathroom", "chore", "pi", "holiday", "snap", "update"])
         bad = ticker.settings({"settings": {"day": 900, "night": "x", "clock": 0, "cards": None,
                                             "secs": {"now": 9999, "stocks": "x"}}})
         self.assertEqual((bad["day"], bad["night"], bad["clock"]), (100, 10, 10))

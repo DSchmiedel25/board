@@ -17,8 +17,10 @@ import board
 import feeds
 import fetch
 import signpage
+import test_quiet
 import ticker
 from test_ticker import NOW
+test_quiet.on()
 
 
 class Panel(unittest.TestCase):

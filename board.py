@@ -31,6 +31,7 @@ import jellyfin
 import needed
 import pixoohome
 import pixoomodern
+import pixooscenes
 import shownow
 import sundown
 import together
@@ -921,6 +922,13 @@ def message_picture(said):
     return pixoomodern.message(sys.modules[__name__], said)
 
 
+def scene_picture(said):
+    """What goes with a moment on the sign: a photo that's just in, or a drawing."""
+    if said.get("photo"):
+        return open_photo(guestphotos.path(guestphotos.SHOWN, said["photo"]) or "")
+    return pixooscenes.draw(said)
+
+
 def poster_picture(movie):
     return pixoomodern.poster(jellyfin.poster(JELLYFIN_URL, JELLYFIN_KEY, movie.get("id"), whole=True), movie.get("title") or "New movie")
 
@@ -1057,8 +1065,10 @@ def run(dev):
         if name == "asked":
             return by_hand(asked, dwell, rank)
         if name in together.SAYS:
-            draw = {"alert": lambda said: alert_picture([said]), "message": message_picture, "poster": poster_picture}[name]
-            push(dev, draw(partner.saying[0]), cfg["brightness"])
+            said = partner.saying[0]
+            draw = scene_picture if isinstance(said, dict) and ("scene" in said or "photo" in said) else {
+                "alert": lambda said: alert_picture([said]), "message": message_picture, "poster": poster_picture}[name]
+            push(dev, draw(said), cfg["brightness"])
             del partner.saying[:1]
             return nap(dwell, rank)
         if name == "podium":

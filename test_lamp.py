@@ -72,6 +72,45 @@ class Lamp(unittest.TestCase):
         for none in ({"title": "#ffffff"}, None):
             self.assertEqual(lifx_jf.look(none, 5)[1:3], [0, 3277])
 
+    def test_joining_in(self):
+        cue, blue = {"color": "#1440ff"}, lifx_jf.look({"title": "#1440ff"}, 5)
+        off = jf(playing=False)
+        bulb = Bulb()                                                 # off: it stays that way
+        lamp = lifx_jf.Follower(bulb)
+        lamp.apply(off, cue)
+        self.assertEqual((bulb.power, bulb.color), (0, [1, 2, 60000, 2700]))
+        bulb = Bulb(65535)                                            # on: blue, as bright as it was, and back
+        lamp = lifx_jf.Follower(bulb)
+        for _ in range(3):
+            lamp.apply(off, cue)
+        self.assertEqual((bulb.color[0], bulb.color[2], len(bulb.lit)), (blue[0], 60000, 1))
+        lamp.apply(off)
+        self.assertEqual(bulb.color, [1, 2, 60000, 2700])
+        lamp.apply(off, cue)                                          # a color picked meanwhile is left alone
+        bulb.color = [30000, 60000, 20000, 3500]
+        lamp.apply(off)
+        self.assertEqual(bulb.color, [30000, 60000, 20000, 3500])
+        bulb.color = [1, 2, 60000, 2700]                              # a movie starting in the middle of one
+        lamp.apply(off, cue)
+        lamp.apply(jf(), cue)
+        self.assertEqual(bulb.color, blue)
+        lamp.apply(jf())
+        self.assertEqual(bulb.color[0], 0)
+        lamp.apply(off)
+        self.assertEqual(bulb.color, [1, 2, 60000, 2700])
+
+    def test_reading_the_cue(self):
+        import json
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as d, patch.object(lifx_jf, "DATA_DIR", d):
+            self.assertIsNone(lifx_jf.read_cue(100))
+            for doc, ok in (({"color": "#1440ff", "until": 200}, True), ({"color": "#1440ff", "until": 90}, False), ({"color": "red", "until": 200}, False),
+                            ({"color": "#1440ff", "until": 9e9}, False), ([], False), ({"until": 200}, False)):
+                with open(os.path.join(d, "lampcue.json"), "w") as f:
+                    json.dump(doc, f)
+                self.assertEqual(bool(lifx_jf.read_cue(100)), ok, doc)
+
     def test_switched_off_by_hand_stays_off(self):
         bulb = Bulb()
         lamp = lifx_jf.Follower(bulb)

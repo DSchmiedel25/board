@@ -8,6 +8,9 @@ enough to find the kitchen by. It comes on when something starts (unless
 LIFX_AUTO_POWER is off) and goes off after, with its old color put back for next
 time. Switched off by hand partway through, it stays off.
 
+If it's on anyway, it also joins in for a moment when a storm is coming, the sun
+is setting or a guest sends a photo. ticker.py says when, in lampcue.json.
+
   python3 lifx_jf.py --probe     list bulbs and their MACs
   python3 lifx_jf.py --once      apply once and exit
   python3 lifx_jf.py --loop      follow playback (systemd runs this)
@@ -17,6 +20,7 @@ import argparse
 import colorsys
 import json
 import os
+import re
 import signal
 import sys
 import time
@@ -24,7 +28,7 @@ import time
 from lifxlan import LifxLAN, Light
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from config import (JELLYFIN_URL, JELLYFIN_KEY, LIFX_IP,   # noqa: E402
+from config import (DATA_DIR, JELLYFIN_URL, JELLYFIN_KEY, LIFX_IP,   # noqa: E402
                     LIFX_USER, LIFX_DEVICE, LIFX_AUTO_POWER, LIFX_BRIGHT, LIFX_PAUSED)
 import jellyfin                                            # noqa: E402
 
@@ -83,6 +87,7 @@ class Follower:
         self.bulb = bulb
         self.saved = None          # colour + power before we took over
         self.shown = None
+        self.own = self.lent = None        # its color from before a cue, and the cue's
         self.was_playing = False
         self.rest = jellyfin.Rest()
         self.turn_on = False       # only as something starts, so a hand on the switch wins
@@ -106,10 +111,34 @@ class Follower:
         self.saved = self.shown = None
         print("released")
 
-    def apply(self, jf):
+    def join_in(self, cue):
+        """Nothing's playing: take the cue's color if the lamp is on, at the
+        brightness it's at, and put its own back after. It's never switched on
+        for this, and a color picked by hand meanwhile is left alone."""
+        near = lambda a, b: all(min(abs(x - y), 65536 - abs(x - y)) < 1500 for x, y in zip(a[:3], b[:3]))
+        if cue:
+            if not self.bulb.get_power():
+                self.own = self.lent = None
+                return
+            want = look({"title": cue["color"]}, 1)
+            if self.lent and self.lent[0] == want[0]:
+                return                    # already
+            if self.own is None:
+                self.own = self.bulb.get_color()
+            want[2] = self.own[2]
+            self.bulb.set_color(want, duration=FADE_MS)
+            self.lent = want
+            print("joining in: %s" % cue["color"])
+        elif self.lent:
+            if self.bulb.get_power() and near(self.bulb.get_color(), self.lent):
+                self.bulb.set_color(self.own, duration=FADE_MS)
+            self.own = self.lent = None
+
+    def apply(self, jf, cue=None):
         if not jf["playing"]:
             self.was_playing = self.turn_on = False
             self.release()
+            self.join_in(cue)
             return
         if not self.was_playing:
             self.was_playing, self.turn_on = True, LIFX_AUTO_POWER
@@ -117,13 +146,14 @@ class Follower:
         self.rest.on(jf, time.time())
         # Once it's on it stays on, however long the break.
         resting = self.rest.what and time.time() - self.rest.since >= jellyfin.BREAK
-        want = look(None, LIFX_PAUSED, WARM) if resting else look(
+        want = look(None, LIFX_PAUSED, WARM) if resting else look({"title": cue["color"]}, LIFX_BRIGHT) if cue else look(
             jellyfin.inks(JELLYFIN_URL, JELLYFIN_KEY, jf.get("art_id")), LIFX_BRIGHT)
         if self.saved is None:
             power = self.bulb.get_power()
             if not power and not self.turn_on:
                 return
-            self.saved = (self.bulb.get_color(), power)
+            self.saved = (self.own or self.bulb.get_color(), power)
+            self.own = self.lent = None
         if self.turn_on and not self.saved[1]:
             # The color first, while it's dark, or it comes on as bright as it was last left.
             self.bulb.set_color(want, duration=0)
@@ -142,6 +172,17 @@ def read_jf():
     return jellyfin.build(jellyfin.sessions(JELLYFIN_URL, JELLYFIN_KEY),
                           jellyfin.counts(JELLYFIN_URL, JELLYFIN_KEY),
                           user=LIFX_USER, device=LIFX_DEVICE)
+
+
+def read_cue(ts=None):
+    """The color it's been asked to join in with, or None."""
+    try:
+        with open(os.path.join(DATA_DIR, "lampcue.json")) as f:
+            got = json.load(f)
+        ok = re.fullmatch(r"#[0-9a-f]{6}", got["color"]) and 0 < got["until"] - (ts or time.time()) <= 600
+        return got if ok else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def main():
@@ -171,12 +212,13 @@ def main():
         try:
             while True:
                 try:
-                    f.apply(read_jf())
+                    f.apply(read_jf(), read_cue())
                 except Exception as e:
                     print(f"tick failed: {e}", file=sys.stderr)
                 time.sleep(POLL)
         except KeyboardInterrupt:
             f.release()
+            f.join_in(None)
         return
 
     ap.print_help()

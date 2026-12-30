@@ -124,6 +124,10 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `nascar.py` | Next race per series |
 | `jellyfin.py` | Now-playing state and artwork |
 | `movies.py` | Intermissions, movies new to the library, and picking one to watch |
+| `skywatch.py` | Space station passes, meteor showers, aurora and lunar eclipses, when the sky's clear |
+| `signair.py` | Air quality, when it's bad |
+| `updates.py` | Big new versions of Jellyfin, Home Assistant, Pi-hole and Uptime Kuma |
+| `pixooscenes.py` | Moving pictures for the Pixoo: a storm, a sunset, the night sky |
 | `kuma.py` | Uptime Kuma service health |
 | `pihole.py` | Pi-hole v6/v5 stats |
 | `pixoomodern.py` | Draws every Pixoo screen |
@@ -335,6 +339,16 @@ A movie new to Jellyfin pops up once by day, then takes its turn for 24 hours. M
 only counted. The first look just learns what's there, in `library.json`.
 
 "Pick a movie" on the Now tab finds three unwatched ones that fit, and takes both displays through them for two minutes.
+
+"Look up tonight" needs under 45% cloud. The space station counts if it gets 35 degrees up, 12 minutes ahead;
+the rest show from 4 PM on the night. Its orbit is fetched once a day from CelesTrak, the aurora outlook every
+three hours from NOAA, and both are kept in `sky.json`. Everything else is worked out here from `LAT` and `LON`.
+
+A storm on its way, sunset and a guest's photo each have the sign, the Pixoo and the lamp do something together.
+The lamp only joins in if it's already on (`lampcue.json` tells it when), and there's a switch for that under
+Settings. Sunset is skipped while something is playing.
+
+New versions are looked up once a day and mentioned for three days. Only a change in the first two numbers counts.
 
 Stock movers need a free key from financialmodelingprep.com, in
 `local_config.py` as `STOCKS_KEY`.

@@ -49,6 +49,25 @@ def beside(icon, lines, colors):
 BOX = ["0" * 11] * 2 + ["1" * 11] + ["1" + "0" * 9 + "1"] * 9 + ["1" * 11] + ["0" * 11] * 3
 
 
+CAMERA = ["0" * 13] * 3 + ["0000111110000", "1111111111111", "1000000000001", "1000011100001", "1000100010001", "1000100010001",
+                            "1000100010001", "1000011100001", "1000000000001", "1111111111111"] + ["0" * 13] * 3
+
+
+def snap_parts(got, ink):
+    """A guest's photo has gone up on the Pixoo. got is ticker.snapped()'s."""
+    if not got:
+        return []
+    many, who = len(got["names"]), plain(got.get("who") or "") or "A GUEST"
+    top = "%d PHOTOS FROM" % many if many > 1 else "PHOTO FROM"
+    colors = ink("snap.label"), ink("snap.name")
+    words = [(colors[0], top + "  "), (colors[1], who + "    ")]
+    if len(who) > ACROSS:
+        return words
+    wide = max(len(top), len(who)) * 6 - 1
+    icon = signlink.ink(CAMERA, signlink.rgb_of(colors[0])) if wide + 17 <= signlink.WIDTH else None
+    return signlink.Picture(words, beside(icon, (top, who), colors))
+
+
 # ---------------------------------------------------------------- reminders
 
 def due(sign, now):

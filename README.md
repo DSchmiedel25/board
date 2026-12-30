@@ -334,8 +334,11 @@ card has a live preview and a "Show it now" button.
 
 The sign rests on the clock and the Pixoo on its photos until something matters. The weather, the forecast and
 countdowns wait until they're worth seeing, and a new movie or update is said once. Each can be set to Always
-instead. While there's a severe weather warning it breaks through again every couple of minutes, and every ten
-at night. Outages, watches, snow, rain about to start and power risk come back every five or so.
+instead. A severe weather warning
+stays up for 10 minutes and is back 2 minutes later, for as long as it lasts, or 10 later at night. Outages,
+watches, snow, rain about to start and power risk get 5 minutes and come back after 5; a freeze, bad air and Pi
+trouble after 15. Several at once go by in one scroll, worst first, and take turns on the Pixoo. New messages and
+timers still get through.
 
 Pausing a movie for more than about 10 seconds makes it an intermission: how long is left on the sign, a
 pause sign on the Pixoo, and warm white on the lamp. It ends with the pause, or after 10 minutes on the displays.

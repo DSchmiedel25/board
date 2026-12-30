@@ -239,6 +239,16 @@ class Together(unittest.TestCase):
                                (90, {"cards": ["warning"], "id": "2"})], pin="nascar")
         self.assertEqual(got, ["nascar", "alert", "nascar"])
 
+    def test_alerts_take_turns_for_as_long_as_the_sign_has_them(self):
+        both = {"cards": ["warning", "outage"], "id": "1", "hold": True}
+        got = self.names(600, [(0, {}), (20, both), (320, {"id": "2"})])
+        self.assertEqual(got[:7], ["photo", "alert", "services", "alert", "services", "alert", "services"])
+        self.assertEqual(got[-1], "photo")
+        self.assertEqual(self.names(300, [(0, {}), (20, {**both, "hold": False})]), ["photo", "alert", "services", "photo"])
+        t = {"name": "EGGS", "secs": 60, "ends": T0 + 260}                      # a timer isn't kept waiting
+        self.assertIn("timer", self.names(200, [(0, {}), (20, both), (100, {**both, "timer": t})]))
+        self.assertEqual(self.names(400, [(0, {}), (20, both)], pin="nascar")[:3], ["nascar", "alert", "nascar"])
+
     def test_timer(self):
         t = {"name": "EGGS", "secs": 60, "ends": T0 + 80}
         got = self.names(200, [(0, {}), (20, {"timer": t}), (150, {})])

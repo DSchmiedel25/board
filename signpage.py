@@ -197,7 +197,7 @@ def _as_form(conf):
     on = lambda first, switches: {first + k: "on" for k, v in switches.items() if v}
     out = {**on("c_", conf["cards"]), **on("h_", conf["split"]), **on("y_", conf["holidays"]), **on("f_", conf["festive"]),
            **on("", {"animate": conf["animate"], "guests": conf["guests"], "lamp": conf["lamp"]}), "has_split": "1", "has_lamp": "1", "has_days": "1", "has_festive": "1"}
-    for first, values in (("t_", conf["secs"]), ("k_", conf["colors"]), ("p_", {k: "pages" if v else "scroll" for k, v in conf["pages"].items()}),
+    for first, values in (("t_", conf["secs"]), ("hd_", conf["hold"]), ("k_", conf["colors"]), ("p_", {k: "pages" if v else "scroll" for k, v in conf["pages"].items()}),
                           ("w_", {k: "always" if k in conf["always"] else "needed" for k in needed.CARDS}),
                           ("b_", {k: r["pick"] for k, r in conf["back"].items()}), ("bt_", {k: r.get("at", "") for k, r in conf["back"].items()}),
                           ("m_", {k: m[0] for k, m in conf["match"].items()}), ("ms_", {k: m[1] for k, m in conf["match"].items()}),
@@ -309,6 +309,7 @@ def _handle(form, do):
                 new[key] = form[key][:5]
         new["secs"] = {k: int(form["t_" + k]) for k, _, _ in ticker.CARDS
                        if form.get("t_" + k, "").isdigit()}
+        new["hold"] = {**ticker.settings(load())["hold"], **{k: int(form["hd_" + k]) for k in ticker.HOLD if form.get("hd_" + k, "").isdigit()}}
         with changing() as d:
             d["settings"] = {**(d.get("settings") or {}), **new}      # pps stays
             d["settings"] = ticker.settings(d)
@@ -564,7 +565,7 @@ OWNER_SCRIPT = r"""
   const clockish = v => { const m = Math.floor(v / 60), s = v % 60;
     return [m && m + " min", s && s + " sec"].filter(Boolean).join(" "); };
   function floors(){ for (const k in least){ const n = document.getElementById("l_" + k), c = form.elements["t_" + k];
-      if (!n || !c) continue; n.hidden = least[k] <= +c.value;
+      if (!n || !c || c.type === "hidden") continue; n.hidden = least[k] <= +c.value;
       n.textContent = "It needs about " + clockish(least[k]) + " to show it all, so it gets that long."; } }
   const least = {};
   function label(c){ const w = document.getElementById("w_" + c.name.replaceAll(" ", "_")); if (w) w.textContent = clockish(+c.value); }
@@ -1241,7 +1242,10 @@ def _settings(d, sides, pixoo_order):
         inside = (backon.line(key, words[key] + " on the sign", "c_" + key, conf["cards"][key], conf["back"].get(key))
             + needed.choice(key, needed.CARDS, conf["always"])
             + ('<p class="hint">%s</p><input type="hidden" name="t_%s" value="%d">' % (FIXED[key], key, conf["secs"][key])
-               if key in FIXED else slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10))
+               if key in FIXED else slider("hd_" + key, "Each time, stays up for", conf["hold"][key], 60, 900, step=60)
+               + '<p class="hint">While it lasts, it comes back after about %d minutes. With others, they scroll by together.</p>'
+               '<input type="hidden" name="t_%s" value="%d">' % (ticker.AGAIN[key], key, conf["secs"][key])
+               if key in ticker.AGAIN else slider("t_" + key, "Stays up for", conf["secs"][key], 10, 300, step=10))
             + '<p class="hint" id="l_%s" hidden></p>' % key
             + (select("p_" + key, "Long text", (("scroll", "Scrolls"), ("pages", "Pages")),
                       "pages" if conf["pages"][key] else "scroll") if key in conf["pages"] else "")

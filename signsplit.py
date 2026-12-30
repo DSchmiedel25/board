@@ -54,7 +54,7 @@ def _join(left, right):
 def pair(deck, halves, draw=None):
     """The deck, with cards that can share a screen sharing one. halves is
     {card name: columns}. draw(days, frame) gives the forecast's days."""
-    found = {name: parts for name, parts, _ in deck}
+    found, news = {name: parts for name, parts, _ in deck}, {name: n for name, _, n in deck}
     waiting = [n for n in found if halves.get(n)]
     pairs = []
 
@@ -83,6 +83,6 @@ def pair(deck, halves, draw=None):
         else:
             columns = _join(halves[a], halves[b])
         made[a] = ("%s+%s" % (a, b), signlink.Picture(
-            list(found[a]) + list(found[b]), columns, frames), None)
+            list(found[a]) + list(found[b]), columns, frames), (news[a], news[b]) if news[a] or news[b] else None)
         used.add(b)
     return [made.get(c[0], c) for c in deck if c[0] not in used]

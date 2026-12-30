@@ -22,6 +22,7 @@ MODULES = [
     ("sky", "Look up tonight", ("sky",), "sky"),
     ("sunset", "Golden hour", ("sunset",), "sunset"),
     ("power", "Power outage risk", ("power",), "power"),
+    ("battery", "Backup battery and Starlink", ("battery",), "battery"),
     ("playing", "Now playing on Jellyfin", ("playing", "paused"), "jellyfin"),
     ("movies", "New movies", ("new",), "poster"),
     ("today", "Reminders", ("chore",), "agenda"),

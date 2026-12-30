@@ -201,7 +201,32 @@ def update(said):
     return _words(img, new[0]["name"] if one else "%d updates" % len(new), new[0]["v"] + " is out" if one else ", ".join(n["name"] for n in new))
 
 
-SCENES = {"storm": storm, "air": air, "sunset": sunset, "iss": iss, "meteors": meteors, "aurora": aurora, "eclipse": eclipse, "update": update}
+def battery(said):
+    """The backup battery, down to what's left."""
+    pct = max(0, min(100, said.get("pct") or 0))
+    bad = pct <= 10
+    img, color = px.back("red" if bad else "amber"), px.RED if bad else px.AMBER
+    with Shapes(img) as s:
+        s.pill(9, 7, 52, 31, WHITE, 5)
+        s.pill(11, 9, 50, 29, px.blend(color, (10, 10, 16), .82), 3.5)
+        s.pill(53, 14, 56, 24, WHITE, 1.4)
+        s.pill(13, 11, 13 + max(3, 35 * pct / 100), 27, color, 2)
+    return _words(img, "%d%%" % pct, str(said.get("low") or "Charge it").capitalize())
+
+
+def starlink(said=None):
+    """The dish, with nothing getting through."""
+    img = px.back("amber")
+    with Shapes(img) as s:
+        s.shape([(15, 14), (43, 8), (46, 15), (18, 21)], WHITE)
+        s.line([(31, 16), (33, 31)], WHITE, 2.4)
+        s.line([(24, 32), (42, 32)], WHITE, 2.4)
+        for a, b in (((48, 20), (57, 29)), ((57, 20), (48, 29))):
+            s.line([a, b], px.AMBER, 2.4)
+    return _words(img, "Starlink", "is down")
+
+
+SCENES = {"storm": storm, "air": air, "battery": battery, "starlink": starlink, "sunset": sunset, "iss": iss, "meteors": meteors, "aurora": aurora, "eclipse": eclipse, "update": update}
 
 
 def draw(said):

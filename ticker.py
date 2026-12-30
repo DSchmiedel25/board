@@ -36,6 +36,7 @@ import movies
 import needed
 import safefile
 import signair
+import signbattery
 import signholiday
 import signhome
 import signlink
@@ -79,13 +80,13 @@ OUTLOOK_URL = (
 TICK = 10                             # seconds between looks
 SUNSET_FOR = 60                       # seconds of golden hour. It's a short one
 SNAP_FOR = 180                        # how long a guest's photo is just in
-URGENT = ("warning", "outage", "air", "power", "pi", "sunset", "snap", "sky", "snow", "chore", "soon", "watch", "holiday", "playing", "new",
+URGENT = ("warning", "outage", "battery", "air", "power", "pi", "sunset", "snap", "sky", "snow", "chore", "soon", "watch", "holiday", "playing", "new",
           "update")                   # worst first, and what's only there for a moment before what can wait
 BACK_FOR = 120                        # seconds to say something is back up
 DAYTIME = ("soon", "chore", "pi", "holiday", "power", "new", "air", "snap", "update")       # these can wait for morning
 # The alerts. While one lasts it breaks through again after this many minutes,
 # whatever else is going on, and stays up for HOLD seconds each time.
-AGAIN = {"warning": 2, **dict.fromkeys(("soon", "watch", "power", "snow", "outage"), 5), **dict.fromkeys(("freeze", "air", "pi"), 15)}
+AGAIN = {"warning": 2, **dict.fromkeys(("soon", "watch", "power", "snow", "outage"), 5), **dict.fromkeys(("freeze", "air", "pi", "battery"), 15)}
 AGAIN_AT_NIGHT = {"warning": 10}
 HOLD = {k: 600 if k == "warning" else 300 for k in AGAIN}
 NEWS_LEAST = 30                       # seconds a new outage or stream holds, at least
@@ -137,7 +138,7 @@ SLOTS = {
     "outage.text": ("Outage", "red"),
     "pihole.label": ("Label", TEAL), "pihole.text": ("Number", "white"),
     "bathroom.label": ("Label", TEAL), "bathroom.text": ("Numbers", "white"),
-    "chore.text": ("Words", "yellow"), "power.text": ("Words", None), "pi.text": ("Words", "orange"),
+    "chore.text": ("Words", "yellow"), "power.text": ("Words", None), "battery.text": ("Words", None), "pi.text": ("Words", "orange"),
 }
 
 
@@ -487,6 +488,7 @@ CARDS = [
     ("sky", "Look up tonight", True),
     ("sunset", "Golden hour", True),
     ("power", "Power outage risk", True),
+    ("battery", "Backup battery and Starlink", True),
     ("playing", "Now playing on Jellyfin", True),
     ("paused", "Intermission", True),
     ("new", "New movies", True),
@@ -641,6 +643,7 @@ def all_cards(state, forecast, alerts, now, sign=None, stocks=None, home=None):
         ("paused", movies.paused_parts(state.get("jellyfin"), ink), None),
         ("new", movies.new_parts(home.get("new"), ink), home.get("new") and home["new"][0]["id"]),
         ("air", signair.parts(home.get("air"), ink), signair.level(home.get("air"))),
+        ("battery", signbattery.parts(home.get("battery"), ink), signbattery.news(home.get("battery"))),
         ("sky", skywatch.parts(home.get("sky"), ink), home.get("sky") and (home["sky"]["kind"], home["sky"]["at"])),
         ("sunset", sunset_parts() if home.get("sunset") and not playing_parts(state.get("jellyfin")) else [], home.get("sunset")),
         ("snap", signhome.snap_parts(home.get("snap"), ink), home.get("snap") and home["snap"]["names"][-1]),
@@ -734,6 +737,7 @@ def samples(now, ink=INK):
         "bathroom": bathroom_parts({"people": 72, "pct": 18, "clicks": 45}, ink),
         "power": signpower.parts({"level": 1, "start": now + dt.timedelta(hours=9), "end": now + dt.timedelta(hours=20),
                                   "why": ["wind"], "gust": 50}, now, ink),
+        "battery": signbattery.parts(signbattery.EXAMPLE, ink),
         "chore": signhome.chore_parts("TRASH TONIGHT", ink),
         "pi": signhome.pi_parts({"temp_c": 82}, ink),
         "holiday": signholiday.parts(("christmas", ("red", "green"), "tree", "MERRY CHRISTMAS")),
@@ -1040,7 +1044,7 @@ class Sources:
         self.forecast_try = None
         self.stocks = signstocks.Movers(STOCKS_KEY, saved.get("stocks"))
         self.library, self.rest = movies.Library(DATA_DIR, JELLYFIN_URL, JELLYFIN_KEY), jellyfin.Rest()
-        self.watch, self.air = skywatch.Watch(DATA_DIR), signair.Air()
+        self.watch, self.air, self.battery = skywatch.Watch(DATA_DIR), signair.Air(), signbattery.Battery()
         self.releases = updates.Releases(DATA_DIR, {"Jellyfin": jellyfin_version} if JELLYFIN_KEY else {})
         self.fetch_at = self.stocks_job = None
         self.down, self.back, self.back_at = [], [], 0
@@ -1084,6 +1088,8 @@ class Sources:
             out["sky"] = self.watch.up(self.forecast, now)
         if on["air"]:
             out["air"] = self.air.now(_web, ts)
+        if on["battery"]:
+            out["battery"] = self.battery.now(ts)
         if on["update"]:
             self.releases.look(ts)
             out["updates"] = self.releases.news(ts)
@@ -1369,6 +1375,8 @@ def scene(card, n, ts):
     if card == "air":
         aqi = home["air"] if signair.level(home.get("air")) else 125
         return [{"scene": "air", "aqi": aqi, "word": signair.level(aqi)[0]}]
+    if card == "battery":
+        return signbattery.scenes(home.get("battery") or signbattery.EXAMPLE)
     if card == "update":
         return [{"scene": "update", "new": home.get("updates") or [{"name": "Jellyfin", "v": "13.0"}]}]
     if card == "sunset":

@@ -398,6 +398,7 @@ QUIET = {
     "pihole": "Example. No Pi-hole data.",
     "bathroom": "Example. No BathroomReport numbers yet.",
     "power": "Example. The risk is low right now.",
+    "battery": "Example. The battery is fine, or GridWatch isn't set up.",
     "air": "Example. The air is fine, or hasn't been checked yet.",
     "sky": "Example. Shows on a clear night with something to see.",
     "sunset": "Example. Shows for a minute at sunset, unless something's playing.",

@@ -1044,7 +1044,8 @@ def run(dev):
                 if worth(name):
                     return name, secs, together.FILL
             plan = rotation(dwell=cfg["dwell"], order=cfg.get("order"))
-        return None
+        # All quiet. The weather beats leaving something old up.
+        return ("weather", dict(rotation(dwell=cfg["dwell"]))["weather"], together.FILL) if can("weather") else None
 
     def on_break():
         """Whether there's an intermission to show. The sign says, if it's there to."""

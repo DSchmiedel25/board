@@ -332,6 +332,11 @@ Both displays are set at `:8081`, in tabs (Now, Modules, Send, Settings), or on 
 brightness, which cards show and how often, countdowns and guest links. Each
 card has a live preview and a "Show it now" button.
 
+The sign rests on the clock and the Pixoo on its photos until something matters. The weather, the forecast and
+countdowns wait until they're worth seeing, and a new movie or update is said once. Each can be set to Always
+instead. While there's a severe weather warning it breaks through again every couple of minutes, and every ten
+at night. Outages, watches, snow, rain about to start and power risk come back every five or so.
+
 Pausing a movie for more than about 10 seconds makes it an intermission: how long is left on the sign, a
 pause sign on the Pixoo, and warm white on the lamp. It ends with the pause, or after 10 minutes on the displays.
 

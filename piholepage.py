@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """piholepage.py: one page for every Pi-hole in the house, at /pihole on the panel."""
 import json
+import os
 import threading
 import time
 
@@ -26,10 +27,17 @@ def stats():
         return _last[1]
 
 
+def icon():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pihole-icon.png"), "rb") as f:
+        return f.read()
+
+
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="apple-mobile-web-app-title" content="Pi-hole">
+<link rel="apple-touch-icon" href="/pihole/icon.png">
+<link rel="icon" type="image/png" href="/pihole/icon.png">
 <title>Pi-hole</title>
 <style>
 :root{--bg:#100f0d;--panel:#1b1917;--sunk:#232120;--rail:#37342f;--dust:#f0ebe0;--slate:#a39b8e;--sodium:#e8b93f;--red:#e8756c;--green:#5fbf5a;--rest:#5b7f8a}

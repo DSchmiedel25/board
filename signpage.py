@@ -1082,6 +1082,7 @@ button:not(:disabled):hover,a.btn:hover,.filebtn:hover,.chips label:hover span,s
 <details id="d_data"><summary><h2>Where the data comes from</h2><small>{{DATAWELL}}</small></summary>{{HEALTH}}</details></section>
 <div class="acts"><button type="button" class="quiet" data-board="refresh">Refresh data</button>
 <button type="button" class="quiet" data-board="restart">Restart Pixoo</button></div>
+<div class="acts"><a class="btn" href="/pihole">Pi-hole stats</a></div>
 <h3 class="grp">Wall board</h3>
 <div class="acts"><a class="btn" href="/layout">Layout</a><a class="btn" href="/gallery">Gallery and framing</a></div></div>
 </main>

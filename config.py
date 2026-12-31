@@ -110,6 +110,8 @@ LIFX_PAUSED = 5                       # and in warm white, while it's paused
 PIHOLE_HOST = ""
 PIHOLE_PASSWORD = ""
 PIHOLE_TOKEN = ""                     # v5 only
+PIHOLE2_HOST = ""                     # a second one; their numbers are added up
+PIHOLE2_PASSWORD = ""
 
 # BathroomReport's numbers from yesterday (visitors, Google clicks). The site
 # publishes this file every night; blank drops the screen and the sign card.

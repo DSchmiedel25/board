@@ -43,6 +43,7 @@ import modules
 import movies
 import needed
 import photoedit as _photoedit
+import piholepage as _piholepage
 import shownow
 import signpage as _signpage
 import together
@@ -801,6 +802,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/gallery":
             self._send(_wallpage.page().encode())
+            return
+        if path == "/pihole":
+            self._send(_piholepage.PAGE.encode())
+            return
+        if path == "/pihole/stats":
+            self._send(_piholepage.stats().encode(), "application/json")
             return
         if path == "/layout":
             self._send(_layout.page().encode())

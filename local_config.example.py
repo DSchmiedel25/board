@@ -19,9 +19,12 @@ JELLYFIN_KEY = ""
 # the rotation entirely. On v6 with no web password set, no credential is
 # needed — the API is open. Set PIHOLE_PASSWORD to an app password if you add
 # one later (Settings -> Web interface / API -> Configure app password).
-PIHOLE_HOST = "192.168.1.202"
+# `python3 pihole.py MAIN-ADDRESS SECOND-ADDRESS` fills these in for you.
+PIHOLE_HOST = "192.168.1.xxx"
 PIHOLE_PASSWORD = ""
 PIHOLE_TOKEN = ""                # v5 only
+PIHOLE2_HOST = ""                # a second Pi-hole, if you have one
+PIHOLE2_PASSWORD = ""
 
 # Health cards. SYS_MOUNTS is what gets a fullness bar — an unmounted path is
 # skipped rather than erroring, so listing the media mount is safe even when

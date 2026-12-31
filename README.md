@@ -117,6 +117,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `local_config.py` | Machine-specific values, never committed |
 | `board.py` | Draws and pushes the Pixoo-64 screens |
 | `index.html` | The wall dashboard |
+| `pihole.py`, `piholepage.py` | Reads one or two Pi-holes, and the panel's `/pihole` page that adds them up |
 | `control.py` | Web panel on :8081 — both displays, uploads, and the wall's two editors |
 | `layout.py` | Wall slots, and the drag-and-drop layout editor |
 | `wallmedia.py` | Wall-resolution photo/GIF/video processing |

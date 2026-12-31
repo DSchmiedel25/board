@@ -39,7 +39,7 @@ import together
 from pixoo_client import PixooError
 from config import (
     PIXOO_IP, LAT, LON, DIRTCHECK_BASE, DATA_DIR,
-    PIHOLE_HOST, PIHOLE_PASSWORD, PIHOLE_TOKEN, BR_STATS_URL,
+    PIHOLE_HOST, PIHOLE_PASSWORD, PIHOLE_TOKEN, PIHOLE2_HOST, PIHOLE2_PASSWORD, BR_STATS_URL,
     SYS_MOUNTS, SYS_WAN_HOST, SYS_TAILSCALE, SYS_NET_EVERY,
     JELLYFIN_URL, JELLYFIN_KEY, JELLYFIN_USER,
     MORNING, RACE_DAYS, RACE_WINDOW,
@@ -630,7 +630,7 @@ def fetch():
         import pihole as _pihole
         ph, err = None, ""
         try:
-            ph = _pihole.build(PIHOLE_HOST, PIHOLE_PASSWORD, PIHOLE_TOKEN)
+            ph = _pihole.both([(PIHOLE_HOST, PIHOLE_PASSWORD), (PIHOLE2_HOST, PIHOLE2_PASSWORD)], PIHOLE_TOKEN)
         except Exception as e:
             ph, err = None, e
         # Same _get() does for every other source — pihole.py talks to its

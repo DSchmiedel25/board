@@ -806,6 +806,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/pihole":
             self._send(_piholepage.PAGE.encode())
             return
+        if path == "/pihole/icon.png":
+            self._send(_piholepage.icon(), "image/png")
+            return
         if path == "/pihole/stats":
             self._send(_piholepage.stats().encode(), "application/json")
             return

@@ -149,6 +149,8 @@ class Both(unittest.TestCase):
         with patch.object(control.Handler, "log_message", lambda *a: None), patch.object(piholepage, "_last", [0.0, ""]), \
                 patch.multiple(piholepage, PIHOLE_HOST=self.a.at, PIHOLE_PASSWORD="", PIHOLE2_HOST=self.b.at, PIHOLE2_PASSWORD="pw"):
             self.assertIn(b"<h1>Pi-hole</h1>", urllib.request.urlopen(base + "/pihole").read())
+            pic = urllib.request.urlopen(base + "/pihole/icon.png")
+            self.assertEqual((pic.headers["Content-Type"], pic.read(4)), ("image/png", b"\x89PNG"))
             d = json.load(urllib.request.urlopen(base + "/pihole/stats"))
         self.assertEqual([(p["name"], p["ok"]) for p in d["parts"]], [("Main", True), ("Second", True)])
 

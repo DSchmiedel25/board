@@ -298,7 +298,11 @@ class Lapse(unittest.TestCase):
             self.assertEqual((self.root / "ask-video").read_text(), "2027-01-05")
             self.assertTrue(post(do="video", day="noon") == "" and post(do="delete-day", day="all"))
             self.assertTrue(post(do="delete-day", day="..") and post(do="delete-video", day="../x"))
-            self.assertEqual(post(do="delete-video", day="2027-01-05"), "")
+            timelapse.film("m2027-01").write_bytes(b"x")
+            self.assertTrue(post(do="delete-video", day="m2027-01,../x"))     # all or nothing
+            self.assertTrue(timelapse.film("m2027-01").exists())
+            self.assertEqual(post(do="delete-video", day="2027-01-05,m2027-01"), "")
+            self.assertFalse(timelapse.film("m2027-01").exists())
             self.assertFalse(timelapse.film("2027-01-05").exists())
             self.assertEqual(len(timelapse.photos("2027-01-05")), 1)
             self.assertEqual(post(do="delete-day", day="2027-01-05"), "")

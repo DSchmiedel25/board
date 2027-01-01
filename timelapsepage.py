@@ -104,14 +104,16 @@ def act(form):
             return "There are no photos for that yet."
         (root / "ask-video").write_text(day)
         return ""
-    if do in ("delete-video", "delete-day"):
-        day = form.get("day", "")
-        if not (timelapse.KEY if do == "delete-video" else timelapse.DAY).fullmatch(day) or was.get("making") == day:
+    if do in ("delete-video", "delete-day"):      # videos can come several at once, with commas
+        keys = form.get("day", "").split(",") if do == "delete-video" else [form.get("day", "")]
+        want = timelapse.KEY if do == "delete-video" else timelapse.DAY
+        if not all(want.fullmatch(k) for k in keys) or was.get("making") in keys:
             return "That can't be deleted right now."
-        if do == "delete-video":
-            timelapse.film(day).unlink(missing_ok=True)
-        else:
-            timelapse.delete_day(day)
+        for k in keys:
+            if do == "delete-video":
+                timelapse.film(k).unlink(missing_ok=True)
+            else:
+                timelapse.delete_day(k)
         return ""
     if do == "photo":                     # waits for the camera, so the answer is what really happened
         (root / "ask-photo").touch()
@@ -201,7 +203,9 @@ img,video{display:block;width:100%;height:auto;border-radius:10px;background:var
 button{font:inherit;color:inherit;min-height:44px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);padding:8px 14px}
 button{font-weight:600;cursor:pointer}button:disabled{opacity:.5}
 .seg{display:flex;gap:6px;margin-bottom:4px}.seg button{flex:1;padding:8px 2px}.seg [aria-pressed=true]{background:var(--sodium);color:var(--bg);border-color:var(--sodium)}
-.btn{display:inline-flex;align-items:center;min-height:44px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);color:inherit;font-weight:600;text-decoration:none;padding:8px 14px}.acts{display:flex;flex-wrap:wrap;gap:10px}.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--rail)}.row:last-child{border:0;padding-bottom:0}
+.btn{display:inline-flex;align-items:center;min-height:44px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);color:inherit;font-weight:600;text-decoration:none;padding:8px 14px}.tabs{display:flex;gap:4px;border-bottom:1px solid var(--rail);margin-bottom:16px}.tabs a{flex:1;text-align:center;min-height:44px;padding:9px 4px;color:var(--slate);font-weight:600;text-decoration:none;border-bottom:3px solid transparent}.tabs [aria-current]{color:var(--dust);border-color:var(--sodium)}
+main:not([data-at=videos])>#made,main[data-at=videos]>#cam,main[data-at=videos]>#vids,main[data-at=videos]>#set{display:none}
+.acts{display:flex;flex-wrap:wrap;gap:10px}.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--rail)}.row:last-child{border:0;padding-bottom:0}
 .row>div{flex:1;min-width:0}.row small{display:block}
 label{display:flex;align-items:center;gap:12px;min-height:44px;margin:8px 0}label span{flex:1}
 input[type=checkbox]{width:24px;height:24px;accent-color:var(--sodium)}
@@ -209,7 +213,8 @@ form button{margin-top:10px}
 @media (min-width:900px){body{max-width:760px}}
 </style></head><body>
 <header><h1>Time lapse</h1><a href="/">Displays</a></header>
-<main><section id="cam"><p class="hint">Loading...</p></section><section id="film" hidden></section><section id="vids" hidden></section><section id="pics" hidden><h2>Photos</h2><p class="hint">Look through every photo by month, week, day and hour.</p><p><a class="btn" href="/timelapse/photos">Open photos</a></p></section>
+<div class="tabs" role="navigation" aria-label="Time lapse pages"><a href="#" id="t-home">Time lapse</a><a href="#videos" id="t-videos">Videos</a><a href="/timelapse/photos">Photos</a></div>
+<main><section id="cam"><p class="hint">Loading...</p></section><section id="film" hidden></section><section id="vids" hidden></section><section id="made"><p class="hint">Loading...</p></section>
 <section id="set" hidden><h2>Settings</h2><form>
 <label><span>Take time-lapse photos</span><input type="checkbox" name="on"></label>
 <label><span>Only in daylight, plus 45 minutes at dawn and dusk</span><input type="checkbox" name="daylight"></label>
@@ -233,7 +238,7 @@ const PACE={day:1,week:10,month:30,year:30,noon:30};
 function pace(){const f=$("form").elements,on=Object.keys(PACE).filter(k=>f["make_"+k].checked),n=Math.min(...on.map(k=>PACE[k]));
   $("#pace").textContent=!on.length?"Pick at least one.":on.join()==="noon"?"That takes a few photos around noon each day.":`That takes a photo every ${n===1?"minute":n+" minutes"}.`}
 const when=t=>new Date(t*1000).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
-let filled=false,busy=false,note="",drawn="";
+let filled=false,busy=false,note="",drawn="";const chosen=new Set();
 async function ask(o){const r=await fetch("/timelapse",{method:"POST",body:new URLSearchParams(o)});return r.ok?(await r.json()).error:"The Pi didn\u2019t answer. Try again."}
 function button(t,f,off){const b=h("button","",t);b.type="button";b.disabled=!!off;b.onclick=f;return b}
 function play(d){const gone=(what,sure)=>async()=>{if(!confirm(sure))return;note=await ask({do:what,day:d.key});$("#film").hidden=true;$("#film").replaceChildren();load()};
@@ -250,9 +255,24 @@ function draw(s){
   const row=d=>h("div","row",h("div","",h("b","",d.name),h("small","",[d.photos?`${len(d.photos)} long${d.over?"":" so far"}`:"",d.video?`${d.mb} MB`:""].filter(Boolean).join(", "))),
     s.making===d.key?h("small","","Making video"):[d.photos?button(d.video?"Remake":"Make video",async()=>{note=await ask({do:"video",day:d.key});setTimeout(load,2500)},s.making):"",d.video?button("Play",()=>play(d)):""]);
   const seg=h("div","seg",tabs.map(([k,t])=>{const b=button(t,()=>{tab=k;drawn="";draw(s)});b.setAttribute("aria-pressed",String(k===tab));return b}));seg.setAttribute("role","group");seg.setAttribute("aria-label","Which videos");
-  $("#vids").hidden=false;$("#vids").replaceChildren(h("h2","","Videos"),seg,h("p","hint",K[2]+(tab==="all"?" Make it again any time to add what\u2019s new.":" Made by itself when it\u2019s over, if it comes to 3 seconds or more.")),...list.map(row),list.length?"":h("p","hint","No photos yet."));
-  $("#pics").hidden=!s.videos.some(v=>v.photos);$("#set").hidden=false;if(!filled){filled=true;for(const e of $("form").elements)if(e.name)e.checked=e.name.startsWith("make_")?s.settings.make.includes(e.name.slice(5)):s.settings[e.name];pace()}
+  $("#vids").hidden=false;$("#vids").replaceChildren(h("h2","","Make a video"),seg,h("p","hint",K[2]+(tab==="all"?" Make it again any time to add what\u2019s new.":" Made by itself when it\u2019s over, if it comes to 3 seconds or more.")),...list.map(row),list.length?"":h("p","hint","No photos yet."));
+  made(s);
+  $("#set").hidden=false;if(!filled){filled=true;for(const e of $("form").elements)if(e.name)e.checked=e.name.startsWith("make_")?s.settings.make.includes(e.name.slice(5)):s.settings[e.name];pace()}
 }
+const LABEL={day:"Day",week:"Week",month:"Month",year:"Year",all:"Since the start"};
+function made(s){
+  const got=s.videos.filter(v=>v.video).sort((a,b)=>b.made-a.made),can=got.filter(v=>v.key!==s.making);
+  for(const k of chosen)if(!can.some(v=>v.key===k))chosen.delete(k);
+  const again=()=>made(s),mb=n=>n>=1000?(n/1000).toFixed(1)+" GB":Math.round(n*10)/10+" MB",n=chosen.size,lost=got.filter(v=>chosen.has(v.key)&&!v.photos).length;
+  const wipe=button(n?`Delete ${n} video${n>1?"s":""}`:"Delete",async()=>{if(!confirm(`Delete ${n} video${n>1?"s":""}? Your photos stay.`+(lost?` ${lost} can\u2019t be made again, because the photos are already gone.`:"")))return;
+    note=await ask({do:"delete-video",day:[...chosen].join(",")});if(!note)chosen.clear();$("#film").hidden=true;$("#film").replaceChildren();drawn="";load()},!n);
+  const row=v=>{const c=h("input");c.type="checkbox";c.checked=chosen.has(v.key);c.disabled=v.key===s.making;c.setAttribute("aria-label",`Select ${v.name}`);c.onchange=()=>{c.checked?chosen.add(v.key):chosen.delete(v.key);again()};
+    return h("div","row",c,h("div","",h("b","",v.name),h("small","",`${LABEL[v.kind]}, ${mb(v.mb)}. Made ${when(v.made)}`)),v.key===s.making?h("small","","Remaking"):button("Play",()=>play(v)))};
+  $("#made").replaceChildren(h("h2","","Your videos"),note?h("p","warn",note):"",got.length?h("p","hint",`${got.length} video${got.length>1?"s":""}, ${mb(got.reduce((a,v)=>a+v.mb,0))}. Deleting one leaves its photos alone.`):h("p","hint","No videos yet. Make one on the Time lapse tab, or wait for the first day to finish."),
+    got.length?h("div","acts",button(n===can.length&&n?"Clear":"Select all",()=>{const all=n===can.length;chosen.clear();if(!all)for(const v of can)chosen.add(v.key);again()},!can.length),wipe):"",...got.map(row));
+}
+function at(){const v=location.hash==="#videos";$("main").dataset.at=v?"videos":"home";$("#t-videos").toggleAttribute("aria-current",v);$("#t-home").toggleAttribute("aria-current",!v);$("#film").hidden=true;$("#film").replaceChildren();scrollTo(0,0)}
+addEventListener("hashchange",at);at();
 $("form").onchange=pace;
 $("form").onsubmit=async e=>{e.preventDefault();const f={do:"save"};for(const x of e.target.elements)if(x.name&&(x.type!=="checkbox"||x.checked))f[x.name]=x.value;$("#said").textContent=await ask(f)||"Saved";load()};
 async function load(){try{const r=await fetch("/timelapse/state");if(!r.ok)throw 0;draw(await r.json())}catch{if(!drawn)$("#cam").replaceChildren(h("p","","The Pi didn\u2019t answer. Trying again."))}}
@@ -273,7 +293,8 @@ nav{display:flex;flex-wrap:wrap;gap:4px 8px;margin-bottom:12px}nav a,nav b{displ
 .grid.small{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}.grid.small span{padding:4px 8px 6px;font-size:15px}
 .acts{margin-top:12px}.acts .off{opacity:.4;pointer-events:none}
 </style></head><body>
-<header><h1>Photos</h1><a href="/timelapse">Time lapse</a></header>
+<header><h1>Photos</h1><a href="/">Displays</a></header>
+<div class="tabs" role="navigation" aria-label="Time lapse pages"><a href="/timelapse">Time lapse</a><a href="/timelapse#videos">Videos</a><a href="/timelapse/photos" aria-current="page">Photos</a></div>
 <nav aria-label="Folders"></nav><main><p class="hint">Loading...</p></main>
 <script>
 "use strict";

@@ -296,7 +296,8 @@ It takes photos in daylight, plus 45 minutes at dawn and dusk. Pick which time l
 `./timelapse.sh --off` stops it and keeps everything.
 
 The same photos make every video: each day, week (from Sunday), month and year, and all of it since the start.
-A day uses every photo, a week one every 10 minutes, and the rest one every half hour, or one a day near noon.
+A day uses every photo, a week one every 10 minutes, and the rest one every half hour from
+8 AM to 4 PM, so every day matches and none are dark, or one a day near noon.
 They're made by themselves when the day, week, month or year is over, if they'd run 3 seconds or more. The ones
 since the start are only made when you ask. **Delete video** leaves the photos alone, and a video you delete isn't made again
 unless you ask or it has new photos.

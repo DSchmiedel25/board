@@ -109,7 +109,7 @@ class Lapse(unittest.TestCase):
         self.assertTrue(18 <= each <= 24, each)
         v = self.videos(at(8, 1))
         self.assertEqual({k: x["photos"] for k, x in v.items()},
-                         {"m2027-01": 3 * each, "y2027": 3 * each, "all": 3 * each, "noon": 3})
+                         {"m2027-01": 48, "y2027": 48, "all": 48, "noon": 3})
         self.assertEqual([p.stem[-6:] for p in timelapse.picked("noon")], ["120000"] * 3)
         (self.root / "ask-video").write_text("all")
         self.settle(at(8, 1))
@@ -117,7 +117,7 @@ class Lapse(unittest.TestCase):
         self.assertTrue((self.root / "videos" / "Whole time lapse.mp4").exists())
         self.assertEqual(len(timelapse.days()), 3)
         self.x.chores(at(5, 12) + dt.timedelta(days=366), timelapse.settings())
-        self.assertEqual(self.videos(at(8, 1))["all"]["photos"], 3 * each)
+        self.assertEqual(self.videos(at(8, 1))["all"]["photos"], 48)
 
     def test_how_often_follows_whats_picked(self):
         for make, minutes in ((["day", "year"], 1), (["week", "month"], 10), (["month"], 30), (["noon"], 30), ([], 1)):
@@ -176,6 +176,21 @@ class Lapse(unittest.TestCase):
         for k, x in v.items():                                # what it says is what it uses, in order
             got = timelapse.picked(k)
             self.assertEqual((len(got), got), (x["photos"], sorted(got)))
+
+    def test_month_and_year_use_the_same_hours_and_no_dark_ones(self):
+        self.set(daylight=False)
+        for day in (5, 6):
+            for m in range(0, 1440, 10):
+                self.x.step(at(day, m // 60, m % 60))
+        for key in ("m2027-01", "y2027", "all"):
+            times = [(p.parent.name, p.stem[-6:-2]) for p in timelapse.picked(key)]
+            one = [t for d, t in times if d == "2027-01-05"]
+            self.assertEqual(one, ["%02d%02d" % (h, m) for h in range(8, 16) for m in (0, 30)])
+            self.assertEqual([t for d, t in times if d == "2027-01-06"], one)
+        self.assertEqual(len(timelapse.picked("2027-01-05")), 144)               # day and week keep the night
+        self.assertEqual(len(timelapse.picked("w2027-01-03")), 288)
+        sun = [dt.datetime(2027, 1, 1, h, tzinfo=NY) + dt.timedelta(days=d) for d in range(365) for h in timelapse.HOURS]
+        self.assertFalse([t for t in sun if timelapse.is_dark(t)])               # light at both ends, all year
 
     def test_when_each_is_over_and_what_its_called(self):
         self.assertEqual(timelapse.keys_for("2027-01-03")[1], "w2027-01-03")      # a Sunday
@@ -332,7 +347,7 @@ class Video(unittest.TestCase):
             folder.mkdir()
             for i, size in enumerate(["2304x1296"] * 3 + ["640x480"] * 3):
                 subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=" + size, "-frames:v", "1",
-                                str(folder / ("%d-000000.jpg" % (1000 + i)))], check=True)
+                                str(folder / ("%d-120000.jpg" % (1000 + i)))], check=True)
             timelapse.make_video("2027-01-05")
             out = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_name,width,height,nb_read_frames",
                                   "-of", "csv=p=0", str(timelapse.film("2027-01-05"))], capture_output=True, text=True).stdout.strip()

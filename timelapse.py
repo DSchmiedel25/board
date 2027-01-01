@@ -31,6 +31,7 @@ USUAL = {"on": True, "daylight": True, "make": list(PICK)}
 KEEP = 400                            # days of photos, so a whole year is there when it ends. Not tied to what's picked: unticking one can't delete anything
 EVERY = {"w": 10, "m": 30, "y": 30, "all": 30}        # minutes between the photos a longer video uses, so a month isn't half an hour long
 TWILIGHT = dt.timedelta(minutes=45)   # of dawn and dusk to include
+HOURS = (8, 16)                       # month and year videos only use these, which are light here all year, so every day matches
 FPS = 24
 SHORT = 3 * FPS                       # a day with fewer photos than this doesn't get a video by itself
 ROOM = 0.10                           # the drive runs the whole Pi, so stop well before it's full
@@ -158,6 +159,8 @@ def choose(key, got):
     gap = EVERY.get(key if key == "all" else key[0])
     if not gap:
         return got
+    if kind(key) != "week":
+        got = [p for p in got if HOURS[0] <= int(p[-10:-8]) < HOURS[1]]
     slots = {}
     for p in got:
         slots.setdefault(int(p.split("-")[0]) // (gap * 60), p)

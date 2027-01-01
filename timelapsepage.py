@@ -226,7 +226,7 @@ form button{margin-top:10px}
 "use strict";
 const $=s=>document.querySelector(s);
 function h(t,c,...k){const e=document.createElement(t);if(c)e.className=c;for(const x of k.flat())if(x!=null&&x!=="")e.append(x);return e}
-const KINDS=[["day","Day","Every photo that day."],["week","Week","One photo every 10 minutes."],["month","Month","One every half hour."],["year","Year","One every half hour."],["all","All","Everything since you started: one photo every half hour, or one a day."]];
+const KINDS=[["day","Day","Every photo that day."],["week","Week","One photo every 10 minutes."],["month","Month","One photo every half hour from 8 AM to 4 PM, so every day matches and none are dark."],["year","Year","One photo every half hour from 8 AM to 4 PM, so every day matches and none are dark."],["all","All","Everything since you started: one photo every half hour from 8 AM to 4 PM, or one a day."]];
 let tab="day";
 const PACE={day:1,week:10,month:30,year:30,noon:30};
 function pace(){const f=$("form").elements,on=Object.keys(PACE).filter(k=>f["make_"+k].checked),n=Math.min(...on.map(k=>PACE[k]));

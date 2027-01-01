@@ -118,6 +118,7 @@ launchctl bootout gui/$(id -u)/com.board.pixoo        # stop
 | `board.py` | Draws and pushes the Pixoo-64 screens |
 | `index.html` | The wall dashboard |
 | `pihole.py`, `piholepage.py` | Reads one or two Pi-holes, and the panel's `/pihole` page that adds them up |
+| `timelapse.py`, `timelapsepage.py` | A photo a minute from a camera at home, a video of each day, and the panel's `/timelapse` page |
 | `control.py` | Web panel on :8081 — both displays, uploads, and the wall's two editors |
 | `layout.py` | Wall slots, and the drag-and-drop layout editor |
 | `wallmedia.py` | Wall-resolution photo/GIF/video processing |
@@ -281,6 +282,27 @@ sudo systemctl restart pixoo control ticker guest
 
 The settings file has keys and guest links in it, so don't share that folder. Copies of the services
 and the cron jobs are in it too, under `system/`, for reference. Jellyfin and Uptime Kuma aren't included.
+
+### Time lapse
+
+For a Wi-Fi camera that uses the EseeCloud, IP Pro or VR Cam kind of app, read over the house network:
+
+```bash
+./timelapse.sh 192.168.1.173
+```
+
+It takes a photo every minute in daylight, plus 45 minutes at dawn and dusk, and makes the day's video after
+dark. See them at `:8081/timelapse`, where the settings are too. Run it again with a new address to switch
+cameras, and reserve that address in the router. `./timelapse.sh --off` stops it and keeps everything.
+
+A day with fewer than 72 photos doesn't get its own video. **Whole time lapse** on that page makes one from every photo
+so far, or from one a day near noon. For a long one, set the minutes between photos, and set the days to keep photos
+to longer than you want it to run.
+
+It's all in `/srv/timelapse`: photos for 30 days unless you change it, videos until you delete them. Photos stop if the drive gets
+under 10% free. None of it is in the nightly backup.
+
+To watch in Jellyfin, add a library: type Home Videos and Photos, folder `/srv/timelapse/videos`.
 
 ### Colors on the sign
 

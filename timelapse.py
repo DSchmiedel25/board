@@ -27,11 +27,12 @@ ROOT = Path(os.environ.get("TIMELAPSE_DIR", "/srv/timelapse"))
 FRAME = "http://127.0.0.1:11984/api/frame.jpeg?src=camera"     # go2rtc, which only this Pi can reach
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
 PICK = {"day": 1, "week": 10, "month": 30, "year": 30, "noon": 30}     # what can be picked, and the minutes between photos each needs
-USUAL = {"on": True, "daylight": True, "make": list(PICK)}
+USUAL = {"on": True, "daylight": True, "hide_name": True, "make": list(PICK)}
 KEEP = 400                            # days of photos, so a whole year is there when it ends. Not tied to what's picked: unticking one can't delete anything
 EVERY = {"w": 10, "m": 30, "y": 30, "all": 30}        # minutes between the photos a longer video uses, so a month isn't half an hour long
 TWILIGHT = dt.timedelta(minutes=45)   # of dawn and dusk to include
 HOURS = (8, 16)                       # month and year videos only use these, which are light here all year, so every day matches
+NAME_AT = "delogo=x=12:y=48:w=224:h=42"   # where the camera writes its name, under the time, in a 1920x1080 picture
 FPS = 24
 SHORT = 3 * FPS                       # a day with fewer photos than this doesn't get a video by itself
 ROOM = 0.10                           # the drive runs the whole Pi, so stop well before it's full
@@ -57,7 +58,8 @@ def change(form):
     make = [k for k in PICK if "make_" + k in form]
     if not make:
         return "Pick at least one time lapse."
-    safefile.write(str(ROOT / "settings.json"), {"on": "on" in form, "daylight": "daylight" in form, "make": make})
+    safefile.write(str(ROOT / "settings.json"), {"on": "on" in form, "daylight": "daylight" in form,
+                                                    "hide_name": "hide_name" in form, "make": make})
     return ""
 
 
@@ -223,6 +225,8 @@ def make_video(key):
     tmp = ROOT / "making.part"      # outside the videos folder, so Jellyfin never sees half of one
     # A fixed size, so a day still works when the camera was swapped halfway through
     size = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:-1:-1,format=yuv420p"
+    if settings()["hide_name"]:           # filled in from what's around it. The photos keep it
+        size += "," + NAME_AT
     try:
         shutil.rmtree(frames, ignore_errors=True)
         frames.mkdir()

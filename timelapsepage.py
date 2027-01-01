@@ -213,6 +213,7 @@ form button{margin-top:10px}
 <section id="set" hidden><h2>Settings</h2><form>
 <label><span>Take time-lapse photos</span><input type="checkbox" name="on"></label>
 <label><span>Only in daylight, plus 45 minutes at dawn and dusk</span><input type="checkbox" name="daylight"></label>
+<label><span>Hide the camera's name in videos</span><input type="checkbox" name="hide_name"></label>
 <h3>Time lapses to make</h3>
 <label><span>Each day</span><input type="checkbox" name="make_day"></label>
 <label><span>Each week</span><input type="checkbox" name="make_week"></label>

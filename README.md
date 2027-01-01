@@ -302,6 +302,8 @@ They're made by themselves when the day, week, month or year is over, if they'd 
 since the start are only made when you ask. **Delete video** leaves the photos alone, and a video you delete isn't made again
 unless you ask or it has new photos.
 
+The camera writes its name on every picture. Videos cover it, unless that's turned off on the page. Photos keep it.
+
 Look through the photos themselves at `:8081/timelapse/photos`, by month, week, day and hour.
 
 It's all in `/srv/timelapse`: photos for 400 days, and videos until you delete them. A year at a photo a minute is

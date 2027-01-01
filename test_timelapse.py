@@ -290,7 +290,7 @@ class Lapse(unittest.TestCase):
                 e.exception.close()
             self.assertIn("Pick", post(do="save", on="on"))
             self.assertEqual(post(do="save", make_noon="on", make_week="on", on="on"), "")
-            self.assertEqual(timelapse.settings(), {"on": True, "daylight": False, "make": ["week", "noon"]})
+            self.assertEqual(timelapse.settings(), {"on": True, "daylight": False, "hide_name": False, "make": ["week", "noon"]})
             self.assertEqual({v["key"] for v in json.load(urllib.request.urlopen(base + "/state"))["videos"]},
                              {"2027-01-05", "w2027-01-03", "noon"})           # the day's video is there already, so it stays
             self.assertTrue(post(do="video", day="../photos"))
@@ -358,6 +358,28 @@ class Video(unittest.TestCase):
                                   str(timelapse.film("all"))], capture_output=True, text=True).stdout.strip()
             self.assertEqual(out, "2")                        # six photos in one half hour, twice, count once each
             self.assertFalse(Path(tmp, "lined-up").exists())
+
+
+    def test_the_cameras_name_is_covered_and_the_time_isnt(self):
+        from PIL import Image, ImageDraw
+        with tempfile.TemporaryDirectory() as tmp, patch.object(timelapse, "ROOT", Path(tmp)):
+            timelapse.Lapse()
+            folder = Path(tmp, "photos", "2027-01-05")
+            folder.mkdir()
+            im = Image.new("RGB", (2304, 1296), (40, 60, 90))
+            pen = ImageDraw.Draw(im)
+            pen.rectangle((24, 10, 550, 42), fill="white")       # the time
+            pen.rectangle((24, 64, 272, 99), fill="white")       # the name
+            im.save(folder / "1000-120000.jpg", quality=95)
+
+            def bright(hide):
+                timelapse.safefile.write(str(Path(tmp, "settings.json")), {"hide_name": hide})
+                timelapse.make_video("2027-01-05")
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(timelapse.film("2027-01-05")), "-frames:v", "1", tmp + "/out.png"], check=True)
+                out = Image.open(tmp + "/out.png").convert("L")
+                return [out.getpixel(at) > 150 for at in ((200, 22), (30, 68), (120, 68), (220, 68))]
+            self.assertEqual(bright(True), [True, False, False, False])
+            self.assertEqual(bright(False), [True, True, True, True])
 
 
 if __name__ == "__main__":

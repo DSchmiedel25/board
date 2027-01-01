@@ -44,11 +44,14 @@ def act(form):
             return "There are no photos for that yet."
         (root / "ask-video").write_text(day)
         return ""
-    if do == "delete":
+    if do in ("delete-video", "delete-day"):
         day = form.get("day", "")
-        if not timelapse.DAY.fullmatch(day) or was.get("making") == day:
-            return "That day can't be deleted right now."
-        timelapse.delete(day)
+        if not (timelapse.KEY if do == "delete-video" else timelapse.DAY).fullmatch(day) or was.get("making") == day:
+            return "That can't be deleted right now."
+        if do == "delete-video":
+            timelapse.film(day).unlink(missing_ok=True)
+        else:
+            timelapse.delete_day(day)
         return ""
     if do == "photo":                     # waits for the camera, so the answer is what really happened
         (root / "ask-photo").touch()
@@ -136,7 +139,7 @@ img,video{display:block;width:100%;height:auto;border-radius:10px;background:var
 button{font:inherit;color:inherit;min-height:44px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);padding:8px 14px}
 button{font-weight:600;cursor:pointer}button:disabled{opacity:.5}
 .seg{display:flex;gap:6px;margin-bottom:4px}.seg button{flex:1;padding:8px 2px}.seg [aria-pressed=true]{background:var(--sodium);color:var(--bg);border-color:var(--sodium)}
-.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--rail)}.row:last-child{border:0;padding-bottom:0}
+.acts{display:flex;flex-wrap:wrap;gap:10px}.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--rail)}.row:last-child{border:0;padding-bottom:0}
 .row>div{flex:1;min-width:0}.row small{display:block}
 label{display:flex;align-items:center;gap:12px;min-height:44px;margin:8px 0}label span{flex:1}
 input[type=checkbox]{width:24px;height:24px;accent-color:var(--sodium)}
@@ -170,8 +173,10 @@ const when=t=>new Date(t*1000).toLocaleString("en-US",{month:"short",day:"numeri
 let filled=false,busy=false,note="",drawn="";
 async function ask(o){const r=await fetch("/timelapse",{method:"POST",body:new URLSearchParams(o)});return r.ok?(await r.json()).error:"The Pi didn\u2019t answer. Try again."}
 function button(t,f,off){const b=h("button","",t);b.type="button";b.disabled=!!off;b.onclick=f;return b}
-function play(d){const v=h("video"),a=h("a","","Save this video");v.src=a.href=`/timelapse/${d.key}.mp4?${d.made}`;v.controls=v.autoplay=v.muted=true;v.setAttribute("playsinline","");a.download=`timelapse-${d.key}.mp4`;a.textContent="Download this video";
-  $("#film").replaceChildren(h("h2","",d.name),v,h("p","hint",a),d.kind!=="day"?"":button("Delete this day",async()=>{if(!confirm(`Delete the video and photos from ${d.name}? This can\u2019t be undone.`))return;note=await ask({do:"delete",day:d.key});$("#film").hidden=true;$("#film").replaceChildren();load()}));$("#film").hidden=false;$("#film").scrollIntoView({block:"nearest"})}
+function play(d){const gone=(what,sure)=>async()=>{if(!confirm(sure))return;note=await ask({do:what,day:d.key});$("#film").hidden=true;$("#film").replaceChildren();load()};
+  const v=h("video"),a=h("a","","Save this video");v.src=a.href=`/timelapse/${d.key}.mp4?${d.made}`;v.controls=v.autoplay=v.muted=true;v.setAttribute("playsinline","");a.download=`timelapse-${d.key}.mp4`;a.textContent="Download this video";
+  $("#film").replaceChildren(h("h2","",d.name),v,h("p","hint",a),h("div","acts",button("Delete video",gone("delete-video",`Delete the video for ${d.name}? `+(d.photos?"Your photos stay, so you can make it again.":"Its photos are already gone, so you can\u2019t make it again."))),
+    d.kind==="day"&&d.photos?button("Delete video and photos",gone("delete-day",`Delete the video and all the photos from ${d.name}? This can\u2019t be undone, and longer time lapses will skip that day the next time they\u2019re made.`)):""));$("#film").hidden=false;$("#film").scrollIntoView({block:"nearest"})}
 function draw(s){
   if(!s.set_up){$("#cam").replaceChildren(h("h2","","No camera yet"),h("p","hint","On the board\u2019s Pi, in the board folder, run ./timelapse.sh and the camera\u2019s address."));return}
   const key=JSON.stringify([s,busy,note]);if(key===drawn)return;drawn=key;

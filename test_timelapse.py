@@ -135,6 +135,29 @@ class Lapse(unittest.TestCase):
         self.assertEqual(self.made, [])
         self.assertEqual(list(self.videos(at(6, 1))), ["noon"])
 
+    def test_a_deleted_video_stays_deleted_but_can_be_made_again(self):
+        self.x.step(at(5, 12))
+        self.settle(at(5, 20))
+        timelapse.film("2027-01-05").unlink()
+        self.settle(at(5, 21))
+        self.x = timelapse.Lapse(take=lambda: JPG)            # and through a restart
+        self.settle(at(6, 3))
+        self.assertEqual(self.made, ["2027-01-05"])
+        (self.root / "ask-video").write_text("2027-01-05")
+        self.settle(at(6, 4))
+        self.assertEqual(self.made, ["2027-01-05"] * 2)
+
+    def test_deleting_one_made_early_doesnt_cost_the_finished_one(self):
+        self.x.step(at(5, 12))
+        (self.root / "ask-video").write_text("w2027-01-03")
+        self.settle(at(5, 13))
+        timelapse.film("w2027-01-03").unlink()
+        self.x.step(at(6, 12))
+        for _ in range(3):
+            self.settle(at(10, 1))
+        self.assertEqual(self.made.count("w2027-01-03"), 2)
+        self.assertTrue(timelapse.film("w2027-01-03").exists())
+
     def test_unticking_never_deletes_photos(self):
         self.x.step(at(5, 12))
         self.set(make=["day"])
@@ -258,9 +281,12 @@ class Lapse(unittest.TestCase):
             self.assertTrue(post(do="video", day="../photos"))
             self.assertEqual(post(do="video", day="2027-01-05"), "")
             self.assertEqual((self.root / "ask-video").read_text(), "2027-01-05")
-            self.assertTrue(post(do="video", day="noon") == "" and post(do="delete", day="all"))
-            self.assertTrue(post(do="delete", day=".."))
-            self.assertEqual(post(do="delete", day="2027-01-05"), "")
+            self.assertTrue(post(do="video", day="noon") == "" and post(do="delete-day", day="all"))
+            self.assertTrue(post(do="delete-day", day="..") and post(do="delete-video", day="../x"))
+            self.assertEqual(post(do="delete-video", day="2027-01-05"), "")
+            self.assertFalse(timelapse.film("2027-01-05").exists())
+            self.assertEqual(len(timelapse.photos("2027-01-05")), 1)
+            self.assertEqual(post(do="delete-day", day="2027-01-05"), "")
             self.assertEqual(timelapse.days(), [])
             self.assertTrue((self.root / "photos").exists())
 

@@ -240,8 +240,8 @@ def make_video(key):
         shutil.rmtree(frames, ignore_errors=True)
 
 
-def delete(day):
-    """A day's video and the photos it came from, so it isn't made again."""
+def delete_day(day):
+    """A day's video and its photos."""
     film(day).unlink(missing_ok=True)
     shutil.rmtree(ROOT / "photos" / day, ignore_errors=True)
 
@@ -276,6 +276,10 @@ class Lapse:
         self.slot, self.wait_until, self.chores_at, self.misses = None, 0.0, 0.0, 0
         self.failed = {}                        # day -> photos it had when its video couldn't be made
         self.maker, self.why = None, None
+        try:
+            self.done = json.loads((ROOT / "done.json").read_text())
+        except (OSError, ValueError):
+            self.done = {}                      # video -> when it was last made, even if it's been deleted since
         self.say()
 
     def say(self, **new):
@@ -319,10 +323,16 @@ class Lapse:
         self.maker.start()
 
     def chores(self, now, conf):
-        """Make a video that's due, or if none are, clear out old photos. Videos are never deleted."""
-        for v in reversed(videos(now, conf)):
+        """Make a video that's due, or if none are, clear out old photos. Videos are never deleted.
+        One that was deleted, here or in Jellyfin, is only made again by itself if it has new photos."""
+        got = videos(now, conf)
+        done = {**self.done, **{v["key"]: v["made"] for v in got if v["video"]}}
+        if done != self.done:
+            self.done = done
+            write(ROOT / "done.json", json.dumps(done).encode())
+        for v in reversed(got):
             if v["over"] and v["photos"] and wanted(v["key"], conf) and (v["photos"] >= SHORT or v["video"]) and \
-                    (not v["video"] or v["last"] > v["made"]) and self.failed.get(v["key"]) != v["photos"]:
+                    v["last"] > done.get(v["key"], 0) and self.failed.get(v["key"]) != v["photos"]:
                 self.start_video(v["key"])
                 return
         oldest = (now - dt.timedelta(days=KEEP)).strftime("%Y-%m-%d")

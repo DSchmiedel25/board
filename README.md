@@ -298,7 +298,8 @@ It takes photos in daylight, plus 45 minutes at dawn and dusk. Pick which time l
 The same photos make every video: each day, week (from Sunday), month and year, and all of it since the start.
 A day uses every photo, a week one every 10 minutes, and the rest one every half hour, or one a day near noon.
 They're made by themselves when the day, week, month or year is over, if they'd run 3 seconds or more. The ones
-since the start are only made when you ask.
+since the start are only made when you ask. **Delete video** leaves the photos alone, and a video you delete isn't made again
+unless you ask or it has new photos.
 
 It's all in `/srv/timelapse`: photos for 400 days, and videos until you delete them. A year at a photo a minute is
 about 60 GB. Photos stop if the drive gets under 10% free. None of it is in the nightly backup.

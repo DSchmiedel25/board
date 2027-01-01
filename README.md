@@ -291,16 +291,21 @@ For a Wi-Fi camera that uses the EseeCloud, IP Pro or VR Cam kind of app, read o
 ./timelapse.sh 192.168.1.173
 ```
 
-It takes a photo every minute in daylight, plus 45 minutes at dawn and dusk, and makes the day's video after
-dark. See them at `:8081/timelapse`, where the settings are too. Run it again with a new address to switch
-cameras, and reserve that address in the router. `./timelapse.sh --off` stops it and keeps everything.
+It takes photos in daylight, plus 45 minutes at dawn and dusk. Pick which time lapses to make at
+`:8081/timelapse`, and it works out how often: every minute for a day's, every 10 for a week's, every 30 for the rest. Run it again with a new address to switch cameras, and reserve that address in the router.
+`./timelapse.sh --off` stops it and keeps everything.
 
-A day with fewer than 72 photos doesn't get its own video. **Whole time lapse** on that page makes one from every photo
-so far, or from one a day near noon. For a long one, set the minutes between photos, and set the days to keep photos
-to longer than you want it to run.
+The same photos make every video: each day, week (from Sunday), month and year, and all of it since the start.
+A day uses every photo, a week one every 10 minutes, and the rest one every half hour from
+8 AM to 4 PM, so every day matches and none are dark, or one a day near noon.
+They're made by themselves when the day, week, month or year is over, if they'd run 3 seconds or more. The ones
+since the start are only made when you ask. **Delete video** leaves the photos alone, and a video you delete isn't made again
+unless you ask or it has new photos.
 
-It's all in `/srv/timelapse`: photos for 30 days unless you change it, videos until you delete them. Photos stop if the drive gets
-under 10% free. None of it is in the nightly backup.
+Look through the photos themselves at `:8081/timelapse/photos`, by month, week, day and hour.
+
+It's all in `/srv/timelapse`: photos for 400 days, and videos until you delete them. A year at a photo a minute is
+about 60 GB. Photos stop if the drive gets under 10% free. None of it is in the nightly backup.
 
 To watch in Jellyfin, add a library: type Home Videos and Photos, folder `/srv/timelapse/videos`.
 

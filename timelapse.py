@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-timelapse.py — photos from a camera at home, a video of each day, and one of the whole thing.
+timelapse.py — photos from a camera at home, and videos of them: a day, a week, a month, a year or all of it.
 
 Runs as its own service, so nothing on the displays waits for it. go2rtc, a
 separate program timelapse.sh sets up, talks to the camera and hands over one
@@ -26,10 +26,12 @@ from sundown import is_dark
 ROOT = Path(os.environ.get("TIMELAPSE_DIR", "/srv/timelapse"))
 FRAME = "http://127.0.0.1:11984/api/frame.jpeg?src=camera"     # go2rtc, which only this Pi can reach
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
-USUAL = {"on": True, "daylight": True, "every_min": 1, "photo_days": 30}
-LIMITS = {"every_min": (1, 60), "photo_days": (1, 3650)}
-LONG = {"all": "Whole time lapse", "noon": "One photo a day"}      # the long videos, by what Jellyfin calls them
+PICK = {"day": 1, "week": 10, "month": 30, "year": 30, "noon": 30}     # what can be picked, and the minutes between photos each needs
+USUAL = {"on": True, "daylight": True, "make": list(PICK)}
+KEEP = 400                            # days of photos, so a whole year is there when it ends. Not tied to what's picked: unticking one can't delete anything
+EVERY = {"w": 10, "m": 30, "y": 30, "all": 30}        # minutes between the photos a longer video uses, so a month isn't half an hour long
 TWILIGHT = dt.timedelta(minutes=45)   # of dawn and dusk to include
+HOURS = (8, 16)                       # month and year videos only use these, which are light here all year, so every day matches
 FPS = 24
 SHORT = 3 * FPS                       # a day with fewer photos than this doesn't get a video by itself
 ROOM = 0.10                           # the drive runs the whole Pi, so stop well before it's full
@@ -45,19 +47,30 @@ def settings():
         got = safefile.read(str(ROOT / "settings.json"))
     except (OSError, ValueError):
         got = {}
-    return {**USUAL, **{k: v for k, v in got.items() if k in USUAL}}
+    conf = {**USUAL, **{k: v for k, v in got.items() if k in USUAL}}
+    conf["make"] = [k for k in PICK if k in conf["make"]] or list(PICK)
+    return conf
 
 
 def change(form):
     """Save what the page sent. Returns what's wrong with it, or ''."""
-    new = {"on": "on" in form, "daylight": "daylight" in form}
-    for k, (low, high) in LIMITS.items():
-        v = str(form.get(k, ""))
-        if not (v.isascii() and v.isdigit() and low <= int(v) <= high):
-            return "Use a whole number from %d to %d." % (low, high)
-        new[k] = int(v)
-    safefile.write(str(ROOT / "settings.json"), new)
+    make = [k for k in PICK if "make_" + k in form]
+    if not make:
+        return "Pick at least one time lapse."
+    safefile.write(str(ROOT / "settings.json"), {"on": "on" in form, "daylight": "daylight" in form, "make": make})
     return ""
+
+
+def every(conf):
+    """Minutes between photos: as often as the busiest video picked needs."""
+    return min(PICK[k] for k in conf["make"])
+
+
+def due(now, conf):
+    """Whether this is a time of day to take photos."""
+    if conf["make"] == ["noon"]:
+        return 11 <= now.hour < 13        # a few tries, in case one is missed
+    return light(now) or not conf["daylight"]
 
 
 def light(now):
@@ -92,82 +105,147 @@ def photos(day):
     return sorted((ROOT / "photos" / day).glob("*.jpg"))
 
 
-def film(day):
-    return ROOT / "videos" / (LONG.get(day, day) + ".mp4")
+# Every video has a key: 2027-01-05, w2027-01-03 (the week from that Sunday), m2027-01, y2027,
+# all (every half hour since the start) or noon (one photo a day since the start).
+FILES = ((r"(\d{4}-\d\d-\d\d)", "%s", ""), (r"Week of (\d{4}-\d\d-\d\d)", "Week of %s", "w"),
+         (r"Month (\d{4}-\d\d)", "Month %s", "m"), (r"Year (\d{4})", "Year %s", "y"),
+         (r"(Whole time lapse)", "Whole time lapse", "all"), (r"(One photo a day)", "One photo a day", "noon"))
+KEY = re.compile(r"w?\d{4}-\d\d-\d\d|m\d{4}-\d\d|y\d{4}|all|noon")
+KINDS = ("day", "week", "month", "year", "all")
 
 
-def picked(which):
-    """The photos a long video is made of: every one, or the one nearest noon each day."""
-    out = []
-    for folder in sorted((ROOT / "photos").glob("*")):
-        if DAY.fullmatch(folder.name):
-            got = photos(folder.name)
-            if which == "noon":
-                off = lambda p: abs(int(p.stem[-6:-4]) * 60 + int(p.stem[-4:-2]) - 720)
-                got = [p for p in sorted(got, key=off)[:1] if off(p) <= 180]
-            out += got
-    return out
+def kind(key):
+    return {"w": "week", "m": "month", "y": "year", "a": "all", "n": "all"}.get(key[0], "day")
 
 
-def long():
-    """How the long videos stand."""
-    out = {}
-    for which in LONG:
-        got, f = picked(which), film(which)
-        s = f.stat() if f.exists() else None
-        out[which] = {"photos": len(got), "since": got[0].parent.name if got else None, "video": bool(s),
-                      "mb": round(s.st_size / 1e6, 1) if s else None, "made": s.st_mtime if s else None}
-    return out
+def film(key):
+    """Where a video goes, under a name that reads well in Jellyfin."""
+    lead = key if key in ("all", "noon") else key[0] if key[0] in "wmy" else ""
+    name = next(f for _, f, k in FILES if k == lead)
+    return ROOT / "videos" / ((name % key[len(lead):] if "%s" in name else name) + ".mp4")
+
+
+def key_of(stem):
+    for want, _, lead in FILES:
+        m = re.fullmatch(want, stem)
+        if m:
+            return lead if lead in ("all", "noon") else lead + m[1]
+
+
+def keys_for(day):
+    """Every video a day's photos belong in."""
+    d = dt.date.fromisoformat(day)
+    return [day, "w%s" % (d - dt.timedelta(days=(d.weekday() + 1) % 7)), "m" + day[:7], "y" + day[:4], "all", "noon"]
+
+
+def over(key, now, conf):
+    """Whether a video has all the photos it's going to get."""
+    today = now.strftime("%Y-%m-%d")
+    if kind(key) == "day":
+        return finished(key, now, conf)
+    return kind(key) != "all" and key not in keys_for(today) and keys_for(today)[KINDS.index(kind(key))] > key
+
+
+def wanted(key, conf):
+    """Whether a video is one that's picked. The one since the start goes with the year."""
+    return {"all": "year", "noon": "noon"}.get(key, kind(key)) in conf["make"]
+
+
+def choose(key, got):
+    """Which of one day's photos a video uses."""
+    if key == "noon":
+        off = lambda p: abs(int(p[-10:-8]) * 60 + int(p[-8:-6]) - 720)
+        return [p for p in sorted(got, key=off)[:1] if off(p) <= 180]
+    gap = EVERY.get(key if key == "all" else key[0])
+    if not gap:
+        return got
+    if kind(key) != "week":
+        got = [p for p in got if HOURS[0] <= int(p[-10:-8]) < HOURS[1]]
+    slots = {}
+    for p in got:
+        slots.setdefault(int(p.split("-")[0]) // (gap * 60), p)
+    return list(slots.values())
 
 
 def days():
-    """Every day with photos or a video, newest first."""
+    return sorted(x.name for x in (ROOT / "photos").glob("*") if DAY.fullmatch(x.name))
+
+
+def picked(key):
+    """The photos a video is made of, in order."""
+    out = []
+    for day in days():
+        if key in keys_for(day):
+            out += [ROOT / "photos" / day / p for p in choose(key, [x.name for x in photos(day)])]
+    return out
+
+
+_counted = {}
+
+
+def count(day):
+    """How many photos each video gets from a day, when its folder last changed, and one to show for it. Remembered until
+    the folder changes, since a year at one a minute is 300,000 files."""
+    at = (ROOT / "photos" / day).stat().st_mtime_ns
+    was = _counted.get((ROOT, day))
+    if not was or was[0] != at:
+        got = [x.name for x in photos(day)]
+        was = _counted[ROOT, day] = (at, {k: len(choose(k, got)) for k in keys_for(day)}, at / 1e9,
+                                         (choose("noon", got) or got[-1:] or [None])[0])
+    return was[1:]
+
+
+def videos(now, conf):
+    """Every video there is, or could be from what's picked, newest first within its kind."""
     out = {}
-    blank = lambda day: {"day": day, "photos": 0, "video": False, "mb": None, "made": None}
-    for x in (ROOT / "photos").glob("*"):
-        if DAY.fullmatch(x.name):
-            n = len(photos(x.name))
-            if n:
-                out.setdefault(x.name, blank(x.name))["photos"] = n
+    blank = lambda k: {"key": k, "kind": kind(k), "photos": 0, "since": None, "last": 0, "over": over(k, now, conf),
+                       "video": False, "mb": None, "made": None}
+    for day in days():
+        try:
+            each, last, _ = count(day)
+        except OSError:
+            continue
+        for k, n in each.items():
+            if n and wanted(k, conf):
+                v = out.setdefault(k, blank(k))
+                v.update(photos=v["photos"] + n, since=v["since"] or day, last=max(v["last"], last))
     for x in (ROOT / "videos").glob("*.mp4"):
-        if DAY.fullmatch(x.stem):
-            s = x.stat()
-            out.setdefault(x.stem, blank(x.stem)).update(video=True, mb=round(s.st_size / 1e6, 1), made=s.st_mtime)
-    return sorted(out.values(), key=lambda d: d["day"], reverse=True)
+        k = key_of(x.stem)
+        if k:
+            st = x.stat()
+            out.setdefault(k, blank(k)).update(video=True, mb=round(st.st_size / 1e6, 1), made=st.st_mtime)
+    return sorted(sorted(out.values(), key=lambda v: v["key"], reverse=True), key=lambda v: (KINDS.index(v["kind"]), v["key"] == "noon"))
 
 
-def make_video(day):
-    """A day's video, or a long one. Every photo so far can take the Pi an hour or more once there's a year of them."""
-    frames = ROOT / "photos" / day
-    tmp = ROOT / (day + ".part")      # outside the videos folder, so Jellyfin never sees half of one
+def make_video(key):
+    """The longest ones can take the Pi an hour or more."""
+    frames = ROOT / "lined-up"            # ffmpeg reads one folder, so line them up in one
+    tmp = ROOT / "making.part"      # outside the videos folder, so Jellyfin never sees half of one
     # A fixed size, so a day still works when the camera was swapped halfway through
     size = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:-1:-1,format=yuv420p"
     try:
-        if day in LONG:                   # ffmpeg reads one folder, so line them up in one
-            frames = ROOT / "lined-up"
-            shutil.rmtree(frames, ignore_errors=True)
-            frames.mkdir()
-            for i, p in enumerate(picked(day)):
-                (frames / ("%07d.jpg" % i)).symlink_to(p)
+        shutil.rmtree(frames, ignore_errors=True)
+        frames.mkdir()
+        for i, p in enumerate(picked(key)):
+            (frames / ("%07d.jpg" % i)).symlink_to(p)
         r = subprocess.run(["nice", "-n", "15", "ffmpeg", "-nostdin", "-v", "error", "-y", "-framerate", str(FPS),
                             "-pattern_type", "glob", "-i", str(frames / "*.jpg"), "-vf", size,
                             "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-threads", "2",
                             "-movflags", "+faststart", "-f", "mp4", str(tmp)],
                            capture_output=True, text=True, timeout=12 * 3600)
         if r.returncode or not tmp.exists() or not tmp.stat().st_size:
-            print("video for %s failed: %s" % (day, r.stderr[-300:]), flush=True)
+            print("video for %s failed: %s" % (key, r.stderr[-300:]), flush=True)
             raise Trouble("Couldn't make the video.")
-        tmp.replace(film(day))
+        tmp.replace(film(key))
     except (OSError, subprocess.TimeoutExpired):
         raise Trouble("Couldn't make the video.") from None
     finally:
         tmp.unlink(missing_ok=True)
-        if day in LONG:
-            shutil.rmtree(ROOT / "lined-up", ignore_errors=True)
+        shutil.rmtree(frames, ignore_errors=True)
 
 
-def delete(day):
-    """A day's video and the photos it came from, so it isn't made again."""
+def delete_day(day):
+    """A day's video and its photos."""
     film(day).unlink(missing_ok=True)
     shutil.rmtree(ROOT / "photos" / day, ignore_errors=True)
 
@@ -202,6 +280,10 @@ class Lapse:
         self.slot, self.wait_until, self.chores_at, self.misses = None, 0.0, 0.0, 0
         self.failed = {}                        # day -> photos it had when its video couldn't be made
         self.maker, self.why = None, None
+        try:
+            self.done = json.loads((ROOT / "done.json").read_text())
+        except (OSError, ValueError):
+            self.done = {}                      # video -> when it was last made, even if it's been deleted since
         self.say()
 
     def say(self, **new):
@@ -229,7 +311,7 @@ class Lapse:
             self.say(error=str(e) if isinstance(e, Trouble) else "Couldn't save the photo.", tried=tried)
 
     def start_video(self, day):
-        n = len(picked(day) if day in LONG else photos(day))
+        n = len(picked(day))
         if not n or self.s["making"]:
             return
         self.why = None
@@ -245,22 +327,28 @@ class Lapse:
         self.maker.start()
 
     def chores(self, now, conf):
-        """Make the videos that are due, then clear out old photos. Videos are never deleted."""
-        oldest = (now - dt.timedelta(days=conf["photo_days"])).strftime("%Y-%m-%d")
-        for d in reversed(days()):
-            day = d["day"]
-            if not d["photos"]:
-                continue
-            if finished(day, now, conf) and (d["photos"] >= SHORT or d["video"]) and (not d["video"] or photos(day)[-1].stat().st_mtime > d["made"]) \
-                    and self.failed.get(day) != d["photos"]:
-                self.start_video(day)
-            elif day < oldest and self.s["making"] != day:
+        """Make a video that's due, or if none are, clear out old photos. Videos are never deleted.
+        One that was deleted, here or in Jellyfin, is only made again by itself if it has new photos."""
+        got = videos(now, conf)
+        done = {**self.done, **{v["key"]: v["made"] for v in got if v["video"]}}
+        if done != self.done:
+            self.done = done
+            write(ROOT / "done.json", json.dumps(done).encode())
+        for v in reversed(got):
+            if v["over"] and v["photos"] and wanted(v["key"], conf) and (v["photos"] >= SHORT or v["video"]) and \
+                    v["last"] > done.get(v["key"], 0) and self.failed.get(v["key"]) != v["photos"]:
+                self.start_video(v["key"])
+                return
+        oldest = (now - dt.timedelta(days=KEEP)).strftime("%Y-%m-%d")
+        for day in days():
+            if day < oldest and not self.s["making"]:
                 shutil.rmtree(ROOT / "photos" / day, ignore_errors=True)
 
     def step(self, now=None):
         now = now or dt.datetime.now().astimezone()
         if self.s["making"] and not self.maker.is_alive():
             self.say(making=None, video_error=self.why)
+            self.chores_at = 0.0          # there may be another
         conf, ask, want = settings(), ROOT / "ask-photo", ROOT / "ask-video"
         if ask.exists():
             ask.unlink(missing_ok=True)
@@ -268,12 +356,12 @@ class Lapse:
         if want.exists() and not self.s["making"]:
             day = want.read_text().strip()
             want.unlink(missing_ok=True)
-            if day in LONG or DAY.fullmatch(day):
+            if KEY.fullmatch(day):
                 self.start_video(day)
-        slot = int(now.timestamp() // (conf["every_min"] * 60))
+        slot = int(now.timestamp() // (every(conf) * 60))
         if slot != self.slot:
             self.slot = slot
-            if conf["on"] and time.monotonic() >= self.wait_until and (light(now) or not conf["daylight"]):
+            if conf["on"] and time.monotonic() >= self.wait_until and due(now, conf):
                 self.photo(now, keep=True)
         if time.monotonic() >= self.chores_at:
             self.chores_at = time.monotonic() + 300

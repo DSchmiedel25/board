@@ -1,0 +1,209 @@
+"""Offline checks for the time lapse: when photos are taken, what's kept, the day's video, and its page."""
+import datetime as dt
+import json
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+import control
+import timelapse
+
+NY = ZoneInfo("America/New_York")
+JPG = b"\xff\xd8 a photo \xff\xd9"
+
+
+def at(day, hour, minute=0, month=1):
+    return dt.datetime(2027, month, day, hour, minute, tzinfo=NY)
+
+
+class Lapse(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root, self.made = Path(tmp.name), []
+
+        def fake(day):
+            self.made.append(day)
+            timelapse.film(day).write_bytes(b"video")
+        for name, value in (("ROOT", self.root), ("make_video", fake), ("room", lambda: True)):
+            p = patch.object(timelapse, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.x = timelapse.Lapse(take=lambda: JPG)
+
+    def set(self, **new):
+        (self.root / "settings.json").write_text(json.dumps(new))
+
+    def settle(self, now):
+        for _ in range(2):
+            self.x.chores_at = 0
+            self.x.step(now)
+            if self.x.maker:
+                self.x.maker.join()
+        self.x.step(now)
+
+    def test_one_a_minute_in_daylight_with_dawn_and_dusk(self):
+        for s in range(0, 600, 20):
+            self.x.step(at(5, 12) + dt.timedelta(seconds=s))
+        self.x.step(at(5, 23))
+        self.assertEqual(len(timelapse.photos("2027-01-05")), 10)
+        self.assertTrue(timelapse.light(at(5, 7)) and timelapse.light(at(5, 17)))       # the sun is up 7:25 to 4:35
+        self.assertFalse(timelapse.light(at(5, 5)) or timelapse.light(at(5, 19)))
+
+    def test_all_night_when_asked(self):
+        self.set(daylight=False, every_min=5)
+        for m in (0, 1, 5):
+            self.x.step(at(5, 23, m))
+        self.assertEqual(len(timelapse.photos("2027-01-05")), 2)
+        self.settle(at(5, 23, 9))
+        self.assertEqual(self.made, [])
+        self.settle(at(6, 0, 10))
+        self.assertEqual(self.made, ["2027-01-05"])
+
+    def test_off_but_one_by_hand_still_works(self):
+        self.set(on=False)
+        self.x.step(at(5, 12))
+        self.assertFalse((self.root / "latest.jpg").exists())
+        (self.root / "ask-photo").touch()
+        self.x.step(at(5, 23))
+        self.assertEqual((self.root / "latest.jpg").read_bytes(), JPG)
+        self.assertEqual(timelapse.days(), [])
+
+    def test_one_video_after_dark_and_photos_go_later(self):
+        self.x.step(at(5, 12))
+        self.settle(at(5, 15))
+        self.assertEqual(self.made, [])
+        for now in (at(5, 20), at(5, 21), at(6, 3)):
+            self.settle(now)
+        self.assertEqual(self.made, ["2027-01-05"])
+        self.settle(at(4, 20, month=2))
+        self.assertTrue(timelapse.photos("2027-01-05"))
+        self.settle(at(5, 20, month=2))
+        self.assertFalse(timelapse.photos("2027-01-05"))
+        self.assertTrue(timelapse.film("2027-01-05").exists())
+
+    def test_a_bad_video_isnt_tried_all_night(self):
+        tries = []
+
+        def bad(day):
+            tries.append(day)
+            raise timelapse.Trouble("Couldn't make the video.")
+        self.x.step(at(5, 12))
+        with patch.object(timelapse, "make_video", bad):
+            for h in (20, 21, 22):
+                self.settle(at(5, h))
+        self.assertEqual(len(tries), 1)
+        self.assertTrue(timelapse.status()["video_error"])
+        self.assertTrue(timelapse.photos("2027-01-05"))
+
+    def test_a_camera_that_refuses_isnt_hammered(self):
+        tries = []
+
+        def no():
+            tries.append(1)
+            raise timelapse.Trouble("The camera isn't answering, or its password is wrong.")
+        self.x.take = no
+        for m in range(10):
+            self.x.step(at(5, 12, m))
+        self.assertEqual(len(tries), timelapse.PATIENCE)
+        self.assertIn("password", timelapse.status()["error"])
+        self.x.take, self.x.wait_until = (lambda: JPG), 0
+        self.x.step(at(5, 12, 11))
+        self.assertIsNone(timelapse.status()["error"])
+
+    def test_stops_before_the_drive_is_full(self):
+        with patch.object(timelapse, "room", lambda: False):
+            self.x.step(at(5, 12))
+        self.assertIn("full", timelapse.status()["error"])
+        self.assertEqual(timelapse.days(), [])
+
+    def test_what_the_reader_sends(self):
+        reply = [200, JPG]
+
+        class R(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(reply[0])
+                self.end_headers()
+                self.wfile.write(reply[1])
+
+            def log_message(self, *a):
+                pass
+        s = self.serve(R)
+        self.assertEqual(timelapse.grab(s), JPG)
+        for reply[:] in ([200, b""], [200, b"\xff\xd8 cut off"], [500, b"bubble://admin:hunter2@x"]):
+            with self.assertRaises(timelapse.Trouble) as e:
+                timelapse.grab(s)
+            self.assertNotIn("hunter2", str(e.exception))
+
+    def serve(self, handler):
+        s = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        return "http://127.0.0.1:%d" % s.server_port
+
+    def test_the_page(self):
+        base = self.serve(control.Handler) + "/timelapse"
+        self.x.step(at(5, 12))
+        self.settle(at(5, 20))
+
+        def post(**form):
+            with urllib.request.urlopen(base, "&".join("%s=%s" % x for x in form.items()).encode()) as r:
+                return json.load(r)["error"]
+        with patch.object(control.Handler, "log_message", lambda *a: None):
+            self.assertIn(b"<h1>Time lapse</h1>", urllib.request.urlopen(base).read())
+            s = json.load(urllib.request.urlopen(base + "/state"))
+            self.assertTrue(s["set_up"] and s["days"][0]["video"])
+            self.assertEqual(urllib.request.urlopen(base + "/latest.jpg").read(), JPG)
+            for asked, code, got, span in (("bytes=0-1", 206, b"vi", "bytes 0-1/5"), ("bytes=3-", 206, b"eo", "bytes 3-4/5"),
+                                           ("bytes=-2", 206, b"eo", "bytes 3-4/5"), ("bytes=1-99", 206, b"ideo", "bytes 1-4/5"), ("", 200, b"video", None)):
+                r = urllib.request.urlopen(urllib.request.Request(base + "/2027-01-05.mp4", headers={"Range": asked} if asked else {}))
+                self.assertEqual((r.status, r.read(), r.headers["Content-Range"]), (code, got, span))
+            for bad, code in (("/2027-01-06.mp4", 404), ("/../settings.json", 404), ("/settings.json", 404), ("/2027-01-05.mp4", 416)):
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    urllib.request.urlopen(urllib.request.Request(base + bad, headers={"Range": "bytes=9-"}))
+                self.assertEqual(e.exception.code, code)
+                e.exception.close()
+            self.assertTrue(post(do="save", every_min="0", photo_days="30"))
+            self.assertEqual(post(do="save", every_min="2", photo_days="9", on="on"), "")
+            self.assertEqual(timelapse.settings(), {"on": True, "daylight": False, "every_min": 2, "photo_days": 9})
+            self.assertTrue(post(do="video", day="../photos"))
+            self.assertEqual(post(do="video", day="2027-01-05"), "")
+            self.assertEqual((self.root / "ask-video").read_text(), "2027-01-05")
+            self.assertTrue(post(do="delete", day=".."))
+            self.assertEqual(post(do="delete", day="2027-01-05"), "")
+            self.assertEqual(timelapse.days(), [])
+            self.assertTrue((self.root / "photos").exists())
+
+    def test_page_before_its_set_up(self):
+        (self.root / "status.json").unlink()
+        s = json.load(urllib.request.urlopen(self.serve(control.Handler) + "/timelapse/state"))
+        self.assertEqual((s["set_up"], s["days"]), (False, []))
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+class Video(unittest.TestCase):
+    def test_real_one_even_when_the_camera_changes_size(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(timelapse, "ROOT", Path(tmp)):
+            timelapse.Lapse()
+            folder = Path(tmp, "photos", "2027-01-05")
+            folder.mkdir()
+            for i, size in enumerate(["2304x1296"] * 3 + ["640x480"] * 3):
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=" + size, "-frames:v", "1",
+                                str(folder / ("%d-000000.jpg" % (1000 + i)))], check=True)
+            timelapse.make_video("2027-01-05")
+            out = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_name,width,height,nb_read_frames",
+                                  "-of", "csv=p=0", str(timelapse.film("2027-01-05"))], capture_output=True, text=True).stdout.strip()
+            self.assertEqual(out, "h264,1920,1080,6")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -46,6 +46,7 @@ import photoedit as _photoedit
 import piholepage as _piholepage
 import shownow
 import signpage as _signpage
+import timelapsepage as _timelapsepage
 import together
 import wallmedia as _wall
 import wallpage as _wallpage
@@ -812,6 +813,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/pihole/stats":
             self._send(_piholepage.stats().encode(), "application/json")
             return
+        if path == "/timelapse" or path.startswith("/timelapse/"):
+            _timelapsepage.get(self, path)
+            return
         if path == "/layout":
             self._send(_layout.page().encode())
             return
@@ -882,6 +886,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/sign")
             self.send_header("Content-Length", "0")
             self.end_headers()
+            return
+
+        if path == "/timelapse":
+            form = dict(parse_qsl(self.rfile.read(n).decode("utf-8", "replace")))
+            self._send(json.dumps({"error": _timelapsepage.act(form)}).encode(), "application/json")
             return
 
         if path == "/movies":

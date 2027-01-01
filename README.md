@@ -295,7 +295,11 @@ It takes a photo every minute in daylight, plus 45 minutes at dawn and dusk, and
 dark. See them at `:8081/timelapse`, where the settings are too. Run it again with a new address to switch
 cameras, and reserve that address in the router. `./timelapse.sh --off` stops it and keeps everything.
 
-It's all in `/srv/timelapse`: photos for 30 days, videos until you delete them. Photos stop if the drive gets
+A day with fewer than 72 photos doesn't get its own video. **Whole time lapse** on that page makes one from every photo
+so far, or from one a day near noon. For a long one, set the minutes between photos, and set the days to keep photos
+to longer than you want it to run.
+
+It's all in `/srv/timelapse`: photos for 30 days unless you change it, videos until you delete them. Photos stop if the drive gets
 under 10% free. None of it is in the nightly backup.
 
 To watch in Jellyfin, add a library: type Home Videos and Photos, folder `/srv/timelapse/videos`.

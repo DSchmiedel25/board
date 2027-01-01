@@ -33,7 +33,7 @@ class Lapse(unittest.TestCase):
         def fake(day):
             self.made.append(day)
             timelapse.film(day).write_bytes(b"video")
-        for name, value in (("ROOT", self.root), ("make_video", fake), ("room", lambda: True)):
+        for name, value in (("ROOT", self.root), ("SHORT", 1), ("make_video", fake), ("room", lambda: True)):
             p = patch.object(timelapse, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -89,6 +89,27 @@ class Lapse(unittest.TestCase):
         self.settle(at(5, 20, month=2))
         self.assertFalse(timelapse.photos("2027-01-05"))
         self.assertTrue(timelapse.film("2027-01-05").exists())
+
+    def test_a_year_at_a_photo_every_half_hour(self):
+        self.set(every_min=30, photo_days=400)
+        timelapse.SHORT = 72                                  # setUp puts it back
+        for day in (5, 6, 7):
+            for m in range(0, 1440, 10):
+                self.x.step(at(day, m // 60, m % 60))
+            self.settle(at(day, 23))
+        self.assertEqual(self.made, [])                       # a second each isn't worth a video
+        long = timelapse.long()
+        each = len(timelapse.photos("2027-01-05"))
+        self.assertTrue(18 <= each <= 24, each)
+        self.assertEqual((long["all"]["photos"], long["all"]["since"], long["noon"]["photos"]), (3 * each, "2027-01-05", 3))
+        self.assertEqual([p.stem[-6:] for p in timelapse.picked("noon")], ["120000"] * 3)
+        (self.root / "ask-video").write_text("all")
+        self.settle(at(8, 1))
+        self.assertEqual(self.made, ["all"])
+        self.assertTrue((self.root / "videos" / "Whole time lapse.mp4").exists())
+        self.assertEqual(len(timelapse.days()), 3)            # the long one isn't taken for a day
+        self.x.chores(at(5, 12) + dt.timedelta(days=366), timelapse.settings())
+        self.assertEqual(timelapse.long()["all"]["photos"], 3 * each)
 
     def test_a_bad_video_isnt_tried_all_night(self):
         tries = []
@@ -178,6 +199,7 @@ class Lapse(unittest.TestCase):
             self.assertTrue(post(do="video", day="../photos"))
             self.assertEqual(post(do="video", day="2027-01-05"), "")
             self.assertEqual((self.root / "ask-video").read_text(), "2027-01-05")
+            self.assertTrue(post(do="video", day="noon") == "" and post(do="delete", day="all"))
             self.assertTrue(post(do="delete", day=".."))
             self.assertEqual(post(do="delete", day="2027-01-05"), "")
             self.assertEqual(timelapse.days(), [])
@@ -203,6 +225,12 @@ class Video(unittest.TestCase):
             out = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_name,width,height,nb_read_frames",
                                   "-of", "csv=p=0", str(timelapse.film("2027-01-05"))], capture_output=True, text=True).stdout.strip()
             self.assertEqual(out, "h264,1920,1080,6")
+            shutil.copytree(folder, folder.with_name("2027-01-06"))
+            timelapse.make_video("all")
+            out = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0",
+                                  str(timelapse.film("all"))], capture_output=True, text=True).stdout.strip()
+            self.assertEqual(out, "12")
+            self.assertFalse(Path(tmp, "lined-up").exists())
 
 
 if __name__ == "__main__":

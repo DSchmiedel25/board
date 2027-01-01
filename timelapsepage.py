@@ -10,7 +10,7 @@ import timelapse
 
 def state():
     s = timelapse.status()
-    return json.dumps({"set_up": bool(s), **s, "settings": timelapse.settings(), "days": timelapse.days() if s else []})
+    return json.dumps({"set_up": bool(s), **s, "settings": timelapse.settings(), "days": timelapse.days() if s else [], "long": timelapse.long() if s else {}})
 
 
 def act(form):
@@ -23,8 +23,9 @@ def act(form):
         return timelapse.change(form)
     if do == "video":
         day = form.get("day", "")
-        if not timelapse.DAY.fullmatch(day) or not timelapse.photos(day):
-            return "There are no photos from that day."
+        if day not in timelapse.LONG and not timelapse.DAY.fullmatch(day) or \
+                not (timelapse.picked(day) if day in timelapse.LONG else timelapse.photos(day)):
+            return "There are no photos for that yet."
         (root / "ask-video").write_text(day)
         return ""
     if do == "delete":
@@ -95,7 +96,7 @@ def get(handler, path):
         handler._send(state().encode(), "application/json")
     elif what == "latest.jpg":
         send(handler, timelapse.ROOT / "latest.jpg", "image/jpeg")
-    elif what.endswith(".mp4") and timelapse.DAY.fullmatch(what[:-4]):
+    elif what.endswith(".mp4") and (what[:-4] in timelapse.LONG or timelapse.DAY.fullmatch(what[:-4])):
         send(handler, timelapse.film(what[:-4]), "video/mp4")
     else:
         handler.send_error(404)
@@ -126,31 +127,35 @@ form button{margin-top:10px}
 @media (min-width:900px){body{max-width:760px}}
 </style></head><body>
 <header><h1>Time lapse</h1><a href="/">Displays</a></header>
-<main><section id="cam"><p class="hint">Loading...</p></section><section id="film" hidden></section><section id="days" hidden></section>
+<main><section id="cam"><p class="hint">Loading...</p></section><section id="film" hidden></section><section id="long" hidden></section><section id="days" hidden></section>
 <section id="set" hidden><h2>Settings</h2><form>
 <label><span>Take time-lapse photos</span><input type="checkbox" name="on"></label>
 <label><span>Only in daylight, plus 45 minutes at dawn and dusk</span><input type="checkbox" name="daylight"></label>
 <label><span>Minutes between photos</span><input type="number" name="every_min" min="1" max="60" inputmode="numeric"></label>
-<label><span>Days to keep photos</span><input type="number" name="photo_days" min="1" max="365" inputmode="numeric"></label>
+<label><span>Days to keep photos</span><input type="number" name="photo_days" min="1" max="3650" inputmode="numeric"></label>
 <button>Save</button><p class="hint" id="said" role="status"></p></form>
-<p class="hint">Each day's video is made after dark, or after midnight if photos go all night. Videos are kept until you delete them.</p></section></main>
+<p class="hint">A day with 72 photos or more gets its own video after dark, or after midnight if photos go all night. Videos are kept until you delete them. Photos older than the days above are deleted, and drop out of the whole time lapse the next time you make it.</p></section></main>
 <script>
 "use strict";
 const $=s=>document.querySelector(s);
 function h(t,c,...k){const e=document.createElement(t);if(c)e.className=c;for(const x of k.flat())if(x!=null&&x!=="")e.append(x);return e}
-const name=d=>new Date(d+"T12:00Z").toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric",timeZone:"UTC"});
+const LONG={all:"Every photo",noon:"One a day, near noon"};
+const name=d=>LONG[d]||new Date(d+"T12:00Z").toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric",timeZone:"UTC"});
 const when=t=>new Date(t*1000).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
 let filled=false,busy=false,note="",drawn="";
 async function ask(o){const r=await fetch("/timelapse",{method:"POST",body:new URLSearchParams(o)});return r.ok?(await r.json()).error:"The Pi didn\u2019t answer. Try again."}
 function button(t,f,off){const b=h("button","",t);b.type="button";b.disabled=!!off;b.onclick=f;return b}
-function play(d){const v=h("video"),a=h("a","","Save this video");v.src=a.href=`/timelapse/${d.day}.mp4?${d.made}`;v.controls=v.autoplay=v.muted=true;v.setAttribute("playsinline","");a.download=`timelapse-${d.day}.mp4`;
-  $("#film").replaceChildren(h("h2","",name(d.day)),v,h("p","hint",a),button("Delete this day",async()=>{if(!confirm(`Delete the video and photos from ${name(d.day)}? This can\u2019t be undone.`))return;note=await ask({do:"delete",day:d.day});$("#film").hidden=true;$("#film").replaceChildren();load()}));$("#film").hidden=false;$("#film").scrollIntoView({block:"nearest"})}
+function play(d){const v=h("video"),a=h("a","","Save this video");v.src=a.href=`/timelapse/${d.day}.mp4?${d.made}`;v.controls=v.autoplay=v.muted=true;v.setAttribute("playsinline","");a.download=`timelapse-${d.day}.mp4`;a.textContent="Download this video";
+  $("#film").replaceChildren(h("h2","",name(d.day)),v,h("p","hint",a),LONG[d.day]?"":button("Delete this day",async()=>{if(!confirm(`Delete the video and photos from ${name(d.day)}? This can\u2019t be undone.`))return;note=await ask({do:"delete",day:d.day});$("#film").hidden=true;$("#film").replaceChildren();load()}));$("#film").hidden=false;$("#film").scrollIntoView({block:"nearest"})}
 function draw(s){
   if(!s.set_up){$("#cam").replaceChildren(h("h2","","No camera yet"),h("p","hint","On the board\u2019s Pi, in the board folder, run ./timelapse.sh and the camera\u2019s address."));return}
   const key=JSON.stringify([s,busy,note]);if(key===drawn)return;drawn=key;
   const im=s.ok_at?h("img"):"";if(im){im.src="/timelapse/latest.jpg?"+s.ok_at;im.alt="Camera photo from "+when(s.ok_at)}
   $("#cam").replaceChildren(im,h("p","hint",s.ok_at?`Last photo ${when(s.ok_at)}.`:"No photo yet.",s.settings.on?"":" The time lapse is off."),s.error?h("p","warn",s.error):"",s.video_error?h("p","warn",s.video_error):"",note&&note!==s.error?h("p","warn",note):"",
     button(busy?"Taking it...":"Take a photo",async()=>{busy=true;note="";draw(s);try{note=await ask({do:"photo"})}catch{note="The Pi didn\u2019t answer. Try again."}busy=false;load()},busy));
+  const len=n=>{n=Math.round(n/24);return n<60?`${Math.max(1,n)} sec`:`${Math.floor(n/60)} min ${n%60} sec`},make=k=>async()=>{note=await ask({do:"video",day:k});setTimeout(load,2500)},L=s.long;
+  $("#long").hidden=!L.all.photos;if(L.all.photos)$("#long").replaceChildren(h("h2","","Whole time lapse"),h("p","hint",`${L.all.photos.toLocaleString("en-US")} photos since ${name(L.all.since)}. Make a video whenever you like. The photos keep going.`),...Object.keys(LONG).filter(k=>L[k].photos).map(k=>{const d={day:k,...L[k]};
+    return h("div","row",h("div","",h("b","",LONG[k]),h("small","",`${len(d.photos)} long now`+(d.video?`. Made ${when(d.made)}, ${d.mb} MB`:""))),s.making===k?h("small","","Making video"):[button(d.video?"Remake":"Make video",make(k),s.making),d.video?button("Play",()=>play(d)):""])}));
   $("#days").hidden=false;$("#days").replaceChildren(h("h2","","Days"),...(s.days.length?s.days.slice(0,60).map(d=>h("div","row",h("div","",h("b","",name(d.day)),h("small","",[d.photos?d.photos.toLocaleString("en-US")+" photos":"",d.video?d.mb+" MB video":""].filter(Boolean).join(", "))),
     s.making===d.day?h("small","","Making video"):[d.photos?button(d.video?"Remake":"Make video",async()=>{note=await ask({do:"video",day:d.day});setTimeout(load,2500)},s.making):"",d.video?button("Play",()=>play(d)):""])):[h("p","hint","The first video is made after the first day of photos.")]));
   $("#set").hidden=false;if(!filled){filled=true;for(const e of $("form").elements)if(e.name)e.type==="checkbox"?e.checked=s.settings[e.name]:e.value=s.settings[e.name]}

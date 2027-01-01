@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-timelapse.py — a photo every minute from a camera at home, and a video of each day.
+timelapse.py — photos from a camera at home, a video of each day, and one of the whole thing.
 
 Runs as its own service, so nothing on the displays waits for it. go2rtc, a
 separate program timelapse.sh sets up, talks to the camera and hands over one
@@ -27,9 +27,11 @@ ROOT = Path(os.environ.get("TIMELAPSE_DIR", "/srv/timelapse"))
 FRAME = "http://127.0.0.1:11984/api/frame.jpeg?src=camera"     # go2rtc, which only this Pi can reach
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
 USUAL = {"on": True, "daylight": True, "every_min": 1, "photo_days": 30}
-LIMITS = {"every_min": (1, 60), "photo_days": (1, 365)}
+LIMITS = {"every_min": (1, 60), "photo_days": (1, 3650)}
+LONG = {"all": "Whole time lapse", "noon": "One photo a day"}      # the long videos, by what Jellyfin calls them
 TWILIGHT = dt.timedelta(minutes=45)   # of dawn and dusk to include
 FPS = 24
+SHORT = 3 * FPS                       # a day with fewer photos than this doesn't get a video by itself
 ROOM = 0.10                           # the drive runs the whole Pi, so stop well before it's full
 PATIENCE, REST = 3, 300               # after this many misses in a row, wait, in case it's the password and the camera locks us out
 
@@ -91,7 +93,31 @@ def photos(day):
 
 
 def film(day):
-    return ROOT / "videos" / (day + ".mp4")
+    return ROOT / "videos" / (LONG.get(day, day) + ".mp4")
+
+
+def picked(which):
+    """The photos a long video is made of: every one, or the one nearest noon each day."""
+    out = []
+    for folder in sorted((ROOT / "photos").glob("*")):
+        if DAY.fullmatch(folder.name):
+            got = photos(folder.name)
+            if which == "noon":
+                off = lambda p: abs(int(p.stem[-6:-4]) * 60 + int(p.stem[-4:-2]) - 720)
+                got = [p for p in sorted(got, key=off)[:1] if off(p) <= 180]
+            out += got
+    return out
+
+
+def long():
+    """How the long videos stand."""
+    out = {}
+    for which in LONG:
+        got, f = picked(which), film(which)
+        s = f.stat() if f.exists() else None
+        out[which] = {"photos": len(got), "since": got[0].parent.name if got else None, "video": bool(s),
+                      "mb": round(s.st_size / 1e6, 1) if s else None, "made": s.st_mtime if s else None}
+    return out
 
 
 def days():
@@ -111,15 +137,23 @@ def days():
 
 
 def make_video(day):
+    """A day's video, or a long one. Every photo so far can take the Pi an hour or more once there's a year of them."""
+    frames = ROOT / "photos" / day
     tmp = ROOT / (day + ".part")      # outside the videos folder, so Jellyfin never sees half of one
     # A fixed size, so a day still works when the camera was swapped halfway through
     size = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:-1:-1,format=yuv420p"
     try:
+        if day in LONG:                   # ffmpeg reads one folder, so line them up in one
+            frames = ROOT / "lined-up"
+            shutil.rmtree(frames, ignore_errors=True)
+            frames.mkdir()
+            for i, p in enumerate(picked(day)):
+                (frames / ("%07d.jpg" % i)).symlink_to(p)
         r = subprocess.run(["nice", "-n", "15", "ffmpeg", "-nostdin", "-v", "error", "-y", "-framerate", str(FPS),
-                            "-pattern_type", "glob", "-i", str(ROOT / "photos" / day / "*.jpg"), "-vf", size,
+                            "-pattern_type", "glob", "-i", str(frames / "*.jpg"), "-vf", size,
                             "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-threads", "2",
                             "-movflags", "+faststart", "-f", "mp4", str(tmp)],
-                           capture_output=True, text=True, timeout=3600)
+                           capture_output=True, text=True, timeout=12 * 3600)
         if r.returncode or not tmp.exists() or not tmp.stat().st_size:
             print("video for %s failed: %s" % (day, r.stderr[-300:]), flush=True)
             raise Trouble("Couldn't make the video.")
@@ -128,6 +162,8 @@ def make_video(day):
         raise Trouble("Couldn't make the video.") from None
     finally:
         tmp.unlink(missing_ok=True)
+        if day in LONG:
+            shutil.rmtree(ROOT / "lined-up", ignore_errors=True)
 
 
 def delete(day):
@@ -193,7 +229,7 @@ class Lapse:
             self.say(error=str(e) if isinstance(e, Trouble) else "Couldn't save the photo.", tried=tried)
 
     def start_video(self, day):
-        n = len(photos(day))
+        n = len(picked(day) if day in LONG else photos(day))
         if not n or self.s["making"]:
             return
         self.why = None
@@ -215,7 +251,7 @@ class Lapse:
             day = d["day"]
             if not d["photos"]:
                 continue
-            if finished(day, now, conf) and (not d["video"] or photos(day)[-1].stat().st_mtime > d["made"]) \
+            if finished(day, now, conf) and (d["photos"] >= SHORT or d["video"]) and (not d["video"] or photos(day)[-1].stat().st_mtime > d["made"]) \
                     and self.failed.get(day) != d["photos"]:
                 self.start_video(day)
             elif day < oldest and self.s["making"] != day:
@@ -232,7 +268,7 @@ class Lapse:
         if want.exists() and not self.s["making"]:
             day = want.read_text().strip()
             want.unlink(missing_ok=True)
-            if DAY.fullmatch(day):
+            if day in LONG or DAY.fullmatch(day):
                 self.start_video(day)
         slot = int(now.timestamp() // (conf["every_min"] * 60))
         if slot != self.slot:

@@ -26,8 +26,9 @@ from sundown import is_dark
 ROOT = Path(os.environ.get("TIMELAPSE_DIR", "/srv/timelapse"))
 FRAME = "http://127.0.0.1:11984/api/frame.jpeg?src=camera"     # go2rtc, which only this Pi can reach
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
-USUAL = {"on": True, "daylight": True, "every_min": 1, "photo_days": 400}
-LIMITS = {"every_min": (1, 60), "photo_days": (1, 3650)}
+PICK = {"day": 1, "week": 10, "month": 30, "year": 30, "noon": 30}     # what can be picked, and the minutes between photos each needs
+USUAL = {"on": True, "daylight": True, "make": list(PICK)}
+KEEP = 400                            # days of photos, so a whole year is there when it ends. Not tied to what's picked: unticking one can't delete anything
 EVERY = {"w": 10, "m": 30, "y": 30, "all": 30}        # minutes between the photos a longer video uses, so a month isn't half an hour long
 TWILIGHT = dt.timedelta(minutes=45)   # of dawn and dusk to include
 FPS = 24
@@ -45,19 +46,30 @@ def settings():
         got = safefile.read(str(ROOT / "settings.json"))
     except (OSError, ValueError):
         got = {}
-    return {**USUAL, **{k: v for k, v in got.items() if k in USUAL}}
+    conf = {**USUAL, **{k: v for k, v in got.items() if k in USUAL}}
+    conf["make"] = [k for k in PICK if k in conf["make"]] or list(PICK)
+    return conf
 
 
 def change(form):
     """Save what the page sent. Returns what's wrong with it, or ''."""
-    new = {"on": "on" in form, "daylight": "daylight" in form}
-    for k, (low, high) in LIMITS.items():
-        v = str(form.get(k, ""))
-        if not (v.isascii() and v.isdigit() and low <= int(v) <= high):
-            return "Use a whole number from %d to %d." % (low, high)
-        new[k] = int(v)
-    safefile.write(str(ROOT / "settings.json"), new)
+    make = [k for k in PICK if "make_" + k in form]
+    if not make:
+        return "Pick at least one time lapse."
+    safefile.write(str(ROOT / "settings.json"), {"on": "on" in form, "daylight": "daylight" in form, "make": make})
     return ""
+
+
+def every(conf):
+    """Minutes between photos: as often as the busiest video picked needs."""
+    return min(PICK[k] for k in conf["make"])
+
+
+def due(now, conf):
+    """Whether this is a time of day to take photos."""
+    if conf["make"] == ["noon"]:
+        return 11 <= now.hour < 13        # a few tries, in case one is missed
+    return light(now) or not conf["daylight"]
 
 
 def light(now):
@@ -133,6 +145,11 @@ def over(key, now, conf):
     return kind(key) != "all" and key not in keys_for(today) and keys_for(today)[KINDS.index(kind(key))] > key
 
 
+def wanted(key, conf):
+    """Whether a video is one that's picked. The one since the start goes with the year."""
+    return {"all": "year", "noon": "noon"}.get(key, kind(key)) in conf["make"]
+
+
 def choose(key, got):
     """Which of one day's photos a video uses."""
     if key == "noon":
@@ -175,7 +192,7 @@ def count(day):
 
 
 def videos(now, conf):
-    """Every video there is or could be, newest first within its kind."""
+    """Every video there is, or could be from what's picked, newest first within its kind."""
     out = {}
     blank = lambda k: {"key": k, "kind": kind(k), "photos": 0, "since": None, "last": 0, "over": over(k, now, conf),
                        "video": False, "mb": None, "made": None}
@@ -185,7 +202,7 @@ def videos(now, conf):
         except OSError:
             continue
         for k, n in each.items():
-            if n:
+            if n and wanted(k, conf):
                 v = out.setdefault(k, blank(k))
                 v.update(photos=v["photos"] + n, since=v["since"] or day, last=max(v["last"], last))
     for x in (ROOT / "videos").glob("*.mp4"):
@@ -304,11 +321,11 @@ class Lapse:
     def chores(self, now, conf):
         """Make a video that's due, or if none are, clear out old photos. Videos are never deleted."""
         for v in reversed(videos(now, conf)):
-            if v["over"] and v["photos"] and (v["photos"] >= SHORT or v["video"]) and \
+            if v["over"] and v["photos"] and wanted(v["key"], conf) and (v["photos"] >= SHORT or v["video"]) and \
                     (not v["video"] or v["last"] > v["made"]) and self.failed.get(v["key"]) != v["photos"]:
                 self.start_video(v["key"])
                 return
-        oldest = (now - dt.timedelta(days=conf["photo_days"])).strftime("%Y-%m-%d")
+        oldest = (now - dt.timedelta(days=KEEP)).strftime("%Y-%m-%d")
         for day in days():
             if day < oldest and not self.s["making"]:
                 shutil.rmtree(ROOT / "photos" / day, ignore_errors=True)
@@ -327,10 +344,10 @@ class Lapse:
             want.unlink(missing_ok=True)
             if KEY.fullmatch(day):
                 self.start_video(day)
-        slot = int(now.timestamp() // (conf["every_min"] * 60))
+        slot = int(now.timestamp() // (every(conf) * 60))
         if slot != self.slot:
             self.slot = slot
-            if conf["on"] and time.monotonic() >= self.wait_until and (light(now) or not conf["daylight"]):
+            if conf["on"] and time.monotonic() >= self.wait_until and due(now, conf):
                 self.photo(now, keep=True)
         if time.monotonic() >= self.chores_at:
             self.chores_at = time.monotonic() + 300

@@ -60,13 +60,14 @@ class Lapse(unittest.TestCase):
         self.assertFalse(timelapse.light(at(5, 5)) or timelapse.light(at(5, 19)))
 
     def test_all_night_when_asked(self):
-        self.set(daylight=False, every_min=5)
-        for m in (0, 1, 5):
+        self.set(daylight=False, make=["week"])
+        for m in (0, 1, 10):
             self.x.step(at(5, 23, m))
         self.assertEqual(len(timelapse.photos("2027-01-05")), 2)
-        self.settle(at(5, 23, 9))
+        self.settle(at(5, 23, 19))
         self.assertEqual(self.made, [])
-        self.settle(at(6, 0, 10))
+        self.set(daylight=False, make=["day"])
+        self.settle(at(6, 0, 0))
         self.assertEqual(self.made, ["2027-01-05"])
 
     def test_off_but_one_by_hand_still_works(self):
@@ -85,19 +86,19 @@ class Lapse(unittest.TestCase):
         for now in (at(5, 20), at(5, 21), at(6, 3)):
             self.settle(now)
         self.assertEqual(self.made, ["2027-01-05"])
-        self.set(photo_days=30)
         self.settle(at(10, 1))
         self.assertEqual(self.made[1:], ["w2027-01-03"])      # the week is over at midnight on Saturday
         for _ in range(2):
             self.settle(at(4, 20, month=2))
         self.assertEqual(self.made[2:], ["m2027-01"])
         self.assertTrue(timelapse.photos("2027-01-05"))
-        self.settle(at(5, 20, month=2))
+        for _ in range(4):
+            self.settle(at(5, 12) + dt.timedelta(days=timelapse.KEEP + 1))
         self.assertFalse(timelapse.photos("2027-01-05"))
         self.assertTrue(timelapse.film("2027-01-05").exists())
 
     def test_a_year_at_a_photo_every_half_hour(self):
-        self.set(every_min=30, photo_days=400)
+        self.set(make=["month", "year", "noon"])
         timelapse.SHORT = 72                                  # setUp puts it back
         for day in (5, 6, 7):
             for m in range(0, 1440, 10):
@@ -107,8 +108,8 @@ class Lapse(unittest.TestCase):
         each = len(timelapse.photos("2027-01-05"))
         self.assertTrue(18 <= each <= 24, each)
         v = self.videos(at(8, 1))
-        self.assertEqual({k: v[k]["photos"] for k in ("2027-01-05", "w2027-01-03", "m2027-01", "y2027", "all", "noon")},
-                         {"2027-01-05": each, "w2027-01-03": 3 * each, "m2027-01": 3 * each, "y2027": 3 * each, "all": 3 * each, "noon": 3})
+        self.assertEqual({k: x["photos"] for k, x in v.items()},
+                         {"m2027-01": 3 * each, "y2027": 3 * each, "all": 3 * each, "noon": 3})
         self.assertEqual([p.stem[-6:] for p in timelapse.picked("noon")], ["120000"] * 3)
         (self.root / "ask-video").write_text("all")
         self.settle(at(8, 1))
@@ -117,6 +118,29 @@ class Lapse(unittest.TestCase):
         self.assertEqual(len(timelapse.days()), 3)
         self.x.chores(at(5, 12) + dt.timedelta(days=366), timelapse.settings())
         self.assertEqual(self.videos(at(8, 1))["all"]["photos"], 3 * each)
+
+    def test_how_often_follows_whats_picked(self):
+        for make, minutes in ((["day", "year"], 1), (["week", "month"], 10), (["month"], 30), (["noon"], 30), ([], 1)):
+            self.set(make=make)
+            self.assertEqual(timelapse.every(timelapse.settings()), minutes, make)
+        self.set(every_min=30, photo_days=30)                 # from before, and no longer used
+        self.assertEqual(timelapse.settings(), timelapse.USUAL)
+
+    def test_only_noon_takes_a_few_around_noon(self):
+        self.set(make=["noon"])
+        for m in range(0, 1440, 10):
+            self.x.step(at(5, m // 60, m % 60))
+        self.assertEqual([p.stem[-6:-2] for p in timelapse.photos("2027-01-05")], ["1100", "1130", "1200", "1230"])
+        self.settle(at(6, 1))
+        self.assertEqual(self.made, [])
+        self.assertEqual(list(self.videos(at(6, 1))), ["noon"])
+
+    def test_unticking_never_deletes_photos(self):
+        self.x.step(at(5, 12))
+        self.set(make=["day"])
+        for _ in range(4):
+            self.settle(at(5, 12) + dt.timedelta(days=390))
+        self.assertTrue(timelapse.photos("2027-01-05"))
 
     def videos(self, now):
         return {v["key"]: v for v in timelapse.videos(now, timelapse.settings())}
@@ -226,9 +250,11 @@ class Lapse(unittest.TestCase):
                     urllib.request.urlopen(urllib.request.Request(base + bad, headers={"Range": "bytes=9-"}))
                 self.assertEqual(e.exception.code, code)
                 e.exception.close()
-            self.assertTrue(post(do="save", every_min="0", photo_days="30"))
-            self.assertEqual(post(do="save", every_min="2", photo_days="9", on="on"), "")
-            self.assertEqual(timelapse.settings(), {"on": True, "daylight": False, "every_min": 2, "photo_days": 9})
+            self.assertIn("Pick", post(do="save", on="on"))
+            self.assertEqual(post(do="save", make_noon="on", make_week="on", on="on"), "")
+            self.assertEqual(timelapse.settings(), {"on": True, "daylight": False, "make": ["week", "noon"]})
+            self.assertEqual({v["key"] for v in json.load(urllib.request.urlopen(base + "/state"))["videos"]},
+                             {"2027-01-05", "w2027-01-03", "noon"})           # the day's video is there already, so it stays
             self.assertTrue(post(do="video", day="../photos"))
             self.assertEqual(post(do="video", day="2027-01-05"), "")
             self.assertEqual((self.root / "ask-video").read_text(), "2027-01-05")

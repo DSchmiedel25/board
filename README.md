@@ -291,8 +291,8 @@ For a Wi-Fi camera that uses the EseeCloud, IP Pro or VR Cam kind of app, read o
 ./timelapse.sh 192.168.1.173
 ```
 
-It takes a photo every minute in daylight, plus 45 minutes at dawn and dusk. See them at `:8081/timelapse`, where
-the settings are too. Run it again with a new address to switch cameras, and reserve that address in the router.
+It takes photos in daylight, plus 45 minutes at dawn and dusk. Pick which time lapses to make at
+`:8081/timelapse`, and it works out how often: every minute for a day's, every 10 for a week's, every 30 for the rest. Run it again with a new address to switch cameras, and reserve that address in the router.
 `./timelapse.sh --off` stops it and keeps everything.
 
 The same photos make every video: each day, week (from Sunday), month and year, and all of it since the start.

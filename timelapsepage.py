@@ -129,17 +129,17 @@ PAGE = r"""<!doctype html>
 body{background:var(--bg);color:var(--dust);font:17px/1.45 system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;padding:14px 16px calc(32px + env(safe-area-inset-bottom))}
 a{color:var(--sodium)}:focus-visible{outline:3px solid var(--dust);outline-offset:2px;border-radius:6px}
 header{display:flex;align-items:center;justify-content:space-between;min-height:44px;margin-bottom:10px}
-h1{font-size:22px}h2{font-size:18px;margin-bottom:8px}
+h1{font-size:22px}h3{font-size:16px;margin:16px 0 4px}h2{font-size:18px;margin-bottom:8px}
 section{background:var(--panel);border-radius:14px;padding:16px;margin-bottom:16px}
 img,video{display:block;width:100%;height:auto;border-radius:10px;background:var(--sunk)}
 .hint,small{color:var(--slate);font-size:15px}.hint{margin:10px 0}.warn{color:var(--sodium);margin:10px 0}
-button,input[type=number]{font:inherit;color:inherit;min-height:44px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);padding:8px 14px}
+button{font:inherit;color:inherit;min-height:44px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);padding:8px 14px}
 button{font-weight:600;cursor:pointer}button:disabled{opacity:.5}
 .seg{display:flex;gap:6px;margin-bottom:4px}.seg button{flex:1;padding:8px 2px}.seg [aria-pressed=true]{background:var(--sodium);color:var(--bg);border-color:var(--sodium)}
 .row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--rail)}.row:last-child{border:0;padding-bottom:0}
 .row>div{flex:1;min-width:0}.row small{display:block}
 label{display:flex;align-items:center;gap:12px;min-height:44px;margin:8px 0}label span{flex:1}
-input[type=checkbox]{width:24px;height:24px;accent-color:var(--sodium)}input[type=number]{width:92px;text-align:right}
+input[type=checkbox]{width:24px;height:24px;accent-color:var(--sodium)}
 form button{margin-top:10px}
 @media (min-width:900px){body{max-width:760px}}
 </style></head><body>
@@ -148,16 +148,24 @@ form button{margin-top:10px}
 <section id="set" hidden><h2>Settings</h2><form>
 <label><span>Take time-lapse photos</span><input type="checkbox" name="on"></label>
 <label><span>Only in daylight, plus 45 minutes at dawn and dusk</span><input type="checkbox" name="daylight"></label>
-<label><span>Minutes between photos</span><input type="number" name="every_min" min="1" max="60" inputmode="numeric"></label>
-<label><span>Days to keep photos</span><input type="number" name="photo_days" min="1" max="3650" inputmode="numeric"></label>
+<h3>Time lapses to make</h3>
+<label><span>Each day</span><input type="checkbox" name="make_day"></label>
+<label><span>Each week</span><input type="checkbox" name="make_week"></label>
+<label><span>Each month</span><input type="checkbox" name="make_month"></label>
+<label><span>Each year, and everything since the start</span><input type="checkbox" name="make_year"></label>
+<label><span>One photo a day, near noon</span><input type="checkbox" name="make_noon"></label>
+<p class="hint" id="pace"></p>
 <button>Save</button><p class="hint" id="said" role="status"></p></form>
-<p class="hint">Photos older than that are deleted, and can't go in a new video. Videos are kept.</p></section></main>
+<p class="hint">Photos are kept for 400 days, so a whole year is there when it ends. Videos are kept until you delete them.</p></section></main>
 <script>
 "use strict";
 const $=s=>document.querySelector(s);
 function h(t,c,...k){const e=document.createElement(t);if(c)e.className=c;for(const x of k.flat())if(x!=null&&x!=="")e.append(x);return e}
 const KINDS=[["day","Day","Every photo that day."],["week","Week","One photo every 10 minutes."],["month","Month","One every half hour."],["year","Year","One every half hour."],["all","All","Everything since you started: one photo every half hour, or one a day."]];
 let tab="day";
+const PACE={day:1,week:10,month:30,year:30,noon:30};
+function pace(){const f=$("form").elements,on=Object.keys(PACE).filter(k=>f["make_"+k].checked),n=Math.min(...on.map(k=>PACE[k]));
+  $("#pace").textContent=!on.length?"Pick at least one.":on.join()==="noon"?"That takes a few photos around noon each day.":`That takes a photo every ${n===1?"minute":n+" minutes"}.`}
 const when=t=>new Date(t*1000).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
 let filled=false,busy=false,note="",drawn="";
 async function ask(o){const r=await fetch("/timelapse",{method:"POST",body:new URLSearchParams(o)});return r.ok?(await r.json()).error:"The Pi didn\u2019t answer. Try again."}
@@ -170,13 +178,14 @@ function draw(s){
   const im=s.ok_at?h("img"):"";if(im){im.src="/timelapse/latest.jpg?"+s.ok_at;im.alt="Camera photo from "+when(s.ok_at)}
   $("#cam").replaceChildren(im,h("p","hint",s.ok_at?`Last photo ${when(s.ok_at)}.`:"No photo yet.",s.settings.on?"":" The time lapse is off."),s.error?h("p","warn",s.error):"",s.video_error?h("p","warn",s.video_error):"",note&&note!==s.error?h("p","warn",note):"",
     button(busy?"Taking it...":"Take a photo",async()=>{busy=true;note="";draw(s);try{note=await ask({do:"photo"})}catch{note="The Pi didn\u2019t answer. Try again."}busy=false;load()},busy));
-  const len=n=>{n=Math.round(n/24);return n<60?`${Math.max(1,n)} sec`:`${Math.floor(n/60)} min ${n%60} sec`},K=KINDS.find(k=>k[0]===tab),list=s.videos.filter(v=>v.kind===tab).slice(0,60);
+  const len=n=>{n=Math.round(n/24);return n<60?`${Math.max(1,n)} sec`:`${Math.floor(n/60)} min ${n%60} sec`},M=s.settings.make,tabs=KINDS.filter(([k])=>M.includes(k)||s.videos.some(v=>v.kind===k)||k==="all"&&(M.includes("year")||M.includes("noon"))),K=tabs.find(k=>k[0]===tab)||tabs[0];tab=K[0];const list=s.videos.filter(v=>v.kind===tab).slice(0,60);
   const row=d=>h("div","row",h("div","",h("b","",d.name),h("small","",[d.photos?`${len(d.photos)} long${d.over?"":" so far"}`:"",d.video?`${d.mb} MB`:""].filter(Boolean).join(", "))),
     s.making===d.key?h("small","","Making video"):[d.photos?button(d.video?"Remake":"Make video",async()=>{note=await ask({do:"video",day:d.key});setTimeout(load,2500)},s.making):"",d.video?button("Play",()=>play(d)):""]);
-  const seg=h("div","seg",KINDS.map(([k,t])=>{const b=button(t,()=>{tab=k;drawn="";draw(s)});b.setAttribute("aria-pressed",String(k===tab));return b}));seg.setAttribute("role","group");seg.setAttribute("aria-label","Which videos");
+  const seg=h("div","seg",tabs.map(([k,t])=>{const b=button(t,()=>{tab=k;drawn="";draw(s)});b.setAttribute("aria-pressed",String(k===tab));return b}));seg.setAttribute("role","group");seg.setAttribute("aria-label","Which videos");
   $("#vids").hidden=false;$("#vids").replaceChildren(h("h2","","Videos"),seg,h("p","hint",K[2]+(tab==="all"?" Make it again any time to add what\u2019s new.":" Made by itself when it\u2019s over, if it comes to 3 seconds or more.")),...list.map(row),list.length?"":h("p","hint","No photos yet."));
-  $("#set").hidden=false;if(!filled){filled=true;for(const e of $("form").elements)if(e.name)e.type==="checkbox"?e.checked=s.settings[e.name]:e.value=s.settings[e.name]}
+  $("#set").hidden=false;if(!filled){filled=true;for(const e of $("form").elements)if(e.name)e.checked=e.name.startsWith("make_")?s.settings.make.includes(e.name.slice(5)):s.settings[e.name];pace()}
 }
+$("form").onchange=pace;
 $("form").onsubmit=async e=>{e.preventDefault();const f={do:"save"};for(const x of e.target.elements)if(x.name&&(x.type!=="checkbox"||x.checked))f[x.name]=x.value;$("#said").textContent=await ask(f)||"Saved";load()};
 async function load(){try{const r=await fetch("/timelapse/state");if(!r.ok)throw 0;draw(await r.json())}catch{if(!drawn)$("#cam").replaceChildren(h("p","","The Pi didn\u2019t answer. Trying again."))}}
 load();setInterval(()=>{if(!document.hidden&&!busy)load()},10000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)load()});

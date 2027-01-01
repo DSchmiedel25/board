@@ -290,6 +290,33 @@ class Lapse(unittest.TestCase):
             self.assertEqual(timelapse.days(), [])
             self.assertTrue((self.root / "photos").exists())
 
+    def test_looking_through_photos(self):
+        import io
+        from PIL import Image
+        big = io.BytesIO()
+        Image.new("RGB", (2304, 1296), "teal").save(big, "JPEG")
+        self.x.take = big.getvalue
+        for h in (11, 12, 13):
+            self.x.step(at(5, h))
+        self.x.step(at(6, 9))
+        base = self.serve(control.Handler) + "/timelapse/"
+        with patch.object(control.Handler, "log_message", lambda *a: None):
+            self.assertIn(b"<h1>Photos</h1>", urllib.request.urlopen(base + "photos").read())
+            days = json.load(urllib.request.urlopen(base + "photos/all.json"))
+            self.assertEqual([d[:2] for d in days], [["2027-01-05", 3], ["2027-01-06", 1]])
+            names = json.load(urllib.request.urlopen(base + "photos/2027-01-05.json"))
+            self.assertEqual([n[-6:] for n in names], ["110000", "120000", "130000"])
+            self.assertEqual(days[0][2], names[1])            # the one nearest noon stands for the day
+            self.assertEqual(urllib.request.urlopen(base + "photos/2027-01-05/%s.jpg" % names[0]).read(), big.getvalue())
+            small = urllib.request.urlopen(base + "thumbs/2027-01-05/%s.jpg" % names[0]).read()
+            self.assertEqual(Image.open(io.BytesIO(small)).size, (480, 270))
+            for bad in ("photos/2027-01-05/%s.jpg" % names[0].replace("11", "10"), "photos/../settings.json", "photos/2027-01-05/..%2f..%2fsettings.jpg",
+                        "thumbs/2027-01-05/nope.jpg", "thumbs/2027-01-09/1799172000-130000.jpg", "photos/x.json", "thumbs"):
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    urllib.request.urlopen(base + bad)
+                self.assertEqual(e.exception.code, 404, bad)
+                e.exception.close()
+
     def test_page_before_its_set_up(self):
         (self.root / "status.json").unlink()
         s = json.load(urllib.request.urlopen(self.serve(control.Handler) + "/timelapse/state"))

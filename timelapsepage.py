@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """timelapsepage.py: the camera's page on the panel, at /timelapse."""
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -28,6 +29,65 @@ def state():
     s, conf = timelapse.status(), timelapse.settings()
     got = timelapse.videos(dt.datetime.now().astimezone(), conf) if s else []
     return json.dumps({"set_up": bool(s), **s, "settings": conf, "videos": [{**v, "name": name(v["key"])} for v in got]})
+
+
+NAME = re.compile(r"\d{9,11}-\d{6}")
+
+
+def album():
+    """Every day with photos: its date, how many, and one to show for it. The page sorts them into folders."""
+    out = []
+    for day in timelapse.days():
+        try:
+            each, _, cover = timelapse.count(day)
+        except OSError:
+            continue
+        if cover:
+            out.append([day, each[day], cover[:-4]])
+    return out
+
+
+def thumb(path):
+    """A small copy, so an hour of photos isn't 12 MB."""
+    from PIL import Image
+    with Image.open(path) as im:
+        im.draft("RGB", (480, 480))       # lets the decoder skip most of the work
+        im.thumbnail((480, 480))
+        out = io.BytesIO()
+        im.convert("RGB").save(out, "JPEG", quality=75)
+    return out.getvalue()
+
+
+def look(handler, what):
+    """The photos page and what it shows: photos, photos/all.json, photos/DAY.json, photos/DAY/NAME.jpg, thumbs/DAY/NAME.jpg"""
+    bits = what.split("/")
+    if what == "photos":
+        handler._send(PHOTOS.encode())
+        return
+    if what == "photos/all.json":
+        handler._send(json.dumps(album()).encode(), "application/json")
+        return
+    if len(bits) == 2 and bits[0] == "photos" and bits[1].endswith(".json") and timelapse.DAY.fullmatch(bits[1][:-5]):
+        handler._send(json.dumps([p.stem for p in timelapse.photos(bits[1][:-5])]).encode(), "application/json")
+        return
+    if len(bits) == 3 and timelapse.DAY.fullmatch(bits[1]) and bits[2].endswith(".jpg") and NAME.fullmatch(bits[2][:-4]):
+        path = timelapse.ROOT / "photos" / bits[1] / bits[2]
+        if bits[0] == "photos":
+            send(handler, path, "image/jpeg", "private, max-age=604800")
+            return
+        try:
+            small = thumb(path)
+        except (OSError, ValueError):
+            handler.send_error(404)
+            return
+        handler.send_response(200)
+        handler.send_header("Content-Type", "image/jpeg")
+        handler.send_header("Cache-Control", "private, max-age=604800")
+        handler.send_header("Content-Length", str(len(small)))
+        handler.end_headers()
+        handler.wfile.write(small)
+        return
+    handler.send_error(404)
 
 
 def act(form):
@@ -65,7 +125,7 @@ def act(form):
     return "That button isn't known."
 
 
-def send(handler, path, ctype):
+def send(handler, path, ctype, cache="no-cache"):
     """A file, or the part of it asked for. iPhones won't play a video without that."""
     try:
         f = open(path, "rb")
@@ -91,7 +151,7 @@ def send(handler, path, ctype):
             handler.send_response(200)
         handler.send_header("Content-Type", ctype)
         handler.send_header("Accept-Ranges", "bytes")
-        handler.send_header("Cache-Control", "no-cache")
+        handler.send_header("Cache-Control", cache)
         handler.send_header("Content-Length", str(last - first + 1))
         handler.end_headers()
         f.seek(first)
@@ -111,6 +171,8 @@ def get(handler, path):
     what = path[len("/timelapse"):].strip("/")
     if not what:
         handler._send(PAGE.encode())
+    elif what.split("/")[0] in ("photos", "thumbs"):
+        look(handler, what)
     elif what == "state":
         handler._send(state().encode(), "application/json")
     elif what == "latest.jpg":
@@ -139,7 +201,7 @@ img,video{display:block;width:100%;height:auto;border-radius:10px;background:var
 button{font:inherit;color:inherit;min-height:44px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);padding:8px 14px}
 button{font-weight:600;cursor:pointer}button:disabled{opacity:.5}
 .seg{display:flex;gap:6px;margin-bottom:4px}.seg button{flex:1;padding:8px 2px}.seg [aria-pressed=true]{background:var(--sodium);color:var(--bg);border-color:var(--sodium)}
-.acts{display:flex;flex-wrap:wrap;gap:10px}.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--rail)}.row:last-child{border:0;padding-bottom:0}
+.btn{display:inline-flex;align-items:center;min-height:44px;border-radius:10px;border:1px solid var(--rail);background:var(--sunk);color:inherit;font-weight:600;text-decoration:none;padding:8px 14px}.acts{display:flex;flex-wrap:wrap;gap:10px}.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--rail)}.row:last-child{border:0;padding-bottom:0}
 .row>div{flex:1;min-width:0}.row small{display:block}
 label{display:flex;align-items:center;gap:12px;min-height:44px;margin:8px 0}label span{flex:1}
 input[type=checkbox]{width:24px;height:24px;accent-color:var(--sodium)}
@@ -147,7 +209,7 @@ form button{margin-top:10px}
 @media (min-width:900px){body{max-width:760px}}
 </style></head><body>
 <header><h1>Time lapse</h1><a href="/">Displays</a></header>
-<main><section id="cam"><p class="hint">Loading...</p></section><section id="film" hidden></section><section id="vids" hidden></section>
+<main><section id="cam"><p class="hint">Loading...</p></section><section id="film" hidden></section><section id="vids" hidden></section><section id="pics" hidden><h2>Photos</h2><p class="hint">Look through every photo by month, week, day and hour.</p><p><a class="btn" href="/timelapse/photos">Open photos</a></p></section>
 <section id="set" hidden><h2>Settings</h2><form>
 <label><span>Take time-lapse photos</span><input type="checkbox" name="on"></label>
 <label><span>Only in daylight, plus 45 minutes at dawn and dusk</span><input type="checkbox" name="daylight"></label>
@@ -188,10 +250,66 @@ function draw(s){
     s.making===d.key?h("small","","Making video"):[d.photos?button(d.video?"Remake":"Make video",async()=>{note=await ask({do:"video",day:d.key});setTimeout(load,2500)},s.making):"",d.video?button("Play",()=>play(d)):""]);
   const seg=h("div","seg",tabs.map(([k,t])=>{const b=button(t,()=>{tab=k;drawn="";draw(s)});b.setAttribute("aria-pressed",String(k===tab));return b}));seg.setAttribute("role","group");seg.setAttribute("aria-label","Which videos");
   $("#vids").hidden=false;$("#vids").replaceChildren(h("h2","","Videos"),seg,h("p","hint",K[2]+(tab==="all"?" Make it again any time to add what\u2019s new.":" Made by itself when it\u2019s over, if it comes to 3 seconds or more.")),...list.map(row),list.length?"":h("p","hint","No photos yet."));
-  $("#set").hidden=false;if(!filled){filled=true;for(const e of $("form").elements)if(e.name)e.checked=e.name.startsWith("make_")?s.settings.make.includes(e.name.slice(5)):s.settings[e.name];pace()}
+  $("#pics").hidden=!s.videos.some(v=>v.photos);$("#set").hidden=false;if(!filled){filled=true;for(const e of $("form").elements)if(e.name)e.checked=e.name.startsWith("make_")?s.settings.make.includes(e.name.slice(5)):s.settings[e.name];pace()}
 }
 $("form").onchange=pace;
 $("form").onsubmit=async e=>{e.preventDefault();const f={do:"save"};for(const x of e.target.elements)if(x.name&&(x.type!=="checkbox"||x.checked))f[x.name]=x.value;$("#said").textContent=await ask(f)||"Saved";load()};
 async function load(){try{const r=await fetch("/timelapse/state");if(!r.ok)throw 0;draw(await r.json())}catch{if(!drawn)$("#cam").replaceChildren(h("p","","The Pi didn\u2019t answer. Trying again."))}}
 load();setInterval(()=>{if(!document.hidden&&!busy)load()},10000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)load()});
 </script></body></html>"""
+
+
+PHOTOS = (r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Time-lapse photos</title>
+<style>
+""" + PAGE[PAGE.index(":root{"):PAGE.index("</style>")] + r"""
+nav{display:flex;flex-wrap:wrap;gap:4px 8px;margin-bottom:12px}nav a,nav b{display:inline-flex;align-items:center;min-height:36px}nav a::after{content:"/";color:var(--slate);margin-left:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.grid a{color:inherit;text-decoration:none;background:var(--panel);border-radius:12px;overflow:hidden;display:block}
+.grid img{aspect-ratio:16/9;object-fit:cover;border-radius:0}.grid span{display:block;padding:8px 10px 10px}.grid small{display:block}
+.grid.small{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}.grid.small span{padding:4px 8px 6px;font-size:15px}
+.acts{margin-top:12px}.acts .off{opacity:.4;pointer-events:none}
+</style></head><body>
+<header><h1>Photos</h1><a href="/timelapse">Time lapse</a></header>
+<nav aria-label="Folders"></nav><main><p class="hint">Loading...</p></main>
+<script>
+"use strict";
+// The address says where you are: #2027-01/2027-01-03/2027-01-05/13/1799172000-130000, for month, week, day, hour and photo.
+const $=s=>document.querySelector(s),days={};let all=null;
+function h(t,c,...k){const e=document.createElement(t);if(c)e.className=c;for(const x of k.flat())if(x!=null&&x!=="")e.append(x);return e}
+const fmt=(d,o)=>new Date(d+"T12:00Z").toLocaleDateString("en-US",{...o,timeZone:"UTC"});
+const month=m=>fmt(m+"-01",{month:"long",year:"numeric"}),plus=(d,n)=>new Date(Date.parse(d+"T12:00Z")+n*864e5).toISOString().slice(0,10);
+const week=d=>plus(d,-new Date(d+"T12:00Z").getUTCDay()),md={month:"short",day:"numeric"},weekName=w=>`${fmt(w,md)} to ${fmt(plus(w,6),md)}`,dayName=d=>fmt(d,{weekday:"short",...md});
+const hour=n=>`${n%12||12} ${n<12?"AM":"PM"}`,hourOf=p=>+p.slice(-6,-4),time=p=>`${hourOf(p)%12||12}:${p.slice(-4,-2)} ${hourOf(p)<12?"AM":"PM"}`;
+const many=n=>n.toLocaleString("en-US")+(n===1?" photo":" photos");
+function card(to,day,cover,title,sub){const a=h("a"),i=h("img");a.href="#"+to;i.loading="lazy";i.alt="";i.src=`/timelapse/thumbs/${day}/${cover}.jpg`;a.append(i,h("span","",title,sub?h("small","",sub):""));return a}
+function folders(rows,key,to,name){const g=new Map();for(const r of rows){const k=key(r[0]);if(!g.has(k))g.set(k,[]);g.get(k).push(r)}
+  return h("div","grid",[...g].reverse().map(([k,v])=>{const mid=v[v.length>>1];return card(to+k,mid[0],mid[2],name(k),many(v.reduce((a,r)=>a+r[1],0)))}))}
+async function get(u){const r=await fetch(u);if(!r.ok)throw 0;return r.json()}
+async function show(){
+  const at=location.hash,[m,w,d,hr,pic]=at.slice(1).split("/").map(decodeURIComponent),names=[["","All"],m&&[m,month(m)],w&&[`${m}/${w}`,weekName(w)],d&&[`${m}/${w}/${d}`,dayName(d)],hr&&[`${m}/${w}/${d}/${hr}`,hour(+hr)],pic&&["",time(pic)]].filter(Boolean);
+  try{
+    all=all&&m?all:await get("/timelapse/photos/all.json");
+    let body;
+    if(!all.length)body=h("p","hint","No photos yet.");
+    else if(!m)body=folders(all,x=>x.slice(0,7),"",month);
+    else if(!w)body=folders(all.filter(r=>r[0].startsWith(m)),week,m+"/",weekName);
+    else if(!d)body=folders(all.filter(r=>r[0].startsWith(m)&&week(r[0])===w),x=>x,`${m}/${w}/`,dayName);
+    else{
+      const got=days[d]&&pic?days[d]:days[d]=await get(`/timelapse/photos/${d}.json`),base=`${m}/${w}/${d}/`;
+      if(!hr){const g=new Map();for(const p of got){const k=hourOf(p);if(!g.has(k))g.set(k,[]);g.get(k).push(p)}
+        body=h("div","grid",[...g].map(([k,v])=>card(base+k,d,v[v.length>>1],hour(k),many(v.length))))}
+      else if(!pic)body=h("div","grid small",got.filter(p=>hourOf(p)===+hr).map(p=>card(`${base}${hr}/${p}`,d,p,time(p))));
+      else{const i=got.indexOf(pic),im=h("img"),src=`/timelapse/photos/${d}/${pic}.jpg`,dl=h("a","btn","Download");im.src=dl.href=src;im.alt=`Photo from ${dayName(d)} at ${time(pic)}`;dl.download=`timelapse-${d}-${pic.slice(-6)}.jpg`;
+        const step=(t,p,id)=>{const a=h("a","btn"+(p?"":" off"),t);a.id=id;if(p){a.href=`#${base}${hourOf(p)}/${p}`;a.onclick=e=>{e.preventDefault();location.replace(a.href)}}else a.setAttribute("aria-disabled","true");return a};
+        body=h("section","",im,h("p","hint",`${dayName(d)}, ${time(pic)}`),h("div","acts",step("Earlier",got[i-1],"prev"),step("Later",got[i+1],"next"),dl))}
+    }
+    if(at!==location.hash)return;
+    $("nav").replaceChildren(...names.map(([to,t],i)=>{if(i===names.length-1)return h("b","",t);const a=h("a","",t);a.href="#"+to;return a}));
+    $("main").replaceChildren(body);if(!pic)scrollTo(0,0);
+  }catch{$("main").replaceChildren(h("p","hint","Couldn\u2019t load the photos. Go back and try again."))}
+}
+addEventListener("hashchange",show);addEventListener("keydown",e=>{const b={ArrowLeft:"#prev",ArrowRight:"#next"}[e.key];if(b)$(b)?.click()});show();
+</script></body></html>""")

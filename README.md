@@ -301,6 +301,8 @@ They're made by themselves when the day, week, month or year is over, if they'd 
 since the start are only made when you ask. **Delete video** leaves the photos alone, and a video you delete isn't made again
 unless you ask or it has new photos.
 
+Look through the photos themselves at `:8081/timelapse/photos`, by month, week, day and hour.
+
 It's all in `/srv/timelapse`: photos for 400 days, and videos until you delete them. A year at a photo a minute is
 about 60 GB. Photos stop if the drive gets under 10% free. None of it is in the nightly backup.
 

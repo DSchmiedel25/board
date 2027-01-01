@@ -181,13 +181,14 @@ _counted = {}
 
 
 def count(day):
-    """How many photos each video gets from a day, and when its folder last changed. Remembered until
+    """How many photos each video gets from a day, when its folder last changed, and one to show for it. Remembered until
     the folder changes, since a year at one a minute is 300,000 files."""
     at = (ROOT / "photos" / day).stat().st_mtime_ns
     was = _counted.get((ROOT, day))
     if not was or was[0] != at:
         got = [x.name for x in photos(day)]
-        was = _counted[ROOT, day] = (at, {k: len(choose(k, got)) for k in keys_for(day)}, at / 1e9)
+        was = _counted[ROOT, day] = (at, {k: len(choose(k, got)) for k in keys_for(day)}, at / 1e9,
+                                         (choose("noon", got) or got[-1:] or [None])[0])
     return was[1:]
 
 
@@ -198,7 +199,7 @@ def videos(now, conf):
                        "video": False, "mb": None, "made": None}
     for day in days():
         try:
-            each, last = count(day)
+            each, last, _ = count(day)
         except OSError:
             continue
         for k, n in each.items():

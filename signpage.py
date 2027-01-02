@@ -28,6 +28,7 @@ from signemoji import EMOJI, PICK
 from signfont import GLYPHS
 
 SIGN = os.path.join(DATA_DIR, "sign.json")
+LAMP = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".lifx.json")     # lifx_jf.py knows of one
 MAX_TEXT, MAX_NAME, MAX_COUNTDOWNS = 90, 30, 10
 MAX_MESSAGES = 100                    # from one person at a time
 COLORS = ("white", "red", "orange", "yellow", "green", "cyan", "blue", "purple")
@@ -1305,7 +1306,7 @@ def _settings(d, sides, pixoo_order):
             ("PPS", "%g" % conf["pps"]),
             ("LAMP", '<details id="d_lamp"><summary><h2>Lamp</h2></summary><input type="hidden" name="has_lamp" value="1"><label class="tog"><span>Joins in with the displays'
              '<small>If it\'s on, it changes color for a moment when a storm is coming, at sunset, and when a guest sends a photo.</small></span>'
-             '<input type="checkbox" name="lamp"%s></label></details>' % (" checked" if conf["lamp"] else "") if LIFX_IP else ""),
+             '<input type="checkbox" name="lamp"%s></label></details>' % (" checked" if conf["lamp"] else "") if LIFX_IP or os.path.exists(LAMP) else ""),
             ("SCROLLS", slider("scrolls", "Times through, at least", conf["scrolls"], 1, 4, " ")), ("SPLIT", "".join('<label class="tog"><span>%s</span><input type="checkbox" name="h_%s"%s></label>' % (
                 dict((k, words) for k, words, _ in ticker.CARDS)[k], k, " checked" if on else "")
                 for k, on in conf["split"].items())))

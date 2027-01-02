@@ -19,6 +19,7 @@ import timelapsepage
 
 NY = ZoneInfo("America/New_York")
 JPG = b"\xff\xd8 a photo \xff\xd9"
+CLOCK_OK = timelapse.clock_ok
 
 
 def at(day, hour, minute=0, month=1):
@@ -34,7 +35,7 @@ class Lapse(unittest.TestCase):
         def fake(day):
             self.made.append(day)
             timelapse.film(day).write_bytes(b"video")
-        for name, value in (("ROOT", self.root), ("SHORT", 1), ("make_video", fake), ("room", lambda: True)):
+        for name, value in (("ROOT", self.root), ("SHORT", 1), ("make_video", fake), ("room", lambda: True), ("clock_ok", lambda: True)):
             p = patch.object(timelapse, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -235,6 +236,35 @@ class Lapse(unittest.TestCase):
         self.x.step(at(5, 12, 11))
         self.assertIsNone(timelapse.status()["error"])
 
+    def test_after_a_power_cut_it_waits_for_the_time(self):
+        with patch.object(timelapse, "clock_ok", lambda: False):
+            for m in range(10):
+                self.x.step(at(5, 12, m))
+            self.assertEqual(timelapse.days(), [])
+            self.assertIn("time", timelapse.status()["error"])
+            (self.root / "ask-photo").touch()
+            self.x.step(at(5, 12, 10))
+            self.assertTrue((self.root / "latest.jpg").exists())          # one by hand still works
+        self.x.step(at(5, 12, 11))
+        self.assertEqual(len(timelapse.photos("2027-01-05")), 1)
+        self.assertIsNone(timelapse.status()["error"])
+
+    def test_knowing_whether_the_clock_is_right(self):
+        with patch.object(timelapse, "clock_ok", CLOCK_OK):
+            self.assertTrue(timelapse.clock_ok(self.root / "nothing"))    # a Pi that keeps time some other way
+            (self.root / "sync").mkdir()
+            self.assertFalse(timelapse.clock_ok(self.root / "sync"))
+            (self.root / "sync" / "synchronized").touch()
+            self.assertTrue(timelapse.clock_ok(self.root / "sync"))
+
+    def test_half_a_photo_from_a_power_cut_is_cleared_out(self):
+        self.x.step(at(5, 12))
+        folder = self.root / "photos" / "2027-01-05"
+        for name, data in (("1-120100.jpg", b""), ("2-120200.jpg", JPG[:5]), ("3-120300.jpg.tmp", JPG)):
+            (folder / name).write_bytes(data)
+        timelapse.Lapse(take=lambda: JPG)
+        self.assertEqual([p.read_bytes() for p in folder.iterdir()], [JPG])
+
     def test_stops_before_the_drive_is_full(self):
         with patch.object(timelapse, "room", lambda: False):
             self.x.step(at(5, 12))
@@ -290,7 +320,7 @@ class Lapse(unittest.TestCase):
                 e.exception.close()
             self.assertIn("Pick", post(do="save", on="on"))
             self.assertEqual(post(do="save", make_noon="on", make_week="on", on="on"), "")
-            self.assertEqual(timelapse.settings(), {"on": True, "daylight": False, "make": ["week", "noon"]})
+            self.assertEqual(timelapse.settings(), {"on": True, "daylight": False, "hide_name": False, "make": ["week", "noon"]})
             self.assertEqual({v["key"] for v in json.load(urllib.request.urlopen(base + "/state"))["videos"]},
                              {"2027-01-05", "w2027-01-03", "noon"})           # the day's video is there already, so it stays
             self.assertTrue(post(do="video", day="../photos"))
@@ -298,7 +328,11 @@ class Lapse(unittest.TestCase):
             self.assertEqual((self.root / "ask-video").read_text(), "2027-01-05")
             self.assertTrue(post(do="video", day="noon") == "" and post(do="delete-day", day="all"))
             self.assertTrue(post(do="delete-day", day="..") and post(do="delete-video", day="../x"))
-            self.assertEqual(post(do="delete-video", day="2027-01-05"), "")
+            timelapse.film("m2027-01").write_bytes(b"x")
+            self.assertTrue(post(do="delete-video", day="m2027-01,../x"))     # all or nothing
+            self.assertTrue(timelapse.film("m2027-01").exists())
+            self.assertEqual(post(do="delete-video", day="2027-01-05,m2027-01"), "")
+            self.assertFalse(timelapse.film("m2027-01").exists())
             self.assertFalse(timelapse.film("2027-01-05").exists())
             self.assertEqual(len(timelapse.photos("2027-01-05")), 1)
             self.assertEqual(post(do="delete-day", day="2027-01-05"), "")
@@ -348,7 +382,10 @@ class Video(unittest.TestCase):
             for i, size in enumerate(["2304x1296"] * 3 + ["640x480"] * 3):
                 subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=" + size, "-frames:v", "1",
                                 str(folder / ("%d-120000.jpg" % (1000 + i)))], check=True)
+            (folder / "1002-120000.jpg").rename(folder / "1009-120000.jpg")
+            (folder / "1002-120000.jpg").write_bytes(b"\xff\xd8 half of one")    # mustn't end the video
             timelapse.make_video("2027-01-05")
+            (folder / "1002-120000.jpg").unlink()
             out = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_name,width,height,nb_read_frames",
                                   "-of", "csv=p=0", str(timelapse.film("2027-01-05"))], capture_output=True, text=True).stdout.strip()
             self.assertEqual(out, "h264,1920,1080,6")
@@ -358,6 +395,28 @@ class Video(unittest.TestCase):
                                   str(timelapse.film("all"))], capture_output=True, text=True).stdout.strip()
             self.assertEqual(out, "2")                        # six photos in one half hour, twice, count once each
             self.assertFalse(Path(tmp, "lined-up").exists())
+
+
+    def test_the_cameras_name_is_covered_and_the_time_isnt(self):
+        from PIL import Image, ImageDraw
+        with tempfile.TemporaryDirectory() as tmp, patch.object(timelapse, "ROOT", Path(tmp)):
+            timelapse.Lapse()
+            folder = Path(tmp, "photos", "2027-01-05")
+            folder.mkdir()
+            im = Image.new("RGB", (2304, 1296), (40, 60, 90))
+            pen = ImageDraw.Draw(im)
+            pen.rectangle((24, 10, 550, 42), fill="white")       # the time
+            pen.rectangle((24, 64, 272, 99), fill="white")       # the name
+            im.save(folder / "1000-120000.jpg", quality=95)
+
+            def bright(hide):
+                timelapse.safefile.write(str(Path(tmp, "settings.json")), {"hide_name": hide})
+                timelapse.make_video("2027-01-05")
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(timelapse.film("2027-01-05")), "-frames:v", "1", tmp + "/out.png"], check=True)
+                out = Image.open(tmp + "/out.png").convert("L")
+                return [out.getpixel(at) > 150 for at in ((200, 22), (30, 68), (120, 68), (220, 68))]
+            self.assertEqual(bright(True), [True, False, False, False])
+            self.assertEqual(bright(False), [True, True, True, True])
 
 
 if __name__ == "__main__":

@@ -7,7 +7,8 @@ from contextlib import redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 
-sys.modules.setdefault("lifxlan", types.SimpleNamespace(LifxLAN=None, Light=None))
+sys.modules.setdefault("lifxlan", types.SimpleNamespace(
+    LifxLAN=None, Light=None, device=types.SimpleNamespace(UDP_BROADCAST_IP_ADDRS=[], get_broadcast_addrs=lambda: ["192.168.1.255"])))
 import lifx_jf                                             # noqa: E402
 
 RED = {"title": "#e02020"}
@@ -71,6 +72,29 @@ class Lamp(unittest.TestCase):
         self.assertGreater(lifx_jf.look({"title": "#4b4bff"}, 5)[1], .8 * 65535)
         for none in ({"title": "#ffffff"}, None):
             self.assertEqual(lifx_jf.look(none, 5)[1:3], [0, 3277])
+
+    def test_it_looks_again_when_the_address_changes(self):
+        class Moved(Bulb):
+            """Only answers where it is now, or when everyone is asked."""
+            ip_addr, asked, lost = "192.168.1.218", 0, 0
+
+            def get_power(self):
+                self.asked += 1
+                if self.lost or self.ip_addr not in (None, "192.168.1.158"):
+                    self.lost = max(0, self.lost - 1)
+                    raise OSError("no answer")
+                self.ip_addr = "192.168.1.158"
+                return super().get_power()
+
+        bulb = Moved()
+        lifx_jf.Follower(lifx_jf.Steady(bulb)).apply(jf())
+        self.assertEqual((bulb.ip_addr, bulb.lit[-1]), ("192.168.1.158", 5))
+        self.assertEqual(lifx_jf.device.UDP_BROADCAST_IP_ADDRS, ["192.168.1.255"])
+        bulb.asked, bulb.lost = 0, 1                                # one lost packet: same address, asked again
+        self.assertTrue(lifx_jf.Steady(bulb).get_power())
+        self.assertEqual((bulb.ip_addr, bulb.asked), ("192.168.1.158", 2))
+        bulb.lost = 99                                              # unplugged: says so, and doesn't go on for ever
+        self.assertRaises(OSError, lifx_jf.Steady(bulb).get_power)
 
     def test_joining_in(self):
         cue, blue = {"color": "#1440ff"}, lifx_jf.look({"title": "#1440ff"}, 5)

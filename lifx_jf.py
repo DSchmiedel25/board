@@ -12,6 +12,7 @@ If it's on anyway, it also joins in for a moment when a storm is coming, the sun
 is setting or a guest sends a photo. ticker.py says when, in lampcue.json.
 
   python3 lifx_jf.py --probe     list bulbs and their MACs
+  python3 lifx_jf.py --check     say where the lamp is, and what's playing
   python3 lifx_jf.py --once      apply once and exit
   python3 lifx_jf.py --loop      follow playback (systemd runs this)
 """
@@ -25,7 +26,7 @@ import signal
 import sys
 import time
 
-from lifxlan import LifxLAN, Light
+from lifxlan import LifxLAN, Light, device
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from config import (DATA_DIR, JELLYFIN_URL, JELLYFIN_KEY, LIFX_IP,   # noqa: E402
@@ -67,6 +68,29 @@ def find_bulb(ip=LIFX_IP, tries=6):
                 return d
         time.sleep(2)
     return None
+
+
+class Steady:
+    """The bulb, but a lost packet gets another go, and when it doesn't answer
+    where it was, the whole network is asked. lifxlan holds on to the last
+    address for good, and the router gives out new ones."""
+
+    def __init__(self, bulb, tries=4):
+        self.bulb, self.tries = bulb, tries
+
+    def __getattr__(self, name):
+        def ask(*args, **kw):
+            for left in range(self.tries - 1, -1, -1):
+                try:
+                    return getattr(self.bulb, name)(*args, **kw)
+                except Exception:
+                    if not left:
+                        raise
+                    if left < self.tries - 1:      # twice now, so not only a lost packet
+                        self.bulb.ip_addr = None
+                        # Worked out as the program starts, which may be before the network is up.
+                        device.UDP_BROADCAST_IP_ADDRS[:] = device.get_broadcast_addrs()
+        return ask
 
 
 # ---------------------------------------------------------------- colour
@@ -188,6 +212,7 @@ def read_cue(ts=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--probe", action="store_true", help="list bulbs and MACs")
+    ap.add_argument("--check", action="store_true", help="say where the lamp is, and what's playing")
     ap.add_argument("--once", action="store_true", help="apply once and exit")
     ap.add_argument("--loop", action="store_true", help="follow playback")
     args = ap.parse_args()
@@ -200,6 +225,17 @@ def main():
     bulb = find_bulb()
     if bulb is None:
         sys.exit(f"no LIFX bulb at {LIFX_IP} — check the IP in config.py")
+
+    bulb = Steady(bulb)
+    if args.check:
+        try:
+            on = bulb.get_power()
+            print("Lamp: found at %s, %s" % (bulb.bulb.ip_addr, "on at %d%%" % round(bulb.get_color()[2] / 655.35) if on else "off"))
+        except Exception:
+            print("Lamp: no answer. Is it plugged in, and its own switch on?")
+        jf = read_jf()
+        print("Jellyfin: %s" % (jellyfin.trouble or (jf["title"] if jf["playing"] else "nothing playing")))
+        return
 
     f = Follower(bulb)
 

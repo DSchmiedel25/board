@@ -273,9 +273,10 @@ class Roulette(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, patch.object(ticker, "DATA_DIR", home), patch.object(ticker, "_web", return_value=None), \
                 patch.object(ticker, "JELLYFIN_KEY", ""), patch.object(ticker, "STOCKS_KEY", ""), patch.object(ticker.threading, "Thread"):
             src, d, keys = ticker.Sources(), ticker.Director(), []
+            # At 3 PM, whenever this runs. Worked out once, or it jumps as the hour changes.
+            shift = dt.datetime.fromtimestamp(at).astimezone().replace(hour=15, minute=0).timestamp() - at
             for s in range(0, 140, 10):
-                now = dt.datetime.fromtimestamp(at + s).astimezone().replace(hour=15)
-                shift = now.timestamp() - at - s
+                now = dt.datetime.fromtimestamp(at + s + shift).astimezone()
                 with open(os.path.join(home, "sign.json"), "w") as f:
                     json.dump({**sign, "show": {**sign["show"], "at": at + shift}}, f)
                 n = src.look(now)

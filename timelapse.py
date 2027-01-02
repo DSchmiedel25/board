@@ -27,11 +27,12 @@ ROOT = Path(os.environ.get("TIMELAPSE_DIR", "/srv/timelapse"))
 FRAME = "http://127.0.0.1:11984/api/frame.jpeg?src=camera"     # go2rtc, which only this Pi can reach
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
 PICK = {"day": 1, "week": 10, "month": 30, "year": 30, "noon": 30}     # what can be picked, and the minutes between photos each needs
-USUAL = {"on": True, "daylight": True, "make": list(PICK)}
+USUAL = {"on": True, "daylight": True, "hide_name": True, "make": list(PICK)}
 KEEP = 400                            # days of photos, so a whole year is there when it ends. Not tied to what's picked: unticking one can't delete anything
 EVERY = {"w": 10, "m": 30, "y": 30, "all": 30}        # minutes between the photos a longer video uses, so a month isn't half an hour long
 TWILIGHT = dt.timedelta(minutes=45)   # of dawn and dusk to include
 HOURS = (8, 16)                       # month and year videos only use these, which are light here all year, so every day matches
+NAME_AT = "delogo=x=12:y=48:w=224:h=42"   # where the camera writes its name, under the time, in a 1920x1080 picture
 FPS = 24
 SHORT = 3 * FPS                       # a day with fewer photos than this doesn't get a video by itself
 ROOM = 0.10                           # the drive runs the whole Pi, so stop well before it's full
@@ -57,7 +58,8 @@ def change(form):
     make = [k for k in PICK if "make_" + k in form]
     if not make:
         return "Pick at least one time lapse."
-    safefile.write(str(ROOT / "settings.json"), {"on": "on" in form, "daylight": "daylight" in form, "make": make})
+    safefile.write(str(ROOT / "settings.json"), {"on": "on" in form, "daylight": "daylight" in form,
+                                                    "hide_name": "hide_name" in form, "make": make})
     return ""
 
 
@@ -223,10 +225,12 @@ def make_video(key):
     tmp = ROOT / "making.part"      # outside the videos folder, so Jellyfin never sees half of one
     # A fixed size, so a day still works when the camera was swapped halfway through
     size = "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:-1:-1,format=yuv420p"
+    if settings()["hide_name"]:           # filled in from what's around it. The photos keep it
+        size += "," + NAME_AT
     try:
         shutil.rmtree(frames, ignore_errors=True)
         frames.mkdir()
-        for i, p in enumerate(picked(key)):
+        for i, p in enumerate(p for p in picked(key) if whole(p)):
             (frames / ("%07d.jpg" % i)).symlink_to(p)
         r = subprocess.run(["nice", "-n", "15", "ffmpeg", "-nostdin", "-v", "error", "-y", "-framerate", str(FPS),
                             "-pattern_type", "glob", "-i", str(frames / "*.jpg"), "-vf", size,
@@ -250,9 +254,30 @@ def delete_day(day):
     shutil.rmtree(ROOT / "photos" / day, ignore_errors=True)
 
 
-def write(path, data):
+def whole(path):
+    """Whether a photo was saved to the end. A power cut can leave half of one, and ffmpeg ends the video there."""
+    try:
+        with open(path, "rb") as f:
+            start = f.read(2)
+            f.seek(-2, os.SEEK_END)
+            return start == b"\xff\xd8" and f.read(2) == b"\xff\xd9"
+    except OSError:
+        return False
+
+
+def clock_ok(at=Path("/run/systemd/timesync")):
+    """The Pi has no clock of its own, so after a power cut it's wrong until it's been online."""
+    return not at.is_dir() or (at / "synchronized").exists()
+
+
+def write(path, data, sure=False):
+    """sure: wait until it's really on the drive."""
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(data)
+    with open(tmp, "wb") as f:
+        f.write(data)
+        if sure:
+            f.flush()
+            os.fsync(f.fileno())
     tmp.replace(path)
 
 
@@ -276,6 +301,10 @@ class Lapse:
             (ROOT / x).mkdir(parents=True, exist_ok=True)
         for x in (*ROOT.glob("*.part"), *ROOT.glob("*.jpg.tmp"), *ROOT.glob("photos/*/*.tmp")):
             x.unlink(missing_ok=True)           # from a pulled plug
+        for day in days()[-2:]:
+            for x in photos(day):
+                if not whole(x):
+                    x.unlink(missing_ok=True)
         self.s = {"ok_at": status().get("ok_at"), "error": None, "making": None, "video_error": None, "tried": 0}
         self.slot, self.wait_until, self.chores_at, self.misses = None, 0.0, 0.0, 0
         self.failed = {}                        # day -> photos it had when its video couldn't be made
@@ -300,7 +329,7 @@ class Lapse:
                 folder = ROOT / "photos" / now.strftime("%Y-%m-%d")
                 folder.mkdir(exist_ok=True)
                 # Seconds since 1970 sort correctly through the repeated hour in November
-                write(folder / ("%d-%s.jpg" % (now.timestamp(), now.strftime("%H%M%S"))), jpg)
+                write(folder / ("%d-%s.jpg" % (now.timestamp(), now.strftime("%H%M%S"))), jpg, sure=True)
             write(ROOT / "latest.jpg", jpg)
             self.misses = 0
             self.say(ok_at=now.timestamp(), error=None, tried=tried)
@@ -362,8 +391,11 @@ class Lapse:
         if slot != self.slot:
             self.slot = slot
             if conf["on"] and time.monotonic() >= self.wait_until and due(now, conf):
-                self.photo(now, keep=True)
-        if time.monotonic() >= self.chores_at:
+                if clock_ok():
+                    self.photo(now, keep=True)
+                else:
+                    self.say(error="Waiting for the internet, to get the right time.")
+        if time.monotonic() >= self.chores_at and clock_ok():
             self.chores_at = time.monotonic() + 300
             self.chores(now, conf)
 

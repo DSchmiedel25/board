@@ -299,8 +299,11 @@ The same photos make every video: each day, week (from Sunday), month and year, 
 A day uses every photo, a week one every 10 minutes, and the rest one every half hour from
 8 AM to 4 PM, so every day matches and none are dark, or one a day near noon.
 They're made by themselves when the day, week, month or year is over, if they'd run 3 seconds or more. The ones
-since the start are only made when you ask. **Delete video** leaves the photos alone, and a video you delete isn't made again
+since the start are only made when you ask. The **Videos** tab lists
+them all, to play, download or delete. Deleting a video leaves the photos alone, and a video you delete isn't made again
 unless you ask or it has new photos.
+
+The camera writes its name on every picture. Videos cover it, unless that's turned off on the page. Photos keep it.
 
 Look through the photos themselves at `:8081/timelapse/photos`, by month, week, day and hour.
 
